@@ -833,3 +833,74 @@ def test_material_map_moves_imported_sns_too(w, api, sql):
     )
     assert (row["material_code"], row["bill_seq"], row["cur_bill_seq"]) == ("M9", 0, 3)
     assert sql.count("SELECT COUNT(*) FROM sn_item WHERE bill_no = %s AND bill_seq = 3 AND origin = 'GEN'", bill) == 5
+
+
+def test_numeric_columns_with_odd_digits_are_row_issues(w, api, sql):
+    """ERP行号、进制位数、流水位数里的上标「²」等（isdigit 认、int() 转不了）逐行列为问题，不报 500；
+    全角数字照旧按数读。"""
+    org, pi, bill = mk(w, ("M1", 2))
+    r = check(
+        api,
+        xlsx(
+            rec(pi, bill, uid("S"), org, seq="²"),  # 2
+            rec(pi, bill, uid("S"), org, base="¹⁰", dec="1"),  # 3
+            rec(pi, bill, uid("S"), org, seq_len="⁶"),  # 4
+            rec(pi, bill, uid("S"), org, seq="１"),  # 5 全角数字：照旧可导入
+        ),
+        w.admin,
+    )
+    assert r.status == 200, str(r)
+    got = codes(r)
+    assert "SEQ_INVALID" in got[2] and "BASE_INVALID" in got[3] and "SEQ_LEN_INVALID" in got[4], got
+    assert 5 not in got, got
+
+
+def _with_dimension(content: bytes, ref: str) -> bytes:
+    """把第一张表记的范围（<dimension>）改成 ref（模拟范围记错的第三方 xlsx）。"""
+    import re
+    import zipfile
+
+    src = zipfile.ZipFile(io.BytesIO(content))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as dst:
+        for it in src.infolist():
+            data = src.read(it.filename)
+            if it.filename == "xl/worksheets/sheet1.xml":
+                data, n = re.subn(rb"<dimension ref=\"[^\"]*\" ?/>", f'<dimension ref="{ref}"/>'.encode(), data)
+                assert n == 1
+            dst.writestr(it, data)
+    return out.getvalue()
+
+
+def test_wrong_sheet_dimension_does_not_drop_rows(w, api, sql):
+    """表里记的范围比实际小（只到 B2）：照样读全部行、列，不会悄悄少导入。"""
+    org, pi, bill = mk(w, ("M1", 5))
+    content = _with_dimension(xlsx(*(rec(pi, bill, uid("S"), org) for _ in range(4))), "A1:B2")
+    r = check(api, content, w.admin)
+    assert r.status == 200 and (r["total"], r["ok"]) == (4, 4), str(r)
+    ok(run(api, content, w.admin))
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE bill_no = %s AND origin = 'IMPORT'", bill) == 4
+
+
+def test_import_reads_ledger_suspend_as_committed(w, api, sql, monkeypatch):
+    """导入事务进行中订单变更刚把单据暂停（已提交）：导入按台账当前的暂停原因给号打标记，
+    不会按事务开始时的快照把该单已有的号的暂停清掉。"""
+    from app.modules.sn.services import generate
+
+    org, pi, bill = mk(w, ("M1", 5))
+    ok(run(api, xlsx(rec(pi, bill, uid("S"), org)), w.admin))
+    old = [x["id"] for x in sql.all("SELECT id FROM sn_item WHERE bill_no = %s", bill)]
+    assert len(old) == 1 and sql.scalar("SELECT suspend FROM sn_bill_ledger WHERE bill_no = %s", bill) is None
+
+    real = generate.continue_deleted_rev
+
+    def suspend_meanwhile(sns):
+        # 另一连接（订单变更）：台账改为暂停、已有的号打上暂停，提交（按主键改，不碰本次导入未提交的号）
+        sql.exec("UPDATE sn_bill_ledger SET suspend = 'CHANGE' WHERE bill_no = %s", bill)
+        sql.exec("UPDATE sn_item SET suspend = 'CHANGE' WHERE id = %s", old[0])
+        real(sns)
+
+    monkeypatch.setattr(generate, "continue_deleted_rev", suspend_meanwhile)
+    ok(run(api, xlsx(rec(pi, bill, uid("S"), org), rec(pi, bill, uid("S"), org)), w.admin))
+    got = sql.all("SELECT id, suspend FROM sn_item WHERE bill_no = %s ORDER BY id", bill)
+    assert [x["suspend"] for x in got] == ["CHANGE"] * 3, got

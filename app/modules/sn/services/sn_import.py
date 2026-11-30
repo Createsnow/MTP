@@ -351,6 +351,9 @@ def parse(content: bytes) -> list[Row]:
         ws = wb.worksheets[0] if wb.worksheets else None
         if ws is None:
             raise biz(ErrorCode.IMPORT_EMPTY)
+        # 只读模式按表里记的范围（<dimension>）读，不少第三方工具生成的 xlsx 范围记小了，
+        # 超出的行、列会被悄悄丢掉（检查通过、导入的枚数却少了）；不信它，按实际有的行列读
+        ws.reset_dimensions()
         at: dict[str, int] | None = None
         out: list[Row] = []
         for no, values in enumerate(ws.iter_rows(values_only=True), start=1):
@@ -383,8 +386,9 @@ def _chunks(xs: list[str]) -> Iterator[list[str]]:
 
 
 def _int(v: str) -> int | None:
-    """正整数（Excel 里的数值读出来是 "3"）；不是返回 None。"""
-    return int(v) if v.isdigit() and int(v) > 0 else None
+    """正整数（Excel 里的数值读出来是 "3"）；不是返回 None。
+    用 isdecimal：isdigit 认上标「²」等 int() 转不了的字符，会让检查报 500，而不是逐行列出原因。"""
+    return int(v) if v.isdecimal() and int(v) > 0 else None
 
 
 def _check_values(r: Row, first: dict[str, int]) -> None:
@@ -741,7 +745,9 @@ def run(cu: CurrentUser, content: bytes, file_name_in: str | None) -> dict:
         bills = sorted({r.bill for r in rows})
         for b in bills:
             changes.ensure_ledger(b)
-        changes.refresh_items(bills)
+        # quick：与生成、分配相同，台账的暂停原因按当前值读（共享锁）。普通读是本事务开始时的快照，
+        # 导入期间订单变更刚把单据暂停时读到的是「未暂停」，会把该单已有的号的暂停标记清掉、新号也不带暂停
+        changes.refresh_items(bills, quick=True)
         by_bill: dict[tuple[str, str], list[Row]] = {}
         for r in rows:
             by_bill.setdefault((r.pi, r.bill), []).append(r)
