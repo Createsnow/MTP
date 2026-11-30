@@ -30,6 +30,7 @@
 SN 导入的号（origin = IMPORT）与生成的号同一套转移规则（同物料编码、同附件项次、米数相符），区别只在挂靠的记法：
 号池里导入的号的单据序号始终为 0（导入功能自成一套，不进生成页的物料行，已生成数、已分配数都不计），
 所在物料行记在导入记录 sn_import_item.cur_bill_seq（见 _line_of），转移时随号改到目标行；没有导入记录的不能转。
+目标物料行导入过号的，米数以导入的为准（只有一种值时，同生成页），对不上不能转；其余行照旧（见 _use_import_lengths）。
 """
 
 from __future__ import annotations
@@ -721,7 +722,21 @@ def _dest(kind: str, r: TransferRequest, source_bill: str) -> Dest:
         to_factory = factories.must_be_enabled(to_factory)["factory_code"]
     vrule = line_void.current()
     lines = [{**x, "void": vrule.is_void(x)} for x in orders.effective_lines(tb.lines)]
+    _use_import_lengths(tb.bill_no, lines)
     return Dest(to_factory, tb.pi, tb.customer_code, tb.bill_no, lines)
+
+
+def _use_import_lengths(bill_no: str, lines: list[dict]) -> None:
+    """导入过号的物料行，米数以导入的为准（PRD 文首 2026-11-30 变更第 3 条）：这一行导入的号填的米数只有一种值时，
+    目标米数 eff_length 取该值（同生成页，见 generate.import_values），号上米数对不上照原规则拒绝；
+    没导入过号、或导入的米数不止一种的行不变（页面填写值 > 金蝶值）。"""
+    from app.modules.sn.services import generate
+
+    imp = generate.import_values([bill_no], "length_text")
+    for x in lines:
+        k = (x["bill_no"], int(x["seq"]))
+        if k in imp:
+            x["eff_length"] = imp[k]
 
 
 def _not_match(d: Dest, material: str, attach: str):

@@ -847,6 +847,40 @@ def test_import_without_matching_target_line_cannot_transfer(w, api, sql):
     assert sql.one("SELECT bill_no FROM sn_item WHERE sn = %s", a)["bill_no"] == bill
 
 
+def test_transfer_target_length_follows_import(w, api, sql):
+    """转移的米数：目标物料行导入过号的以导入的米数为准（只有一种值时），对不上不能转；其余行照旧按金蝶值比。"""
+    org, pi, bill = mk(w, ("M1", 3))
+    org_b = w.org(uid("O")[:10])
+    a = uid("SA")
+    ok(run(api, xlsx(rec(pi, bill, a, org, length="150")), w.admin))
+    w.allocate(pi)
+    # 留在原行转组织（金蝶 100、导入 150）：目标米数为 150，相符
+    body = m(
+        factory_code=org, pi_no=pi, bill_no=bill, scope="BILL", to_factory=org_b, to_pi=pi, to_bill=bill, reason="调拨"
+    )
+    pre = ok(api.post("/api/transfers/preview", body, w.admin))
+    assert [x["length"] for x in pre["lines"]] == ["150"], str(pre)
+    assert ok(api.post("/api/transfers", body, w.admin))["kind"] == "ORG"
+    # 转单到没导入过的行（金蝶 100）：对不上，拒绝
+    _, to_pi, plain = mk(w, ("M1", 3), org=org_b)
+    r = api.post("/api/transfers", bill_body(pi, bill, plain, org_b, to_pi=to_pi), w.admin)
+    assert r.code == "TR_LENGTH_MISMATCH", str(r)
+    # 转单到导入过 150 的行（金蝶 100）：以导入为准，相符
+    _, to_pi2, imported = mk(w, ("M1", 3), org=org_b)
+    ok(run(api, xlsx(rec(to_pi2, imported, uid("SB"), org_b, length="150")), w.admin))
+    ok(api.post("/api/transfers", bill_body(pi, bill, imported, org_b, to_pi=to_pi2), w.admin))
+    assert sql.one("SELECT bill_no, length_text FROM sn_item WHERE sn = %s", a) == {
+        "bill_no": imported,
+        "length_text": "150",
+    }
+    # 米数 100（同金蝶）的号转入导入过 150 的行：以导入为准，对不上，拒绝
+    org_c, pi_c, bill_c = mk(w, ("M1", 3))
+    ok(run(api, xlsx(rec(pi_c, bill_c, uid("SC"), org_c)), w.admin))
+    w.allocate(pi_c)
+    r = api.post("/api/transfers", bill_body(pi_c, bill_c, imported, org_b, to_pi=to_pi2), w.admin)
+    assert r.code == "TR_LENGTH_MISMATCH", str(r)
+
+
 def test_operator_only_imports_and_sees_authorized_orgs(w, api, sql):
     org_a, pi_a, bill_a = mk(w, ("M1", 1))
     org_b, pi_b, bill_b = mk(w, ("M1", 1))
