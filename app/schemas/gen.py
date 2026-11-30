@@ -42,6 +42,12 @@ class DeleteIn(In):
     reason: str | None = None
 
 
+class ImportDeleteIn(In):
+    """导入页整单删除：原因选填（不填记默认原因「导入页整单删除」）。"""
+
+    reason: str | None = None
+
+
 class VoidRuleIn(In):
     """生成页过滤配置（物料行失效条件，全系统一套）：业务状态 + 领料状态（取金蝶枚举值，都可为空：空的一项不限、
     两项都空 = 不过滤）；enabled 不传按有没有条件，false 等于两项清空。"""

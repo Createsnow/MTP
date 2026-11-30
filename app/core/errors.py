@@ -210,6 +210,7 @@ class ErrorCode(Enum):
     DELETE_SN_NOT_FOUND = (404, "PI {pi} 下没有 SN {sn}")
     DELETE_RANGE_INVALID = (400, "起止 SN 须属于同一套流水（流水归属 PI 相同），止号不能在起号之前")
     DELETE_NOTHING = (400, "所选范围没有可删除的号")
+    DELETE_IMPORT_RANGE = (400, "导入的号只能单枚删除，或按物料行 / 单据删除（不能按起止号删一段）")
     GEN_QTY_OVER_MAX = (400, "单次最多生成 {max} 枚，所选物料行共 {qty} 枚；请少选几行分次生成，或联系管理员")
     GEN_CANCELED = (409, "生成已取消，已写入的号全部删除")
     GEN_CANCEL_NOT_RUNNING = (409, "这次生成已经结束，不能取消")
@@ -239,7 +240,6 @@ class ErrorCode(Enum):
     IMPORT_TOO_MANY = (400, "单次最多导入 {max} 行，文件有 {rows} 行")
     IMPORT_HAS_ISSUES = (400, "有 {count} 行不能导入，整个文件都没有导入；请改好后重新导入")
     IMPORT_NOT_FOUND = (404, "导入单 {import_no} 不存在或已删除")
-    IMPORT_DELETE_ALLOCATED = (409, "导入单 {import_no} 有 {count} 枚号已分配，不能整单删除（全部待分配时才能删除）")
     IMPORT_CONFLICT = (409, "SN {sn} 刚被生成或导入，整个文件都没有导入；请重新检查后导入")
     # ---------- 转单 / 转组织 ----------
     TR_SCOPE_INVALID = (400, "转移范围只能是整单转移或按物料编码转移（单个或多个物料编码）")

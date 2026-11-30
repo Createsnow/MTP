@@ -151,6 +151,7 @@ E = {
 "DELETE_SN_NOT_FOUND": ("SN {sn} not found under PI {pi}", "Không có SN {sn} trong PI {pi}"),
 "DELETE_RANGE_INVALID": ("Start and end SNs must be on the same serial (same serial PI), and the end cannot come before the start", "SN đầu và cuối phải cùng một dãy tuần tự (cùng PI tuần tự), SN cuối không được đứng trước SN đầu"),
 "DELETE_NOTHING": ("There are no SNs to delete in the selection", "Không có SN nào để xóa trong phạm vi đã chọn"),
+"DELETE_IMPORT_RANGE": ("Imported SNs can only be deleted one at a time, or by line / bill (not as a start–end range)", "SN đã nhập chỉ xóa được từng SN, hoặc theo dòng / chứng từ (không xóa theo dải SN đầu–cuối)"),
 "GEN_QTY_OVER_MAX": ("At most {max} SNs per generation, the selected lines total {qty}; select fewer lines per run, or contact the administrator", "Mỗi lần tạo tối đa {max} SN, các dòng đã chọn tổng {qty}; hãy chọn ít dòng hơn mỗi lần, hoặc liên hệ quản trị viên"),
 "GEN_CANCELED": ("Generation canceled; all written SNs were deleted", "Đã hủy tạo; toàn bộ SN đã ghi đều bị xóa"),
 "GEN_CANCEL_NOT_RUNNING": ("This generation has already finished and cannot be canceled", "Lần tạo này đã kết thúc, không thể hủy"),
@@ -174,7 +175,6 @@ E = {
 "IMPORT_TOO_MANY": ("At most {max} rows per import; the file has {rows} rows", "Mỗi lần nhập tối đa {max} dòng, tệp có {rows} dòng"),
 "IMPORT_HAS_ISSUES": ("{count} rows cannot be imported, so nothing in the file was imported; fix them and import again", "Có {count} dòng không thể nhập nên toàn bộ tệp chưa được nhập; vui lòng sửa rồi nhập lại"),
 "IMPORT_NOT_FOUND": ("Import {import_no} does not exist or was deleted", "Phiếu nhập {import_no} không tồn tại hoặc đã bị xóa"),
-"IMPORT_DELETE_ALLOCATED": ("{count} SNs of import {import_no} are already allocated, so it cannot be deleted (only when all SNs are waiting for allocation)", "Phiếu nhập {import_no} có {count} SN đã phân bổ nên không thể xóa cả phiếu (chỉ xóa được khi tất cả đang chờ phân bổ)"),
 "IMPORT_CONFLICT": ("SN {sn} was just generated or imported, so nothing in the file was imported; check again and import", "SN {sn} vừa được tạo hoặc nhập nên toàn bộ tệp chưa được nhập; vui lòng kiểm tra lại rồi nhập"),
 # ---------- 转单 / 转组织 ----------
 "TR_SCOPE_INVALID": ("Transfer scope must be a whole bill or by material code (one or several material codes)", "Phạm vi chuyển chỉ có thể là cả chứng từ hoặc theo mã vật tư (một hoặc nhiều mã vật tư)"),

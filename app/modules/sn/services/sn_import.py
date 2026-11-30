@@ -31,13 +31,18 @@
   serialDec 为十进制流水、serialPi 为导入的 PI（见 import_details），sn2 为导入的第二SN（单 SN 为 null），
   其余取号池。导入的号与生成的号不进同一批次。
 - 分配页与生成的号一样按物料行（ERP行号 = 导入记录的当前行号）逐行列出、逐行分配（见 allocation._scope）。
-- 导入的号可分配，分配后可转移（与生成的号同一套规则，见 transfers）；不进生成页的号段，不能删号；
+- 导入的号可分配，分配后可转移（与生成的号同一套规则，见 transfers）；不进生成页的号段；
   生成页与生成的号一样计数（PRD 文首 2026-11-30 变更，见 generate.import_own）：
-  占所在物料行的额度、计入已生成与已分配；整单删除导入后退回。
+  占导入时物料行的额度（转移不退额度）、计入已生成与已分配；删除后退回。
+- 删除（2026-11-30 起）：生成页删号与生成的号一样能删导入的号（状态不限；按单据、物料行或单枚 SN，见 deletion）；
+  删后导入记录标为已删除。
 - 完整 SN 全局唯一由号池的唯一键保证：导入撞上别人刚生成或导入的号整次不导入，（别的单据）生成撞上导入的号整次回滚。
-- 整单删除（导入页）：一个导入单号的号全部还是待分配时，可整单删除——号从号池移除（之后可重新导入同样的号），
-  导入记录保留并标为已删除（第二SN 随号从 sn_item_sub 移除，已删除的导入记录不再显示第二SN）；
-  有一枚已分配（含待推送、已推送、已转移）就不能删。与导入、分配共用 PI 操作锁。
+- 导入页只列没删除、还在原单上的号（号池现在的单据 = 导入时的单据；转到别的单据的号归目标单据管，不再列出），
+  原单上一枚都没有的导入单不列出（含以前整单删除过的，只留审计痕迹）。
+- 整单删除（导入页）：导入单里还在原单上的号（状态不限）按删号一样删除——号从号池移除并存入删号存档（生成页
+  「删号记录」可见，之后可重新导入，rev 接着加）、第二SN 一起删、未确认或失败的交付批次作废、导入记录标为已删除；
+  转到别的单据的号不删、不检查（见 deletion.delete_import）。普通操作员须有导入时的生产组织与要删的号现在的生产组织
+  的权限，有一个没有就整单不删。
 """
 
 from __future__ import annotations
@@ -60,7 +65,7 @@ from app.core.errors import ErrorCode, biz
 from app.core.security import CurrentUser
 from app.db.session import db, is_duplicate, marks
 from app.modules.order.services import changes, line_void, orders
-from app.modules.sn.services import bill_stats, generate, registry, rules
+from app.modules.sn.services import bill_stats, deletion, generate, registry, rules
 from app.platform import audit, locks
 
 #: 单个文件上限
@@ -875,13 +880,14 @@ _FIELDS = (
 _COLS = ", ".join(f"s.{k}" for k in _FIELDS)
 #: 导入记录 → 号池里的这枚号（号池的 seq_dec 即导入记录 id，走流水唯一键）
 IMPORT_JOIN = "i.seq_pi_no = '' AND i.seq_dec = s.id AND i.origin = 'IMPORT'"
+#: 导入页列出的号：没删除、号还在原单上（号池现在的单据 = 导入时的单据；转到别的单据的归目标单据管）
+_SHOWN_JOIN = f"JOIN sn_item i ON {IMPORT_JOIN} AND i.bill_no = s.bill_no"
 
 
-def items(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
-    """已导入的号（新的在前）：按 PI、单据编号、SN（前缀）、导入单号筛选；普通操作员只看授权组织的（按导入时的组织）。
-    带导入时的各列，及号在号池中的当前挂靠（PI、单据、行号、生产组织；转移后与导入时不同）与状态；
-    整单删除过的带删除人与时间（号已移出号池，当前挂靠为空）。"""
-    where = ["1 = 1"]
+def _list_where(cu: CurrentUser, f: Filter) -> tuple[str, list[Any], tuple[str, ...] | None]:
+    """导入页列表的条件（导入记录 s，与 _SHOWN_JOIN 连用）：没删除；普通操作员只看授权组织的（按导入时的组织）；
+    按 PI、单据编号、导入单号、SN 前缀筛选。"""
+    where = ["s.deleted_at IS NULL"]
     args: list[Any] = []
     facs = cu.read_factories(None)
     if facs is not None:
@@ -896,12 +902,19 @@ def items(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
     if sn:
         where.append("s.sn LIKE %s")
         args.append(util.like_prefix(sn))
-    w = " AND ".join(where)
-    total = db.count(f"SELECT COUNT(*) FROM sn_import_item s WHERE {w}", *args)
+    return " AND ".join(where), args, facs
+
+
+def items(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
+    """已导入的号（新的在前）：只列没删除、还在原单上的号（见 _SHOWN_JOIN）；按 PI、单据编号、SN（前缀）、导入单号
+    筛选；普通操作员只看授权组织的（按导入时的组织）。带导入时的各列，及号在号池中的当前挂靠（PI、单据、行号、
+    生产组织；同单据换行、转组织后与导入时不同）与状态。deleted_by / deleted_at 保留字段（列出的都没删除，为空）。"""
+    w, args, _ = _list_where(cu, f)
+    total = db.count(f"SELECT COUNT(*) FROM sn_import_item s {_SHOWN_JOIN} WHERE {w}", *args)
     rows = db.all(
         f"SELECT {_COLS}, s.length_text, s.created_at, s.deleted_at, i.status, i.factory_code cur_factory, "
         "i.pi_no cur_pi, i.bill_no cur_bill, s2.sn2 FROM sn_import_item s "
-        f"LEFT JOIN sn_item i ON {IMPORT_JOIN} LEFT JOIN sn_item_sub s2 ON s2.item_id = i.id "
+        f"{_SHOWN_JOIN} LEFT JOIN sn_item_sub s2 ON s2.item_id = i.id "
         f"WHERE {w} ORDER BY s.id DESC LIMIT %s OFFSET %s",
         *args,
         q.size,
@@ -929,30 +942,16 @@ def items(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
 
 def imports(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
     """已导入的号按导入单号汇总（新的在前），导入页列表一行一个导入单（展开看逐枚的号，见 items）：
-    文件名、涉及的 PI 与单据、生产组织、枚数、待分配 / 已分配枚数、导入人与时间、整单删除人与时间；
-    deletable = 没删过且全部待分配（与 summary 同一口径，删除时后台照常重新检查）。
+    只算没删除、还在原单上的号（见 _SHOWN_JOIN），一枚都没有的导入单不列出；
+    文件名、涉及的 PI 与单据、生产组织、枚数、待分配 / 已分配枚数、导入人与时间；
+    deletable：列出的导入单都能整单删除（状态不限，删除时后台照常重新检查）；deleted_by / deleted_at 保留字段（为空）。
     筛选与 items 相同（PI、单据编号、SN 前缀、导入单号）：导入单里有一枚号符合即列出整个导入单；
     普通操作员只看授权组织的记录（按导入时的组织）。"""
-    where = ["1 = 1"]
-    args: list[Any] = []
-    facs = cu.read_factories(None)
-    if facs is not None:
-        where.append(f"s.factory_code IN ({marks(len(facs))})")
-        args += facs
-    for col, v in (("pi_no", f.pi_no), ("bill_no", f.bill_no), ("import_no", f.import_no)):
-        v = util.trim(v)
-        if v:
-            where.append(f"s.{col} = %s")
-            args.append(v)
-    sn = util.trim(f.sn)
-    if sn:
-        where.append("s.sn LIKE %s")
-        args.append(util.like_prefix(sn))
-    w = " AND ".join(where)
-    total = db.count(f"SELECT COUNT(DISTINCT s.import_no) FROM sn_import_item s WHERE {w}", *args)
+    w, args, facs = _list_where(cu, f)
+    total = db.count(f"SELECT COUNT(DISTINCT s.import_no) FROM sn_import_item s {_SHOWN_JOIN} WHERE {w}", *args)
     nos = db.column(
-        f"SELECT s.import_no FROM sn_import_item s WHERE {w} GROUP BY s.import_no ORDER BY MAX(s.id) DESC "
-        "LIMIT %s OFFSET %s",
+        f"SELECT s.import_no FROM sn_import_item s {_SHOWN_JOIN} WHERE {w} GROUP BY s.import_no "
+        "ORDER BY MAX(s.id) DESC LIMIT %s OFFSET %s",
         *args,
         q.size,
         q.offset,
@@ -965,11 +964,10 @@ def imports(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
             "GROUP_CONCAT(DISTINCT s.pi_no ORDER BY s.pi_no SEPARATOR ',') pis, "
             "GROUP_CONCAT(DISTINCT s.bill_no ORDER BY s.bill_no SEPARATOR ',') bills, "
             "GROUP_CONCAT(DISTINCT s.factory_code ORDER BY s.factory_code SEPARATOR ',') factories, "
-            "MIN(s.created_by) created_by, MIN(s.created_at) created_at, MAX(s.deleted_by) deleted_by, "
-            "MAX(s.deleted_at) deleted_at, SUM(i.status = 'PENDING_ALLOC') pending, "
-            "SUM(i.id IS NOT NULL AND i.status <> 'PENDING_ALLOC') allocated "
-            f"FROM sn_import_item s LEFT JOIN sn_item i ON {IMPORT_JOIN} "
-            f"WHERE s.import_no IN ({marks(len(nos))})" + fsql + " GROUP BY s.import_no",
+            "MIN(s.created_by) created_by, MIN(s.created_at) created_at, SUM(i.status = 'PENDING_ALLOC') pending, "
+            "SUM(i.status <> 'PENDING_ALLOC') allocated "
+            f"FROM sn_import_item s {_SHOWN_JOIN} "
+            f"WHERE s.import_no IN ({marks(len(nos))}) AND s.deleted_at IS NULL" + fsql + " GROUP BY s.import_no",
             *nos,
             *fargs,
         )
@@ -991,9 +989,9 @@ def imports(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
                     "allocated": allocated,
                     "created_by": r["created_by"],
                     "created_at": util.fmt(r["created_at"]),
-                    "deleted_by": r["deleted_by"],
-                    "deleted_at": util.fmt(r["deleted_at"]),
-                    "deletable": r["deleted_at"] is None and allocated == 0,
+                    "deleted_by": None,
+                    "deleted_at": None,
+                    "deletable": True,
                 }
             )
     return util.page_result(out, total, q)
@@ -1030,7 +1028,8 @@ def details(ids: list[int]) -> dict[int, dict]:
 
 
 def _records(cu: CurrentUser, no_in: str | None) -> tuple[str, list[dict]]:
-    """导入单的未删除记录；不存在或已删除报 IMPORT_NOT_FOUND；普通操作员须有导入单涉及的全部生产组织的权限。"""
+    """导入单的未删除记录；不存在或已删除报 IMPORT_NOT_FOUND；普通操作员须有导入单涉及的全部生产组织的权限
+    （按导入时的组织；要删的号现在的组织在删除时另查）。"""
     no = util.trim(no_in)
     recs = (
         db.all("SELECT * FROM sn_import_item WHERE import_no = %s AND deleted_at IS NULL ORDER BY id", no) if no else []
@@ -1041,79 +1040,38 @@ def _records(cu: CurrentUser, no_in: str | None) -> tuple[str, list[dict]]:
     return no, recs
 
 
-def _pool(no: str, sns: list[str], lock: bool = False) -> list[dict]:
-    """导入单在号池里的号（按 SN 走唯一索引，不扫全表）。"""
-    out: list[dict] = []
-    for part in _chunks(sns):
-        out += db.all(
-            f"SELECT id, sn, status, pi_no, bill_no, factory_code, gen_org_code FROM sn_item WHERE sn IN "
-            f"({marks(len(part))}) AND origin = 'IMPORT' AND gen_batch = %s" + (" FOR UPDATE" if lock else ""),
-            *part,
-            no,
-        )
-    return out
-
-
 def summary(cu: CurrentUser, no_in: str | None) -> dict:
-    """整单删除确认：导入单的枚数、还待分配的枚数、已分配的枚数、涉及的 PI 与单据；deletable = 全部待分配。"""
+    """整单删除确认：导入单里还在原单上的号（要删的号，状态不限）的枚数、各状态枚数、待分配 / 已分配枚数、
+    涉及的 PI、单据与生产组织、要作废的交付批次；转到别的单据的号不删、不算。一枚都没有报 IMPORT_NOT_FOUND。"""
     no, recs = _records(cu, no_in)
-    items = _pool(no, [r["sn"] for r in recs])
-    pending = sum(1 for x in items if x["status"] == util.PENDING_ALLOC)
+    s = deletion.preview_import(cu, no, [r["bill_no"] for r in recs])
+    if not s["qty"]:
+        raise biz(ErrorCode.IMPORT_NOT_FOUND, import_no=no)
+    pending = int(s["by_status"].get(util.PENDING_ALLOC, 0))
     return {
         "import_no": no,
-        "qty": len(recs),
+        "qty": s["qty"],
+        "by_status": s["by_status"],
         "pending": pending,
-        "allocated": len(items) - pending,
-        "pis": sorted({r["pi_no"] for r in recs}),
-        "bills": sorted({r["bill_no"] for r in recs}),
-        "deletable": len(items) - pending == 0,
+        "allocated": s["qty"] - pending,
+        "pis": s["pis"],
+        "bills": sorted({x["bill_no"] for x in s["lines"]}),
+        "orgs": s["orgs"],
+        "batches": s["batches"],
+        "deletable": True,
     }
 
 
-def delete(cu: CurrentUser, no_in: str | None) -> dict:
-    """整单删除：导入单的号全部待分配时，从号池移除（可重新导入），导入记录标为已删除；按单据留 SN_IMPORT_DELETE 痕迹。
-    有一枚已分配就整单不删（IMPORT_DELETE_ALLOCATED）。"""
+def delete(cu: CurrentUser, no_in: str | None, reason: str | None = None) -> dict:
+    """整单删除：导入单里还在原单上的号（状态不限）与生成页删号一样删除（见 deletion.delete_import）；
+    返回导入单号、删除单号、枚数、单据数、作废与重建的批次。"""
     no, recs = _records(cu, no_in)
-    sns = [r["sn"] for r in recs]
-    pis = sorted({x["pi_no"] for x in _pool(no, sns)} | {r["pi_no"] for r in recs})
-    with locks.with_pi_lock(*pis), db.tx():
-        no, recs = _records(cu, no)
-        items = _pool(no, [r["sn"] for r in recs], lock=True)
-        if not {x["pi_no"] for x in items} <= set(pis):
-            raise biz(ErrorCode.CONFLICT_RETRY)
-        allocated = sum(1 for x in items if x["status"] != util.PENDING_ALLOC)
-        if allocated:
-            raise biz(ErrorCode.IMPORT_DELETE_ALLOCATED, import_no=no, count=allocated)
-        ids = [x["id"] for x in items]
-        bill_stats.touch_many((x["pi_no"], x["bill_no"]) for x in items)
-        for i in range(0, len(ids), CHUNK):
-            part = ids[i : i + CHUNK]
-            # 全公司 SN 唯一登记随号一起移除（之后可以重新导入同样的号，与原来相同）
-            registry.remove_items(part)
-            # 第二SN 随号一起移除（之后可以重新导入）
-            db.exec(f"DELETE FROM sn_item_sub WHERE item_id IN ({marks(len(part))})", *part)
-            db.exec(f"DELETE FROM sn_item WHERE id IN ({marks(len(part))})", *part)
-        now = util.now()
-        db.exec(
-            "UPDATE sn_import_item SET deleted_by = %s, deleted_at = %s WHERE import_no = %s AND deleted_at IS NULL",
-            cu.emp_no,
-            now,
-            no,
-        )
-        by_bill: dict[tuple[str, str], list[dict]] = {}
-        for x in items:
-            by_bill.setdefault((x["pi_no"], x["bill_no"]), []).append(x)
-        for (pi, bill), xs in sorted(by_bill.items()):
-            ss = sorted(x["sn"] for x in xs)
-            audit.record(
-                cu,
-                audit.entry(audit.SN_IMPORT_DELETE)
-                .factory(xs[0]["gen_org_code"] or None)
-                .pi(pi)
-                .bill(bill)
-                .range(ss[0], ss[-1])
-                .count(len(xs))
-                .status(util.PENDING_ALLOC, None)
-                .batch(no),
-            )
-    return {"import_no": no, "qty": len(items), "bills": len(by_bill)}
+    r = deletion.delete_import(cu, no, [x["bill_no"] for x in recs], reason)
+    return {
+        "import_no": no,
+        "del_no": r["del_no"],
+        "qty": r["qty"],
+        "bills": r["bills"],
+        "voided": r["voided"],
+        "rebuilt": r["rebuilt"],
+    }

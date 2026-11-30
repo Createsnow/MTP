@@ -40,12 +40,10 @@
         <el-table-column :label="t('snImport.qty')" width="80" align="right">
           <template #default="{ row }"><span class="num">{{ row.qty.toLocaleString() }}</span></template>
         </el-table-column>
+        <!-- 只算没删除、还在原单上的号（删掉的、转到别的单据的不列出） -->
         <el-table-column :label="t('snImport.status')" min-width="170">
           <template #default="{ row }">
-            <el-tooltip v-if="row.deleted_at" :content="`${row.deleted_by} ${fmt(row.deleted_at)}`" placement="top">
-              <el-tag size="small" type="info" effect="plain" disable-transitions>{{ t("snImport.deleted") }}</el-tag>
-            </el-tooltip>
-            <span v-else class="tags">
+            <span class="tags">
               <el-tag v-if="row.pending" size="small" type="success" disable-transitions>{{ t("snImport.pendingN", { n: row.pending.toLocaleString() }) }}</el-tag>
               <el-tag v-if="row.allocated" size="small" type="info" disable-transitions>{{ t("snImport.allocatedN", { n: row.allocated.toLocaleString() }) }}</el-tag>
             </span>
@@ -54,21 +52,17 @@
         <el-table-column :label="t('snImport.importedBy')" width="150">
           <template #default="{ row }"><div>{{ row.created_by }}</div><div class="muted">{{ fmt(row.created_at) }}</div></template>
         </el-table-column>
-        <!-- 操作：去分配（还有待分配的号、只涉及一张单据时直达该单据）、整单删除（有已分配的号时置灰并说明原因；已删除的不显示） -->
+        <!-- 操作：去分配（还有待分配的号、只涉及一张单据时直达该单据）、整单删除（状态不限，删原单上的号） -->
         <el-table-column :label="t('common.actions')" width="150" fixed="right">
           <template #default="{ row }">
-            <template v-if="!row.deleted_at">
-              <router-link v-if="row.pending" class="op" :to="{ path: '/allocate', query: row.bills.length === 1 ? { pi: row.pis[0], bill: row.bills[0] } : { pi: row.pis[0] } }">
-                {{ t("snImport.toAllocate") }}
-              </router-link>
-              <el-tooltip :disabled="row.deletable" :content="t('snImport.cannotDeleteTip', { n: row.allocated })" placement="top">
-                <span class="op">
-                  <el-button link type="danger" :disabled="!row.deletable" :loading="deleting === row.import_no" @click="deleteImport(row.import_no)">
-                    {{ t("snImport.deleteAll") }}
-                  </el-button>
-                </span>
-              </el-tooltip>
-            </template>
+            <router-link v-if="row.pending" class="op" :to="{ path: '/allocate', query: row.bills.length === 1 ? { pi: row.pis[0], bill: row.bills[0] } : { pi: row.pis[0] } }">
+              {{ t("snImport.toAllocate") }}
+            </router-link>
+            <span class="op">
+              <el-button link type="danger" :loading="deleting === row.import_no" @click="deleteImport(row.import_no)">
+                {{ t("snImport.deleteAll") }}
+              </el-button>
+            </span>
           </template>
         </el-table-column>
       </el-table>
@@ -123,8 +117,10 @@
 /** SN 导入：系统之外已有的 SN 按导入模板（PI、单据编号、ERP行号、物料编码、完整 SN、流水位数、进制位数、流水号（选填，
  *  不填按十进制流水号换算）、十进制流水号、附件项次、米数、产品单位、生产组织编号（选填）、生产组织，与分配页「已分配」下载的列相同；
  *  客户编码不在模板里，取单据的；按列名认列、顺序不限、其他列不读）导入；单据在系统中已有生成或已分配的 SN 时不能导入：
- *  号进号池、在 SN 分配页待分配；分配后照常推送 / 拉取，也可转移（不能在生成页删号）；生成页与生成的号一样计数（占所在物料行的额度），
- *  别的单据生成撞上这些号整次回滚。列表一行一个导入单，展开看逐枚的号（snImport/ImportItems.vue）。
+ *  号进号池、在 SN 分配页待分配；分配后照常推送 / 拉取，也可转移；生成页与生成的号一样计数（占导入时物料行的额度），
+ *  也与生成的号一样能在生成页删号（状态不限）；别的单据生成撞上这些号整次回滚。
+ *  列表一行一个导入单，只列没删除、还在原单上的号（转到别的单据的号归目标单据管），一枚都没有的导入单不列出；
+ *  展开看逐枚的号（snImport/ImportItems.vue）。
  *  选文件后先由后端检查（不落库，逐行列出不能导入的原因），没有问题行才能确定导入；确定时后端再检查一遍，
  *  有一行不能导入整个文件都不导入。 */
 import { onMounted, reactive, ref } from "vue";
@@ -169,21 +165,22 @@ async function search(page = 1) {
   if (lq.import_no.trim() && list.items.value.length === 1) expanded.value = [list.items.value[0].import_no];
 }
 
-/** 整单删除：导入单的号全部待分配时才能删（号从号池移除，之后可重新导入）；有已分配的号时只提示、不删。 */
+/** 整单删除（状态不限）：删导入单里还在原单上的号，与生成页删号一样（存入删号记录、作废未确认的交付批次，之后可重新导入）；
+ *  转到别的单据的号不删。确认框列出枚数、待分配 / 已分配、单据数、要作废的批次，原因选填。 */
 const deleting = ref("");
 async function deleteImport(no: string) {
   deleting.value = no;
   try {
     const s = await api.snImportSummary(no);
-    if (!s.deletable) {
-      await ElMessageBox.alert(t("snImport.cannotDelete", { no, n: s.allocated }), { type: "warning" });
-      return;
-    }
-    await ElMessageBox.confirm(t("snImport.deleteConfirm", { no, qty: s.qty, bills: s.bills.length }), {
+    const msg = t("snImport.deleteConfirm", { no, qty: s.qty, pending: s.pending, allocated: s.allocated, bills: s.bills.length })
+      + (s.batches.length ? t("snImport.deleteBatches", { batches: s.batches.join("、") }) : "");
+    const { value } = await ElMessageBox.prompt(msg, t("snImport.deleteAll"), {
       type: "warning",
       confirmButtonText: t("common.delete"),
+      inputPlaceholder: t("snImport.deleteReason"),
+      inputValidator: (v: string) => (v || "").trim().length <= 500 || t("snImport.deleteReasonTooLong"),
     });
-    const r = await api.snImportDelete(no);
+    const r = await api.snImportDelete(no, (value || "").trim() || null);
     ElMessage.success(t("snImport.deletedDone", { no, qty: r.qty }));
     await list.load();
   } catch {

@@ -11,6 +11,7 @@ from app.api.deps import OperatorDep, download, page_of, run_sync
 from app.core.errors import ErrorCode, biz
 from app.modules.sn.services import sn_import
 from app.schemas.common import OptInt
+from app.schemas.gen import ImportDeleteIn
 
 router = APIRouter(prefix="/sn-import", tags=["sn-import"])
 
@@ -53,7 +54,8 @@ async def import_run(request: Request, cu: OperatorDep, file_name: str | None = 
 
 @router.get(
     "/imports/{import_no}",
-    summary="整单删除确认：导入单的枚数、待分配 / 已分配枚数、涉及的 PI 与单据；deletable = 全部待分配",
+    summary="整单删除确认：导入单里还在原单上的号（要删的号，状态不限）的枚数、各状态枚数、待分配 / 已分配枚数、"
+    "涉及的 PI、单据与生产组织、要作废的交付批次",
 )
 def import_summary(import_no: str, cu: OperatorDep) -> dict:
     return sn_import.summary(cu, import_no)
@@ -61,13 +63,17 @@ def import_summary(import_no: str, cu: OperatorDep) -> dict:
 
 @router.post(
     "/imports/{import_no}/delete",
-    summary="整单删除：导入单的号全部待分配时从号池移除（之后可重新导入），导入记录标为已删除；有已分配的号不能删",
+    summary="整单删除：导入单里还在原单上的号（状态不限）与生成页删号一样删除（存档、作废未确认的批次、导入记录标为"
+    "已删除，之后可重新导入）；转到别的单据的号不删。请求体可带原因 reason（选填）",
 )
-def import_delete(import_no: str, cu: OperatorDep) -> dict:
-    return sn_import.delete(cu, import_no)
+def import_delete(import_no: str, cu: OperatorDep, body: ImportDeleteIn | None = None) -> dict:
+    return sn_import.delete(cu, import_no, body.reason if body else None)
 
 
-@router.get("/items", summary="已导入的号（新的在前）：按 PI、单据编号、SN（前缀）、导入单号筛选，分页")
+@router.get(
+    "/items",
+    summary="已导入的号（新的在前，只列没删除、还在原单上的号）：按 PI、单据编号、SN（前缀）、导入单号筛选，分页",
+)
 def import_items(
     cu: OperatorDep,
     pi: str | None = None,
@@ -83,7 +89,8 @@ def import_items(
 
 @router.get(
     "/imports",
-    summary="已导入的号按导入单号汇总（新的在前）：PI、单据、枚数、待分配 / 已分配枚数、能否整单删除；筛选同 /items",
+    summary="已导入的号按导入单号汇总（新的在前，只算没删除、还在原单上的号）：PI、单据、枚数、待分配 / 已分配枚数；"
+    "筛选同 /items",
 )
 def import_list(
     cu: OperatorDep,

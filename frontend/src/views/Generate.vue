@@ -263,11 +263,11 @@
             <el-table-column :label="t('generate.endSn')" :min-width="lineW.sn">
               <template #default="{ row }"><span class="sn-mono">{{ row.end_sn || "—" }}</span></template>
             </el-table-column>
-            <!-- 操作列：有号时删号（状态不限，已分配的也可删）；选规则按整张 PI，在底部操作栏 -->
+            <!-- 操作列：有号时删号（生成的与导入的号都能删，状态不限，已分配的也可删）；选规则按整张 PI，在底部操作栏 -->
             <el-table-column :label="t('common.actions')" :min-width="lineW.actions" align="right">
               <template #default="{ row }">
                 <span class="ops" @click.stop>
-                  <el-button v-if="lineFilter !== 'TODO' && ownSns(row) > 0" link type="danger" size="small"
+                  <el-button v-if="lineFilter !== 'TODO' && hasSns(row)" link type="danger" size="small"
                     :disabled="!!running" @click="openDelete([row])">{{ t("generate.delete") }}</el-button>
                 </span>
               </template>
@@ -1110,10 +1110,10 @@ async function cancelGen() {
 
 // ---------------- 删号：所选物料行的号（状态不限），或按 SN 起止号；删前缀最后一段时最大号退回，删中间或前面的号留下空号段
 
-/** 物料行上本系统生成的号的枚数：导入的号计入已生成，但不能在生成页删号，删号只看生成的号。 */
-const ownSns = (l: OrderLine) => l.generated_qty - (l.imported_qty || 0);
-/** 底部「删号」的对象：所选物料行中挂着生成的号的。 */
-const deleteRows = computed(() => pickedRows.value.filter((l) => ownSns(l) > 0));
+/** 物料行挂着号（生成的与导入的都算：导入的号与生成的号一样能删，状态不限）。 */
+const hasSns = (l: OrderLine) => l.generated_qty > 0;
+/** 底部「删号」的对象：所选物料行中挂着号的。 */
+const deleteRows = computed(() => pickedRows.value.filter(hasSns));
 
 const deleteDlg = ref<InstanceType<typeof DeleteDialog> | null>(null);
 

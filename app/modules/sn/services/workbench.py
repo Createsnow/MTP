@@ -461,7 +461,8 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
         b["lines"].append(v)
     # 各单据挂在本 PI 下的号（生成的与 SN 导入的一样计）：待分配、待推送枚数（单据分配状态与分配页左侧同一口径），
     # 及各物料行现有号的开始 / 结束 SN 号（最小、最大的完整 SN，与分配页物料行同一口径），按物料行一次取出；
-    # 导入的号所在物料行取导入记录的当前行号，并计入该行的已生成、已分配（imported_qty = 其中导入的枚数，不能删号）
+    # 导入的号所在物料行取导入记录的当前行号，并计入该行的已生成、已分配
+    # （imported_qty = 其中导入的枚数；与生成的号一样能删号）
     isql, iargs = factories.item_scope_sql(facs, "i.")
     items: dict[str, tuple[int, int]] = {}
     line_sn: dict[tuple[str, int], dict] = {}

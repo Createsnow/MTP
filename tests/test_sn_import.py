@@ -454,7 +454,7 @@ def test_generation_refuses_imported_sn(w, api, sql):
 def test_imported_sns_count_like_generated(w, api, sql):
     """生成页不锁定导入的单据：导入到物料行的号与生成的号一样计数——该行已生成、本单生成数、可生成（数量 − 导入的枚数）、
     开始 / 结束 SN、单据与 PI 的已生成、待分配、可生成都算上（生成页列表与详情、分配页「还可生成」同一口径）；
-    该行挂着号，附件项次、米数、产品单位不能改；导入的号不能在生成页删号；其余照原来：剩下的额度照常选规则生成，
+    该行挂着号，附件项次、米数、产品单位不能改；导入的号与生成的号一样在生成页删号的范围里；其余照原来：剩下的额度照常选规则生成，
     生成后这张单据不能再导入；整单删除导入后计数退回。"""
     org, pi, bill = mk(w, ("M1", 3))
     other = uid("MO")
@@ -484,8 +484,9 @@ def test_imported_sns_count_like_generated(w, api, sql):
     row = ok(api.get(f"/api/generate/pis?q={pi}", w.admin))["items"][0]
     assert (row["total_qty"], row["generated_qty"], row["quota"], row["pending_alloc"]) == (5, 1, 4, 1)
     assert ok(api.get(f"/api/allocation/context?pi={pi}", w.admin))["summary"]["quota"] == 4
-    # 导入的号不能在生成页删号
-    assert api.post("/api/generate/delete", {"pi_no": pi, "bills": [bill]}, w.admin).code == "DELETE_NOTHING"
+    # 导入的号在生成页删号的范围里（这里只看确认框，不删）
+    pv = ok(api.post("/api/generate/delete/preview", {"pi_no": pi, "bills": [bill]}, w.admin))
+    assert (pv["qty"], pv["imported"], pv["by_status"]) == (1, 1, {"PENDING_ALLOC": 1})
     # 剩下的额度照常生成（同一行接着出 2 枚）
     p = "J" + uid("").replace("-", "")
     ok(w.bind_pi(pi, w.rule(p, with_length=False, pi=pi)))
@@ -575,7 +576,7 @@ def test_pi_fully_imported_is_generated(w, api, sql):
 
 
 def test_import_list_groups_by_import_no(w, api, sql):
-    """导入页列表一行一个导入单：枚数、待分配 / 已分配、能否整单删除；分配后不能删，删除后标为已删除。"""
+    """导入页列表一行一个导入单：枚数、待分配 / 已分配；整单删除不限状态（分配后照样能删）。"""
     org, pi, bill = mk(w, ("M1", 3))
     a, b = uid("GA"), uid("GB")
     no = ok(run(api, xlsx(rec(pi, bill, a, org), rec(pi, bill, b, org, serial="000002")), w.admin, name="g.xlsx"))[
@@ -597,7 +598,7 @@ def test_import_list_groups_by_import_no(w, api, sql):
     assert ok(api.get(f"/api/sn-import/imports?sn={b}", w.admin))["items"][0]["qty"] == 2
     w.allocate(pi, lines=[(bill, 0)])
     x = ok(api.get(f"/api/sn-import/imports?import_no={no}", w.admin))["items"][0]
-    assert (x["pending"], x["allocated"], x["deletable"]) == (0, 2, False)
+    assert (x["pending"], x["allocated"], x["deletable"]) == (0, 2, True)
 
 
 def test_imported_sns_allocate_by_erp_line(w, api, sql):
@@ -639,9 +640,12 @@ def test_imported_sns_are_allocated_and_delivered_with_full_items(w, api, sql):
     gb = next(x for x in ctx["bills"] if x["bill_no"] == bill)
     # 导入的号与生成的号一样计数：2 枚占满本行额度，单据待分配
     assert (gb["alloc_state"], gb["pending_alloc"], gb["quota"], gb["segments"]["use_count"]) == ("PENDING", 2, 0, 0)
-    # 删号：按单据删没有号，按 SN 删视为不存在
-    assert api.post("/api/generate/delete", {"pi_no": pi, "bills": [bill]}, w.admin).code == "DELETE_NOTHING"
-    assert api.post("/api/generate/delete", {"pi_no": pi, "start_sn": a}, w.admin).code == "DELETE_SN_NOT_FOUND"
+    # 删号（确认框，不删）：按单据删含导入的号；按 SN 只能删单枚，起止号是一段时拒绝
+    pv = ok(api.post("/api/generate/delete/preview", {"pi_no": pi, "bills": [bill]}, w.admin))
+    assert (pv["qty"], pv["imported"]) == (2, 2)
+    assert ok(api.post("/api/generate/delete/preview", {"pi_no": pi, "start_sn": a}, w.admin))["qty"] == 1
+    r = api.post("/api/generate/delete/preview", {"pi_no": pi, "start_sn": a, "end_sn": b}, w.admin)
+    assert (r.status, r.code) == (400, "DELETE_IMPORT_RANGE")
     # 分配页：与生成的物料行一样按 ERP行号一行，分到单据的生产组织；订单数量、十进制流水取得到
     al = ok(api.get(f"/api/allocation/context?pi={pi}", w.admin))
     line = next(x for x in al["lines"] if x["bill_no"] == bill)
@@ -976,20 +980,24 @@ def test_columns_found_by_name_in_any_order(w, api, sql):
     assert sql.scalar("SELECT length_text FROM sn_item WHERE sn = %s", b) is None
 
 
-def test_delete_whole_import_only_while_all_pending(w, api, sql):
-    """整单删除：导入单的号全部待分配时才能删，号从号池移除、记录标为已删除，之后可重新导入同样的号；
-    有一枚已分配就不能删；删过的再删报不存在；普通操作员只能删授权组织的导入单。"""
+def test_delete_whole_import_any_status(w, api, sql):
+    """整单删除（2026-11-30 起不限状态）：与生成页删号一样——号从号池移除并存入删号存档（生成页「删号记录」可见）、
+    导入记录标为已删除、导入页不再列出（导入单整行消失，只留审计痕迹），之后可重新导入同样的号；
+    已分配、已推送的也能删，未确认的交付批次作废，重新导入的号 rev 接着删前的加 1（MES 不会当旧数据跳过）；
+    删过的再删报不存在；普通操作员只能删授权组织的导入单。"""
     org, pi, bill = mk(w, ("M1", 1))
     _, pi2, bill2 = mk(w, ("M1", 1), org=org)
+    w.enable_mes(org)
     a, b, c = uid("SA"), uid("SB"), uid("SC")
     first = ok(run(api, xlsx(rec(pi, bill, a, org), rec(pi2, bill2, b, org)), w.admin))["import_no"]
     s = ok(api.get(f"/api/sn-import/imports/{first}", w.admin))
-    assert (s["qty"], s["pending"], s["allocated"], s["deletable"], s["bills"]) == (
+    assert (s["qty"], s["pending"], s["allocated"], s["deletable"], s["bills"], s["pis"]) == (
         2,
         2,
         0,
         True,
         sorted([bill, bill2]),
+        sorted([pi, pi2]),
     )
     other = w.user(emp("OP"), "operator", None, [w.org(uid("O")[:10])])
     assert api.post(f"/api/sn-import/imports/{first}/delete", {}, other).code == "FACTORY_FORBIDDEN"
@@ -998,21 +1006,48 @@ def test_delete_whole_import_only_while_all_pending(w, api, sql):
     assert sql.count("SELECT COUNT(*) FROM sn_item WHERE sn IN (%s, %s)", a, b) == 0
     assert sql.count("SELECT COUNT(*) FROM sn_import_item WHERE import_no = %s AND deleted_by = 'admin'", first) == 2
     assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'SN_IMPORT_DELETE' AND batch_no = %s", first) == 2
+    # 存入删号存档（同一删除单号，原因为默认原因），两张 PI 的「删号记录」各有一条
+    arch = sql.all("SELECT sn, del_no, reason FROM sn_item_deleted WHERE sn IN (%s, %s)", a, b)
+    assert {(x["del_no"], x["reason"]) for x in arch} == {(d["del_no"], "导入页整单删除")} and len(arch) == 2
+    assert [x["del_no"] for x in ok(api.get(f"/api/generate/deleted?pi={pi2}", w.admin))] == [d["del_no"]]
+    # 导入页不再列出（导入单整行消失），再删报不存在
+    assert ok(api.get(f"/api/sn-import/imports?import_no={first}", w.admin))["total"] == 0
+    assert ok(api.get(f"/api/sn-import/items?import_no={first}", w.admin))["total"] == 0
     assert api.post(f"/api/sn-import/imports/{first}/delete", {}, w.admin).code == "IMPORT_NOT_FOUND"
-    # 删后可重新导入同样的号；列表里旧记录为已删除，新记录待分配
+    assert api.get(f"/api/sn-import/imports/{first}", w.admin).code == "IMPORT_NOT_FOUND"
+    # 删后可重新导入同样的号；导入页只列新记录
     again = ok(run(api, xlsx(rec(pi, bill, a, org), rec(pi, bill, c, org)), w.admin))["import_no"]
     rows = ok(api.get(f"/api/sn-import/items?sn={a}", w.admin))["items"]
-    assert [(x["import_no"], x["status"], x["deleted_at"] is not None) for x in rows] == [
-        (again, "PENDING_ALLOC", False),
-        (first, None, True),
-    ]
-    # 有一枚已分配：整单不能删，号都还在
+    assert [(x["import_no"], x["status"], x["deleted_at"]) for x in rows] == [(again, "PENDING_ALLOC", None)]
+    # 已推送的也能删（状态不限），原因可填；重新导入后 rev 接着删前的加 1
     w.allocate(pi, lines=[(bill, 0)])
+    w.push()
+    assert sql.scalar("SELECT status FROM sn_item WHERE sn = %s", a) == "PUSHED"
+    rev = sql.scalar("SELECT rev FROM sn_item WHERE sn = %s", a)
     s = ok(api.get(f"/api/sn-import/imports/{again}", w.admin))
-    assert (s["allocated"], s["deletable"]) == (2, False)
-    r = api.post(f"/api/sn-import/imports/{again}/delete", {}, w.admin)
-    assert (r.status, r.code, r["params"]) == (409, "IMPORT_DELETE_ALLOCATED", {"import_no": again, "count": 2})
-    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE sn IN (%s, %s)", a, c) == 2
+    assert (s["qty"], s["pending"], s["allocated"], s["by_status"], s["deletable"]) == (2, 0, 2, {"PUSHED": 2}, True)
+    d = ok(api.post(f"/api/sn-import/imports/{again}/delete", {"reason": "导错了"}, w.admin))
+    assert d["qty"] == 2
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE sn IN (%s, %s)", a, c) == 0
+    assert sql.scalar("SELECT reason FROM sn_item_deleted WHERE del_no = %s LIMIT 1", d["del_no"]) == "导错了"
+    ok(run(api, xlsx(rec(pi, bill, a, org)), w.admin))
+    assert sql.scalar("SELECT rev FROM sn_item WHERE sn = %s", a) == rev + 1
+
+
+def test_delete_whole_import_with_unconfirmed_batch(w, api, sql):
+    """整单删除时号在未确认的交付批次里：批次作废（与生成页删号同一逻辑），号照样删。"""
+    org, pi, bill = mk(w, ("M1", 2))
+    w.enable_mes(org)
+    a, b = uid("SA"), uid("SB")
+    no = ok(run(api, xlsx(rec(pi, bill, a, org), rec(pi, bill, b, org, serial="000002")), w.admin))["import_no"]
+    w.allocate(pi, lines=[(bill, 0)])
+    w.push(receipts=False)
+    batch = sql.scalar("SELECT delivery_batch_no FROM sn_item WHERE sn = %s", a)
+    assert sql.scalar("SELECT result FROM sn_delivery_batch WHERE batch_no = %s", batch) == "UNCONFIRMED"
+    assert ok(api.get(f"/api/sn-import/imports/{no}", w.admin))["batches"] == [batch]
+    d = ok(api.post(f"/api/sn-import/imports/{no}/delete", {}, w.admin))
+    assert (d["qty"], d["voided"]) == (2, [batch])
+    assert sql.scalar("SELECT result FROM sn_delivery_batch WHERE batch_no = %s", batch) == "VOIDED"
 
 
 def test_material_map_moves_imported_sns_too(w, api, sql):
@@ -1172,3 +1207,135 @@ def test_dual_pi_import_carries_sn2_through_delivery_and_delete(w, api, sql):
     got = xlsx_rows(get_bytes(api, f"/api/export/file?factory_code={org}&pi={pi}&bill_no={bill}", w.admin))
     assert got[0] == FULL
     assert {r[5]: r[-1] for r in got[1:]} == {a: a2, b: b2}
+
+
+def _line(api, w, pi: str, bill: str, seq: int) -> dict:
+    bills = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))["bills"]
+    return next(x for x in next(b for b in bills if b["bill_no"] == bill)["lines"] if x["seq"] == seq)
+
+
+def test_generate_page_deletes_imported_sns(w, api, sql):
+    """生成页删号（2026-11-30 起）含导入的号、状态不限：按单枚 SN、按物料行（导入记录的当前行号）、按单据删；
+    导入的号只能单枚删，起止号里有导入的号拒绝；删后存入删号存档（「删号记录」可见）、导入记录标为已删除、
+    额度退回导入时的物料行、导入页不再列出；生成的号的前缀最大号照常退回，导入的号不涉及。"""
+    org, pi, bill = mk(w, ("M1", 3), ("M2", 3, "100", "2"))
+    a1, a2, b1 = uid("DA"), uid("DA"), uid("DB")
+    rows = [
+        rec(pi, bill, a1, org),
+        rec(pi, bill, a2, org, serial="000002"),
+        rec(pi, bill, b1, org, seq="2", material="M2", attach="2", serial="000003"),
+    ]
+    no = ok(run(api, xlsx(*rows), w.admin))["import_no"]
+    p = "K" + uid("").replace("-", "")
+    ok(w.bind_pi(pi, w.rule(p, with_length=False, pi=pi)))
+    w.generate(pi, lines=[(bill, 1)])
+    gen = sql.scalar("SELECT sn FROM sn_item WHERE bill_no = %s AND origin = 'GEN'", bill)
+    w.allocate(pi)
+    x = _line(api, w, pi, bill, 1)
+    assert (x["generated_qty"], x["imported_qty"], x["quota"]) == (3, 2, 0)
+    # 物料行上有导入的号：删号按钮看 generated_qty（含导入的）
+    assert _line(api, w, pi, bill, 2)["generated_qty"] == 1
+    # 起止号里有导入的号：拒绝
+    for body in (m(pi_no=pi, start_sn=a1, end_sn=a2), m(pi_no=pi, start_sn=gen, end_sn=a1)):
+        r = api.post("/api/generate/delete", body, w.admin)
+        assert (r.status, r.code) == (400, "DELETE_IMPORT_RANGE")
+    # 单枚删导入的号（已分配也能删）
+    d = ok(api.post("/api/generate/delete", m(pi_no=pi, start_sn=a1, end_sn=a1), w.admin))
+    assert (d["qty"], d["imported"], d["lines"]) == (1, 1, [{"bill_no": bill, "seq": 1, "qty": 1}])
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE sn = %s", a1) == 0
+    assert sql.scalar("SELECT status FROM sn_item_deleted WHERE sn = %s", a1) == "ALLOCATED"
+    assert sql.scalar("SELECT deleted_by FROM sn_import_item WHERE sn = %s", a1) == "admin"
+    assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'SN_DELETE' AND batch_no = %s", d["del_no"]) == 1
+    x = _line(api, w, pi, bill, 1)
+    assert (x["generated_qty"], x["imported_qty"], x["quota"]) == (2, 1, 1), "额度退回导入时的物料行"
+    assert d["del_no"] in [y["del_no"] for y in ok(api.get(f"/api/generate/deleted?pi={pi}", w.admin))]
+    listed = [y["sn"] for y in ok(api.get(f"/api/sn-import/items?import_no={no}", w.admin))["items"]]
+    assert sorted(listed) == sorted([a2, b1])
+    assert ok(api.get(f"/api/sn-import/imports?import_no={no}", w.admin))["items"][0]["qty"] == 2
+    # 按物料行删：第 2 行只有导入的号（号池单据序号为 0，按导入记录的当前行号认）
+    pv = ok(api.post("/api/generate/delete/preview", m(pi_no=pi, lines=[m(bill_no=bill, seq=2)]), w.admin))
+    assert (pv["qty"], pv["imported"], pv["lines"][0]["seq"], pv["prefix_rollback"]) == (1, 1, 2, [])
+    d = ok(api.post("/api/generate/delete", m(pi_no=pi, lines=[m(bill_no=bill, seq=2)]), w.admin))
+    assert (d["qty"], d["lines"]) == (1, [{"bill_no": bill, "seq": 2, "qty": 1}])
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE sn IN (%s, %s, %s)", a2, b1, gen) == 2
+    # 按单据删：生成的与导入的一起（同一删除单号），生成的号的前缀最大号退回
+    d = ok(api.post("/api/generate/delete", m(pi_no=pi, bills=[bill]), w.admin))
+    assert (d["qty"], d["imported"]) == (2, 1)
+    assert [x["prefix"] for x in d["prefix_rollback"]] == [p]
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE bill_no = %s", bill) == 0
+    x = _line(api, w, pi, bill, 1)
+    assert (x["generated_qty"], x["imported_qty"], x["quota"]) == (0, 0, 3)
+    # 导入单的号都删了：导入页整行消失；删掉的号可重新导入
+    assert ok(api.get(f"/api/sn-import/imports?import_no={no}", w.admin))["total"] == 0
+    ok(run(api, xlsx(rec(pi, bill, a1, org)), w.admin))
+
+
+def test_transferred_imported_sns_belong_to_target(w, api, sql):
+    """导入的号转到别的单据后归目标单据管：导入页不再列出，整单删除不删、不检查（权限、目标 PI 都不管）；
+    额度仍占导入时的物料行（转移不退额度，与生成的号一样），目标行已生成 +1、可生成不变；在目标 PI 的生成页删掉后
+    额度才退回原单。同单据转组织的号仍算原单的：整单删除一起删，普通操作员没有那个组织的权限就整单不删。"""
+    org, pi, bill = mk(w, ("M1", 3))
+    org_b = w.org(uid("O")[:10])
+    a, b, c = uid("TA"), uid("TB"), uid("TC")
+    rows = [rec(pi, bill, a, org), rec(pi, bill, b, org, serial="000002"), rec(pi, bill, c, org, serial="000003")]
+    no = ok(run(api, xlsx(*rows), w.admin))["import_no"]
+    w.allocate(pi)
+    # b 转单到目标单据（M1 在第 2 行）
+    _, _, to_bill = mk(w, ("M9", 1), ("M1", 5), org=org)
+    to_pi = sql.scalar("SELECT pi FROM sn_prd_mo WHERE bill_no = %s LIMIT 1", to_bill)
+    body = bill_body(
+        pi,
+        bill,
+        to_bill,
+        org,
+        to_pi=to_pi,
+        scope="MATERIAL",
+        lines=[m(material_code="M1", attach_no="1", mode="RANGE", start_sn=b)],
+    )
+    ok(api.post("/api/transfers", body, w.admin))
+    # c 在原单内转组织到 org_b
+    body2 = m(
+        factory_code=org,
+        pi_no=pi,
+        bill_no=bill,
+        scope="MATERIAL",
+        lines=[m(material_code="M1", attach_no="1", mode="RANGE", start_sn=c)],
+        to_factory=org_b,
+        to_pi=pi,
+        to_bill=bill,
+        reason="调拨",
+    )
+    ok(api.post("/api/transfers", body2, w.admin))
+    assert sql.one("SELECT bill_no, factory_code FROM sn_item WHERE sn = %s", c) == {
+        "bill_no": bill,
+        "factory_code": org_b,
+    }
+    # 导入页：b 不再列出；c 仍在原单上，照常列出
+    listed = sorted(y["sn"] for y in ok(api.get(f"/api/sn-import/items?import_no={no}", w.admin))["items"])
+    assert listed == sorted([a, c])
+    assert ok(api.get(f"/api/sn-import/imports?import_no={no}", w.admin))["items"][0]["qty"] == 2
+    # 额度：b 仍占原单的额度；目标行已生成 +1、可生成不变
+    x = _line(api, w, pi, bill, 1)
+    assert (x["generated_qty"], x["quota"]) == (2, 0)
+    t = _line(api, w, to_pi, to_bill, 2)
+    assert (t["generated_qty"], t["quota"]) == (1, 5)
+    # 整单删除：只删原单上的 a、c；普通操作员只有原组织的权限（c 在 org_b）整单不删
+    s = ok(api.get(f"/api/sn-import/imports/{no}", w.admin))
+    assert (s["qty"], s["bills"], s["orgs"]) == (2, [bill], sorted([org, org_b]))
+    op = w.user(emp("OP"), "operator", None, [org])
+    assert api.post(f"/api/sn-import/imports/{no}/delete", {}, op).code == "FACTORY_FORBIDDEN"
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE sn IN (%s, %s, %s)", a, b, c) == 3
+    d = ok(api.post(f"/api/sn-import/imports/{no}/delete", {}, w.admin))
+    assert d["qty"] == 2
+    assert [y["sn"] for y in sql.all("SELECT sn FROM sn_item WHERE sn IN (%s, %s, %s)", a, b, c)] == [b]
+    # 导入页整行消失；b 照常在目标单据，原单仍为 b 占 1 个额度
+    assert ok(api.get(f"/api/sn-import/imports?import_no={no}", w.admin))["total"] == 0
+    assert api.post(f"/api/sn-import/imports/{no}/delete", {}, w.admin).code == "IMPORT_NOT_FOUND"
+    x = _line(api, w, pi, bill, 1)
+    assert (x["generated_qty"], x["quota"]) == (0, 2)
+    # 在目标 PI 的生成页删掉 b：额度退回原单，目标行已生成 −1
+    d = ok(api.post("/api/generate/delete", m(pi_no=to_pi, start_sn=b), w.admin))
+    assert (d["qty"], d["imported"]) == (1, 1)
+    assert _line(api, w, pi, bill, 1)["quota"] == 3
+    t = _line(api, w, to_pi, to_bill, 2)
+    assert (t["generated_qty"], t["quota"]) == (0, 5)

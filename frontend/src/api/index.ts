@@ -167,7 +167,7 @@ export const api = {
   snImportItems: (params?: Q) => get("/sn-import/items", params),
   snImportList: (params?: Q) => get("/sn-import/imports", params),
   snImportSummary: (no: string) => get(`/sn-import/imports/${enc(no)}`),
-  snImportDelete: (no: string) => post(`/sn-import/imports/${enc(no)}/delete`),
+  snImportDelete: (no: string, reason?: string | null) => post(`/sn-import/imports/${enc(no)}/delete`, { reason: reason || null }),
 
   // ---------------- 查询与留痕
   items: (params?: Q) => get("/sn", params),

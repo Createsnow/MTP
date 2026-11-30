@@ -27,8 +27,7 @@
       </el-table-column>
       <el-table-column :label="t('snImport.status')" min-width="150">
         <template #default="{ row }">
-          <el-tag v-if="row.deleted_at" size="small" type="info" effect="plain" disable-transitions>{{ t("snImport.deleted") }}</el-tag>
-          <template v-else-if="row.status">
+          <template v-if="row.status">
             <StatusTag :status="row.status" />
             <router-link v-if="row.status === 'PENDING_ALLOC'" class="ml" :to="{ path: '/allocate', query: { pi: row.pi_no, bill: row.bill_no } }">{{ t("snImport.toAllocate") }}</router-link>
             <div v-if="row.cur_bill && (row.cur_bill !== row.bill_no || row.cur_pi !== row.pi_no)" class="muted">{{ t("snImport.current", { pi: row.cur_pi, bill: row.cur_bill }) }}</div>
@@ -46,7 +45,8 @@
 </template>
 
 <script setup lang="ts">
-/** SN 导入页：一个导入单展开后的逐枚明细（接口 /sn-import/items 按导入单号筛选，与原来逐枚列表同一接口、同一字段）。 */
+/** SN 导入页：一个导入单展开后的逐枚明细（接口 /sn-import/items 按导入单号筛选，与原来逐枚列表同一接口、同一字段）；
+ *  只列没删除、还在原单上的号。 */
 import { onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "@/api";

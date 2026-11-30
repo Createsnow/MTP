@@ -14,6 +14,8 @@
     <div v-if="info" v-loading="loading" class="info">
       <!-- 不列状态、枚数（枚数在删除按钮上）；删的是前缀最后一段时提示最大号退回到几、下次从几生成 -->
       <p v-if="info.orgs.length" class="muted">{{ t("common.factory") }}：{{ info.orgs.map((o: string) => nameOf(o)).join("、") }}</p>
+      <!-- 其中 SN 导入的号：与生成的号一样删除，删后导入页不再列出、额度退回导入时的物料行 -->
+      <p v-if="info.imported" class="muted">{{ t("generate.deleteImported", { n: num(info.imported) }) }}</p>
       <el-alert
         v-for="x in info.prefix_rollback || []"
         :key="x.prefix"
@@ -34,7 +36,8 @@
 </template>
 
 <script setup lang="ts">
-/** 删号：按物料行 / 单据（打开时给出），或按 SN 起止号（弹窗里填）。先取确认框数据（枚数、生产组织）再确认，
+/** 删号：按物料行 / 单据（打开时给出），或按 SN 起止号（弹窗里填）。生成的号与 SN 导入的号都能删（导入的号只能
+ *  单枚删，起止号里有导入的号时后端拒绝）。先取确认框数据（枚数、生产组织、其中导入的枚数）再确认，
  *  弹窗只列生产组织与原因，枚数显示在删除按钮上；原因选填（不填后端记默认原因）。号的状态不限；删的是前缀最后一段时
  *  前缀最大号退回（不留空号段，确认框提示退回到几、下次从几生成），删中间或前面的号留下空号段。
  *  父组件用 ref 调 open({ lines }) 或 open({ sn: true })，完成后收到 done（带删后的空号段）。 */
