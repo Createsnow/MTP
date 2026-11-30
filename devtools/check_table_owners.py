@@ -46,9 +46,8 @@ TABLE_OWNER: dict[str, str] = {
     "sn_bill_ledger": ORDER,
     "sn_bill_ledger_line": ORDER,
     "sn_order_alert": ORDER,
-    "sn_line_attach": ORDER,
-    "sn_line_length": ORDER,
-    "sn_line_unit": ORDER,
+    # 物料行补填（附件项次、米数、产品单位合为一张表，按 kind 区分）
+    "sn_line_fill": ORDER,
     # 物料行失效条件（阶段 4b 由 SN 改归工单：判断的是生产订单物料行的状态）
     "sn_line_void_rule": ORDER,
     # SN 管理：规则、生成、号池、导入、交付、转移、统计

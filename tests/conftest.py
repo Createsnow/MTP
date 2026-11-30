@@ -743,7 +743,7 @@ _SN_TABLES = (
     "sn_gen_job",
     "sn_gen_preview",
     "sn_line_count",
-    "sn_line_attach",
+    "sn_line_fill",
     "sn_pi_counter",
     "sn_pi_rule",
     "sn_pi_rule2",

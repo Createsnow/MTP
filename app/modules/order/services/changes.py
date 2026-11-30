@@ -388,13 +388,14 @@ def _attach_k3(cu: CurrentUser, bill_no: str) -> list[str]:
     （页面填写值优先，生成仍用填写值；要用金蝶值，在生成页把附件项次留空即改回）。"""
     out = []
     for r in db.all(
-        "SELECT m.seq, m.attach_no, a.manual_value FROM sn_line_attach a "
+        "SELECT m.seq, m.attach_no, a.manual_value FROM sn_line_fill a "
         "JOIN sn_prd_mo m ON m.bill_no = a.bill_no AND m.seq = a.seq "
-        "WHERE a.bill_no = %s AND m.attach_no <> '' AND a.k3_value <> m.attach_no",
+        "WHERE a.bill_no = %s AND a.kind = 'ATTACH' AND m.attach_no <> '' AND a.k3_value <> m.attach_no",
         bill_no,
     ):
         db.exec(
-            "UPDATE sn_line_attach SET k3_value = %s, updated_at = %s WHERE bill_no = %s AND seq = %s",
+            "UPDATE sn_line_fill SET k3_value = %s, updated_at = %s "
+            "WHERE bill_no = %s AND seq = %s AND kind = 'ATTACH'",
             r["attach_no"],
             util.now(),
             bill_no,

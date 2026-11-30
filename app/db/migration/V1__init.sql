@@ -200,12 +200,11 @@ CREATE TABLE sn_prd_mo (
   synced_at     DATETIME      NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY ux_prd_mo_line (bill_no, seq),
-  KEY ix_prd_mo_pi (pi),
   KEY ix_prd_mo_customer (customer_code),
   KEY ix_prd_mo_org (org_code, pi),
   KEY ix_prd_mo_modify (modify_time),
   KEY ix_prd_mo_bill_modify (bill_no, modify_time, org_code),
-  KEY ix_prd_mo_pi_modify (pi, modify_time, bill_no, org_code)
+  KEY ix_prd_mo_pi_modify (pi, modify_time, bill_no, org_code) COMMENT '也用于按 PI 查（最左列为 pi，不另建单列索引）'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='生产订单快照';
 
 -- 订单同步状态（一行）
@@ -283,42 +282,20 @@ CREATE TABLE sn_seq (
   PRIMARY KEY (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='单号序列';
 
--- 附件项次补填（快照之外）
-CREATE TABLE sn_line_attach (
+-- 物料行补填（快照之外）：页面填写的附件项次、米数、产品单位，每种一行（原 sn_line_attach / sn_line_length / sn_line_unit 三张表合并，
+-- 字段与用法不变）。金蝶为空或需改时由总部在生成页填写；留空或填回金蝶值即删掉这一行，改回金蝶值
+CREATE TABLE sn_line_fill (
   bill_no        VARCHAR(64) NOT NULL,
   seq            INT         NOT NULL,
-  manual_value   VARCHAR(64) NOT NULL COMMENT '手工值',
+  kind           VARCHAR(8)  NOT NULL COMMENT 'ATTACH 附件项次 / LENGTH 米数 / UNIT 产品单位',
+  manual_value   VARCHAR(64) NOT NULL COMMENT '手工值（字符串原样；米数、产品单位不含中文）',
   material_code  VARCHAR(64) NOT NULL DEFAULT '' COMMENT '填写时的物料编码；之后同序号物料变了视为对不上',
-  k3_value       VARCHAR(64) NOT NULL DEFAULT '' COMMENT '金蝶后来返回的值',
+  k3_value       VARCHAR(64) NOT NULL DEFAULT '' COMMENT '附件项次：金蝶后来返回的值（米数、产品单位不用，为空串）',
   filled_by      VARCHAR(32) NOT NULL,
   filled_at      DATETIME    NOT NULL,
   updated_at     DATETIME    NOT NULL,
-  PRIMARY KEY (bill_no, seq)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='附件项次补填';
-
--- 米数补填（快照之外；金蝶为空或含中文时由总部填写）
-CREATE TABLE sn_line_length (
-  bill_no        VARCHAR(64) NOT NULL,
-  seq            INT         NOT NULL,
-  manual_value   VARCHAR(64) NOT NULL COMMENT '手工值（米数，字符串原样）',
-  material_code  VARCHAR(64) NOT NULL DEFAULT '' COMMENT '填写时的物料编码；之后同序号物料变了视为对不上',
-  filled_by      VARCHAR(32) NOT NULL,
-  filled_at      DATETIME    NOT NULL,
-  updated_at     DATETIME    NOT NULL,
-  PRIMARY KEY (bill_no, seq)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='米数补填';
-
--- 产品单位补填（快照之外；金蝶为空或含中文（条、个等）时由总部填写，规则带单位时须填写才能生成）
-CREATE TABLE sn_line_unit (
-  bill_no        VARCHAR(64) NOT NULL,
-  seq            INT         NOT NULL,
-  manual_value   VARCHAR(64) NOT NULL COMMENT '手工值（产品单位，不含中文，字符串原样）',
-  material_code  VARCHAR(64) NOT NULL DEFAULT '' COMMENT '填写时的物料编码；之后同序号物料变了视为对不上',
-  filled_by      VARCHAR(32) NOT NULL,
-  filled_at      DATETIME    NOT NULL,
-  updated_at     DATETIME    NOT NULL,
-  PRIMARY KEY (bill_no, seq)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='产品单位补填';
+  PRIMARY KEY (bill_no, seq, kind)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='物料行补填（附件项次、米数、产品单位）';
 
 -- 物料行计数（快照之外，快照覆盖或单据离开快照都不丢）
 CREATE TABLE sn_line_count (

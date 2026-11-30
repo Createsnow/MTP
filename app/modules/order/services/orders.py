@@ -662,6 +662,20 @@ def _must_line(no: str, seq: int | None) -> dict:
     return line
 
 
+#: 物料行补填（sn_line_fill.kind）：页面填写的附件项次、米数、产品单位，每种一行
+FILL_ATTACH, FILL_LENGTH, FILL_UNIT = "ATTACH", "LENGTH", "UNIT"
+
+_FILL_GET = "SELECT * FROM sn_line_fill WHERE bill_no = %s AND seq = %s AND kind = %s FOR UPDATE"
+_FILL_DEL = "DELETE FROM sn_line_fill WHERE bill_no = %s AND seq = %s AND kind = %s"
+#: 米数、产品单位的填写（不用 k3_value，保持空串）
+_FILL_UPSERT = (
+    "INSERT INTO sn_line_fill(bill_no, seq, kind, manual_value, material_code, filled_by, filled_at, updated_at) "
+    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE manual_value = VALUES(manual_value), "
+    "material_code = VALUES(material_code), filled_by = VALUES(filled_by), filled_at = VALUES(filled_at), "
+    "updated_at = VALUES(updated_at)"
+)
+
+
 def effective_attach(line: dict, fill: dict | None) -> tuple[str, str]:
     """附件项次的生效值与来源：MANUAL 页面填写（金蝶有值时也可改，优先）/ K3 金蝶值 / EMPTY 待填写（必填，不能生成）。
     填写后同序号的物料变了，填写值作废。"""
@@ -690,20 +704,21 @@ def fill_attach(cu: CurrentUser, bill_no: str | None, seq: int | None, value: st
         if not v and not k3v:
             raise biz(ErrorCode.ATTACH_INVALID)
         _check_editable(no, line["seq"])
-        prev = db.one("SELECT * FROM sn_line_attach WHERE bill_no = %s AND seq = %s FOR UPDATE", no, seq)
+        prev = db.one(_FILL_GET, no, seq, FILL_ATTACH)
         now = util.now()
         if not v:
             # 留空：撤掉页面填写，改回金蝶值
-            db.exec("DELETE FROM sn_line_attach WHERE bill_no = %s AND seq = %s", no, seq)
+            db.exec(_FILL_DEL, no, seq, FILL_ATTACH)
         else:
             db.exec(
-                "INSERT INTO sn_line_attach(bill_no, seq, manual_value, material_code, k3_value, filled_by, filled_at, "
-                "updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
+                "INSERT INTO sn_line_fill(bill_no, seq, kind, manual_value, material_code, k3_value, filled_by, "
+                "filled_at, updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
                 "manual_value = VALUES(manual_value), material_code = VALUES(material_code), "
                 "k3_value = VALUES(k3_value), filled_by = VALUES(filled_by), "
                 "filled_at = VALUES(filled_at), updated_at = VALUES(updated_at)",
                 no,
                 seq,
+                FILL_ATTACH,
                 v,
                 line["material_code"],
                 k3v,
@@ -748,14 +763,6 @@ def _length_value(value: str | None) -> str | None:
     return v
 
 
-_LENGTH_UPSERT = (
-    "INSERT INTO sn_line_length(bill_no, seq, manual_value, material_code, filled_by, filled_at, updated_at) "
-    "VALUES (%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE manual_value = VALUES(manual_value), "
-    "material_code = VALUES(material_code), filled_by = VALUES(filled_by), filled_at = VALUES(filled_at), "
-    "updated_at = VALUES(updated_at)"
-)
-
-
 def fill_length(cu: CurrentUser, bill_no: str | None, seq: int | None, value: str | None) -> dict:
     """填写米数（金蝶为空时规则带米数则必填；金蝶有值时可选改，留空或填回金蝶值即改回金蝶值）；
     物料行有号后不能改。值不写回金蝶。"""
@@ -766,13 +773,13 @@ def fill_length(cu: CurrentUser, bill_no: str | None, seq: int | None, value: st
     with locks.with_pi_lock(line["pi"]), db.tx():
         line = _must_line(no, seq)
         _check_editable(no, line["seq"])
-        prev = db.one("SELECT * FROM sn_line_length WHERE bill_no = %s AND seq = %s FOR UPDATE", no, seq)
+        prev = db.one(_FILL_GET, no, seq, FILL_LENGTH)
         now = util.now()
         if v is None or v == codec.clean_length(line["length_raw"]):
             v = None
-            db.exec("DELETE FROM sn_line_length WHERE bill_no = %s AND seq = %s", no, seq)
+            db.exec(_FILL_DEL, no, seq, FILL_LENGTH)
         else:
-            db.exec(_LENGTH_UPSERT, no, seq, v, line["material_code"], cu.emp_no, now, now)
+            db.exec(_FILL_UPSERT, no, seq, FILL_LENGTH, v, line["material_code"], cu.emp_no, now, now)
         if (None if prev is None else prev["manual_value"]) != v:
             audit.record(
                 cu,
@@ -814,9 +821,6 @@ def _unit_value(value: str | None) -> str | None:
     return v
 
 
-_UNIT_UPSERT = _LENGTH_UPSERT.replace("sn_line_length", "sn_line_unit")
-
-
 def fill_unit(cu: CurrentUser, bill_no: str | None, seq: int | None, value: str | None) -> dict:
     """填写产品单位（金蝶为空时规则带单位则必填；金蝶有值时可选改，留空或填回金蝶值即改回金蝶值）；
     填写的值不能含中文（如 M、m、L）；物料行有号后不能改。值不写回金蝶。"""
@@ -827,13 +831,13 @@ def fill_unit(cu: CurrentUser, bill_no: str | None, seq: int | None, value: str 
     with locks.with_pi_lock(line["pi"]), db.tx():
         line = _must_line(no, seq)
         _check_editable(no, line["seq"])
-        prev = db.one("SELECT * FROM sn_line_unit WHERE bill_no = %s AND seq = %s FOR UPDATE", no, seq)
+        prev = db.one(_FILL_GET, no, seq, FILL_UNIT)
         now = util.now()
         if v is None or v == util.trim(line["unit"]):
             v = None
-            db.exec("DELETE FROM sn_line_unit WHERE bill_no = %s AND seq = %s", no, seq)
+            db.exec(_FILL_DEL, no, seq, FILL_UNIT)
         else:
-            db.exec(_UNIT_UPSERT, no, seq, v, line["material_code"], cu.emp_no, now, now)
+            db.exec(_FILL_UPSERT, no, seq, FILL_UNIT, v, line["material_code"], cu.emp_no, now, now)
         if (None if prev is None else prev["manual_value"]) != v:
             audit.record(
                 cu,
@@ -856,9 +860,9 @@ def _line_view_of(line: dict) -> dict:
 #: 物料行在本系统做的配置：手填的附件项次、手填的米数、手填的产品单位（规则按单据登记，见 sn 的 rules.effective_regs，
 #: 在生成页「选规则」改选）
 _LINE_CONFIG = (
-    ("sn_line_attach", "attach"),
-    ("sn_line_length", "length"),
-    ("sn_line_unit", "unit"),
+    (FILL_ATTACH, "attach"),
+    (FILL_LENGTH, "length"),
+    (FILL_UNIT, "unit"),
 )
 
 
@@ -891,11 +895,7 @@ def revoke_config(cu: CurrentUser, pi_in: str | None, lines_in: list[dict] | Non
         free = [r for r in rows if edit_lock(counts.get((r["bill_no"], r["seq"]))) is None]
         done: list[tuple[dict, list[str]]] = []
         for r in free:
-            gone = [
-                kind
-                for table, kind in _LINE_CONFIG
-                if db.exec(f"DELETE FROM {table} WHERE bill_no = %s AND seq = %s", r["bill_no"], r["seq"])
-            ]
+            gone = [kind for fill_kind, kind in _LINE_CONFIG if db.exec(_FILL_DEL, r["bill_no"], r["seq"], fill_kind)]
             if gone:
                 done.append((r, gone))
         if done:
@@ -1063,7 +1063,7 @@ def sn_qty(line: dict) -> int:
 
 
 def _by_line(table: str, keys: list[tuple[str, int]]) -> dict:
-    """按物料行存的附表（计数、附件项次、米数、产品单位）中这些单据的行：(bill, seq) → 行。"""
+    """按物料行存的附表（计数）中这些单据的行：(bill, seq) → 行。"""
     if not keys:
         return {}
     bills = sorted({k[0] for k in keys})
@@ -1077,19 +1077,32 @@ def line_counts(keys: list[tuple[str, int]]) -> dict:
     return _by_line("sn_line_count", keys)
 
 
-def line_lengths(keys: list[tuple[str, int]]) -> dict:
-    return _by_line("sn_line_length", keys)
+def _fills(keys: list[tuple[str, int]], *kinds: str) -> list[dict]:
+    """页面填写（sn_line_fill）中这些单据的行，一次查出所列的几种：每种一个 (bill, seq) → 行，顺序同 kinds。"""
+    out: list[dict] = [{} for _ in kinds]
+    if not keys:
+        return out
+    bills = sorted({k[0] for k in keys})
+    at = {k: i for i, k in enumerate(kinds)}
+    for r in db.all(
+        f"SELECT * FROM sn_line_fill WHERE bill_no IN ({marks(len(bills))}) AND kind IN ({marks(len(kinds))})",
+        *bills,
+        *kinds,
+    ):
+        out[at[r["kind"]]][(r["bill_no"], r["seq"])] = r
+    return out
 
 
 def line_extras(keys: list[tuple[str, int]]) -> tuple[dict, dict, dict, dict]:
     """物料行计数、页面填写的附件项次、米数与产品单位：(bill, seq) → 行。"""
-    return line_counts(keys), _by_line("sn_line_attach", keys), line_lengths(keys), _by_line("sn_line_unit", keys)
+    fills, lens, units = _fills(keys, FILL_ATTACH, FILL_LENGTH, FILL_UNIT)
+    return line_counts(keys), fills, lens, units
 
 
 def effective_lines(ls: list[dict]) -> list[dict]:
     """物料行带上生效的附件项次（eff_attach）与米数（eff_length），含页面填写的（转移按同物料编码、同附件项次匹配目标行）。"""
     keys = [(r["bill_no"], r["seq"]) for r in ls]
-    lens, fills = line_lengths(keys), _by_line("sn_line_attach", keys)
+    fills, lens = _fills(keys, FILL_ATTACH, FILL_LENGTH)
     return [
         {
             **r,
@@ -1171,7 +1184,8 @@ def meta(cu: CurrentUser) -> dict:
         *fargs,
     )
     pending_attach = db.count(
-        "SELECT COUNT(*) FROM sn_prd_mo m LEFT JOIN sn_line_attach a ON a.bill_no = m.bill_no AND a.seq = m.seq "
+        "SELECT COUNT(*) FROM sn_prd_mo m LEFT JOIN sn_line_fill a ON a.bill_no = m.bill_no AND a.seq = m.seq "
+        "AND a.kind = 'ATTACH' "
         "WHERE m.attach_no = '' AND (a.bill_no IS NULL OR a.material_code <> m.material_code)" + fsql,
         *fargs,
     )
@@ -1315,7 +1329,7 @@ def targets(q: str | None, limit: int, pi: str | None = None) -> list[dict]:
         min(max(limit, 1), 200),
     )
     keys = [(r["bill_no"], r["seq"]) for r in rows]
-    lens, fills = line_lengths(keys), _by_line("sn_line_attach", keys)
+    fills, lens = _fills(keys, FILL_ATTACH, FILL_LENGTH)
     return [
         {
             "org_code": r["org_code"],
