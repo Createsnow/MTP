@@ -55,8 +55,18 @@ def holder(sns: list[str]) -> dict | None:
     if r is None:
         return None
     if int(r["kind"]) == SECOND:
-        x = db.one("SELECT seq_pi_no pi_no FROM sn_item_sub WHERE sn2 = %s LOCK IN SHARE MODE", r["sn"])
-        return {"sn": r["sn"], "kind": SECOND, "pi_no": x["pi_no"] if x else "-", "origin": "GEN"}
+        # 第二 SN 可以是生成的，也可以是 SN 导入的（2026-11-30 起双 SN 的 PI 可导入）：来源取所挂的号
+        x = db.one(
+            "SELECT s.seq_pi_no pi_no, i.origin FROM sn_item_sub s LEFT JOIN sn_item i ON i.id = s.item_id "
+            "WHERE s.sn2 = %s LOCK IN SHARE MODE",
+            r["sn"],
+        )
+        return {
+            "sn": r["sn"],
+            "kind": SECOND,
+            "pi_no": x["pi_no"] if x else "-",
+            "origin": (x["origin"] if x else None) or "GEN",
+        }
     x = db.one("SELECT pi_no, origin FROM sn_item WHERE sn = %s LOCK IN SHARE MODE", r["sn"])
     return {
         "sn": r["sn"],

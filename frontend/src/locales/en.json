@@ -1309,7 +1309,7 @@
     "importedBy": "Imported by",
     "snPrefix": "SN (starts with)",
     "empty": "No imported SNs yet",
-    "desc": "Import SNs that already exist outside this system with the import template (fixed column names in any order; columns marked * in the template are required, serial, length, product unit and org code are optional, and a blank serial is worked out from the decimal serial; bills that already have generated or allocated SNs in the system cannot be imported): they wait on the SN allocation page, and once allocated are pushed, pulled and can be transferred like any other SN",
+    "desc": "Import SNs that already exist outside this system with the import template (fixed column names in any order; columns marked * in the template are required, serial, length, product unit, org code and second SN are optional (the second SN is required when the PI has dual SN enabled), and a blank serial is worked out from the decimal serial; bills that already have generated or allocated SNs in the system cannot be imported): they wait on the SN allocation page, and once allocated are pushed, pulled and can be transferred like any other SN",
     "seq": "ERP line No.",
     "serial": "Serial",
     "current": "Now: {pi} / {bill}",
@@ -1327,7 +1327,8 @@
       "length": "Length",
       "unit": "Product unit",
       "factory_in": "Org code",
-      "org_name": "Production org"
+      "org_name": "Production org",
+      "sn2": "Second SN"
     },
     "issue": {
       "EMPTY": "{column} is empty",
@@ -1356,7 +1357,13 @@
       "LINE_VOID": "Bill {bill_no} ERP line No. {seq} is void (filter settings on the SN generation page) and cannot be imported",
       "LINE_NO_ATTACH": "Bill {bill_no} ERP line No. {seq} has no attachment item (fill it on the SN generation page first)",
       "BILL_HAS_SN": "Bill {bill_no} already has generated or allocated SNs in the system ({count}), so it cannot be imported",
-      "DUAL_PI": "PI {pi} has dual SN enabled, so it cannot be imported"
+      "SN2_REQUIRED": "PI {pi} has dual SN enabled, so the second SN is required",
+      "SN2_NOT_DUAL": "PI {pi} does not have dual SN enabled, so leave the second SN blank",
+      "SN2_SPACE": "Second SN contains spaces or invisible characters",
+      "SN2_SAME": "Second SN is the same as the full SN in this row",
+      "SN2_FILE_DUP": "Second SN is the same as an SN in row {row}",
+      "SN2_IN_POOL": "Second SN already exists in this system (PI {pi})",
+      "SN2_IMPORTED": "Second SN already imported (import No. {import_no})"
     }
   },
   "tabs": {

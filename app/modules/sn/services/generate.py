@@ -1799,10 +1799,16 @@ def _write_sub(
     except pymysql.err.IntegrityError as ex:
         if not is_duplicate(ex):
             raise
-        dup = db.one(f"SELECT sn2, seq_pi_no FROM sn_item_sub WHERE sn2 IN ({marks(len(sns))}) LIMIT 1", *sns)
+        dup = db.one(
+            "SELECT s.sn2, s.seq_pi_no, i.origin FROM sn_item_sub s LEFT JOIN sn_item i ON i.id = s.item_id "
+            f"WHERE s.sn2 IN ({marks(len(sns))}) LIMIT 1",
+            *sns,
+        )
         if dup is None:
             raise biz(ErrorCode.CONFLICT_RETRY) from None
-        raise biz(ErrorCode.GEN_DUPLICATE_SN, sn=dup["sn2"], pi=dup["seq_pi_no"]) from None
+        # 撞上 SN 导入的第二 SN（2026-11-30 起双 SN 的 PI 可导入）与撞上导入的第一 SN 同一个报错
+        code = ErrorCode.GEN_IMPORTED_SN if dup["origin"] == util.ORIGIN_IMPORT else ErrorCode.GEN_DUPLICATE_SN
+        raise biz(code, sn=dup["sn2"], pi=dup["seq_pi_no"]) from None
     # 全公司 SN 唯一登记（兜底：与号池里的号相同时也由数据库拦下，见 registry）
     _register_sns(sns, registry.SECOND)
 

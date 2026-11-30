@@ -168,11 +168,12 @@ def sn2_details(rows: list[dict]) -> dict[int, str]:
     return dual.sn2_of(r.get("item_id", r.get("id")) for r in rows)
 
 
-def imported_item(r: dict, details: dict[int, dict]) -> dict | None:
+def imported_item(r: dict, details: dict[int, dict], subs: dict[int, str] | None = None) -> dict | None:
     """SN 导入的号（没有流水，seq_pi_no 为空串）的明细：结构、字段顺序与生成的号相同，按导入记录填齐：
     serial 为流水号、serialDec 为十进制流水、serialPi 为导入的 PI、billSeq 为行号（r 带非 0 的 bill_seq 时用它——
     转出批次记的是转出前的行号；否则用导入记录的当前行号），其余取号池。找不到导入记录时这几项为 null。
-    本系统生成的号返回 None，照原样组装。推送、拉取（接口 ②④）与转出批次共用。"""
+    本系统生成的号返回 None，照原样组装。推送、拉取（接口 ②④）与转出批次共用。
+    sn2：双 SN 的 PI 导入的第二SN（2026-11-30 起可导入，subs 为号池 id → 第二 SN）；单 SN 的号为 null。"""
     if r["seq_pi_no"]:
         return None
     d = details.get(int(r["seq_dec"]))
@@ -190,8 +191,8 @@ def imported_item(r: dict, details: dict[int, dict]) -> dict | None:
         "materialCode": str_or_none(r["material_code"]),
         "length": str_or_none(r["length_text"]),
         "customerCode": str_or_none(r["customer_code"]),
-        # 第二 SN（双 SN）：SN 导入的号没有
-        "sn2": None,
+        # 第二 SN（双 SN 的 PI 导入时填的第二SN）；单 SN 的号为 null
+        "sn2": (subs or {}).get(int(r.get("item_id", r.get("id")) or 0)),
     }
 
 
@@ -200,7 +201,7 @@ def _item_payload(r: dict, details: dict[int, dict], subs: dict[int, str] | None
     交付批次为号的当前挂靠，MES 逐枚按 rev 新增或覆盖；转出批次为转出前的挂靠，转入组织在批次头 toOrgCode，MES 据此
     标记已转走（本地没有时按 SN、rev 建一条已转走记录）。
     sn2：第二 SN（双 SN 的 PI 每件另有一个，随号走；单 SN 的号为 null），subs 为号池 id → 第二 SN。"""
-    imp = imported_item(r, details)
+    imp = imported_item(r, details, subs)
     if imp is not None:
         return imp
     return {

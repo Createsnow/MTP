@@ -1309,7 +1309,7 @@
     "importedBy": "Người nhập",
     "snPrefix": "SN (bắt đầu bằng)",
     "empty": "Chưa có SN đã nhập",
-    "desc": "Nhập các SN đã có ngoài hệ thống theo mẫu nhập (tên cột cố định, thứ tự tùy ý; cột có dấu * trong mẫu là bắt buộc, số thứ tự, số mét, đơn vị sản phẩm, mã tổ chức không bắt buộc, số thứ tự để trống sẽ được đổi từ số thứ tự thập phân; chứng từ đã có SN được tạo hoặc đã phân bổ trong hệ thống thì không thể nhập): sau khi nhập chờ phân bổ ở trang Phân bổ SN, sau khi phân bổ được đẩy, kéo và có thể chuyển như các SN khác",
+    "desc": "Nhập các SN đã có ngoài hệ thống theo mẫu nhập (tên cột cố định, thứ tự tùy ý; cột có dấu * trong mẫu là bắt buộc, số thứ tự, số mét, đơn vị sản phẩm, mã tổ chức, SN thứ hai không bắt buộc (PI bật SN kép thì bắt buộc SN thứ hai), số thứ tự để trống sẽ được đổi từ số thứ tự thập phân; chứng từ đã có SN được tạo hoặc đã phân bổ trong hệ thống thì không thể nhập): sau khi nhập chờ phân bổ ở trang Phân bổ SN, sau khi phân bổ được đẩy, kéo và có thể chuyển như các SN khác",
     "seq": "Số dòng ERP",
     "serial": "Số thứ tự",
     "current": "Hiện tại: {pi} / {bill}",
@@ -1327,7 +1327,8 @@
       "length": "Số mét",
       "unit": "Đơn vị sản phẩm",
       "factory_in": "Mã tổ chức sản xuất",
-      "org_name": "Tổ chức sản xuất"
+      "org_name": "Tổ chức sản xuất",
+      "sn2": "SN thứ hai"
     },
     "issue": {
       "EMPTY": "{column} trống",
@@ -1356,7 +1357,13 @@
       "LINE_VOID": "Chứng từ {bill_no} dòng ERP {seq} đã vô hiệu (cấu hình lọc ở trang Tạo SN), không thể nhập",
       "LINE_NO_ATTACH": "Chứng từ {bill_no} dòng ERP {seq} không có hạng mục đính kèm (hãy bổ sung ở trang Tạo SN trước)",
       "BILL_HAS_SN": "Chứng từ {bill_no} đã có SN được tạo hoặc đã phân bổ trong hệ thống ({count}), không thể nhập",
-      "DUAL_PI": "PI {pi} đã bật SN kép, không hỗ trợ nhập"
+      "SN2_REQUIRED": "PI {pi} đã bật SN kép, bắt buộc điền SN thứ hai",
+      "SN2_NOT_DUAL": "PI {pi} chưa bật SN kép, không được điền SN thứ hai",
+      "SN2_SPACE": "SN thứ hai chứa khoảng trắng hoặc ký tự ẩn",
+      "SN2_SAME": "SN thứ hai trùng với SN đầy đủ của dòng này",
+      "SN2_FILE_DUP": "SN thứ hai trùng SN với dòng {row}",
+      "SN2_IN_POOL": "SN thứ hai đã có trong hệ thống (PI {pi})",
+      "SN2_IMPORTED": "SN thứ hai đã được nhập (số phiếu nhập {import_no})"
     }
   },
   "tabs": {

@@ -298,7 +298,7 @@ _READ_COLS = (
 
 
 def _read_item(r: dict, details: dict[int, dict], subs: dict[int, str] | None = None) -> dict:
-    imp = imported_item(r, details)
+    imp = imported_item(r, details, subs)
     if imp is not None:
         return {
             **imp,

@@ -34,6 +34,7 @@ COL = {
     "unit": "产品单位",
     "org": "生产组织编号",
     "org_name": "生产组织",
+    "sn2": "第二SN",
 }
 #: 别名列 → 字段
 ALIAS = {
@@ -162,6 +163,7 @@ def test_template_marks_required_columns(w, api, sql):
         "产品单位",
         "生产组织编号",
         "*生产组织",
+        "第二SN",
     ]
     assert ws.max_row == 1, "只有表头，没有示例数据行"
     reds = {c.value for c in ws[1] if c.font.color is not None and c.font.color.rgb.endswith("C00000")}
@@ -196,8 +198,9 @@ def test_template_marks_required_columns(w, api, sql):
         "产品单位",
         "生产组织编号",
         "生产组织",
+        "第二SN",
     ]
-    assert [*FULL, "第二SN"] == sn_export.FILE_HEADERS, "模板的列与分配页「已分配」下载的列相同（下载另在最后加第二SN）"
+    assert sn_export.FILE_HEADERS == FULL, "模板的列与分配页「已分配」下载的列完全相同（最后一列第二SN，2026-11-30）"
 
 
 def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
@@ -692,7 +695,7 @@ def test_bad_files_and_headers(w, api):
     assert check(api, b"", w.admin).code == "IMPORT_EMPTY"
     assert check(api, xlsx(), w.admin).code == "IMPORT_EMPTY"
     required = "PI、单据编号、附件项次、物料编码、ERP行号、完整 SN、流水位数、进制位数、十进制流水号、生产组织"
-    optional = "流水号、米数、产品单位、生产组织编号"
+    optional = "流水号、米数、产品单位、生产组织编号、第二SN"
     one = rec("P", "B", "S", "O")
     # 按列名认列：缺了必填的列（含改了列名的）列出缺哪几列
     for head, missing in (
@@ -721,7 +724,7 @@ def test_bad_files_and_headers(w, api):
         assert (r.code, r["params"]) == ("IMPORT_HEADER_DUPLICATE", {"column": col}), head
     # 选填列可以没有；换了顺序、夹着其他列、别名、大小写和空白不同都能读
     for head in (
-        [h for h in FULL if h not in ("流水号", "米数", "产品单位", "生产组织编号")],
+        [h for h in FULL if h not in ("流水号", "米数", "产品单位", "生产组织编号", "第二SN")],
         list(reversed(FULL)),
         ["备注", *FULL, "说明"],
         [ALIASED.get(h, h) for h in FULL],
@@ -904,3 +907,55 @@ def test_import_reads_ledger_suspend_as_committed(w, api, sql, monkeypatch):
     ok(run(api, xlsx(rec(pi, bill, uid("S"), org), rec(pi, bill, uid("S"), org)), w.admin))
     got = sql.all("SELECT id, suspend FROM sn_item WHERE bill_no = %s ORDER BY id", bill)
     assert [x["suspend"] for x in got] == ["CHANGE"] * 3, got
+
+
+def test_dual_pi_import_carries_sn2_through_delivery_and_delete(w, api, sql):
+    """双 SN 的 PI 导入（2026-11-30）：第二SN 写入 sn_item_sub（前缀空串、流水 = 导入记录 id、规则版本 0、
+    gen_batch = 导入单号）并登记全公司 SN 唯一；列表带第二SN；分配后推送给 MES 的明细 sn2 有值（字段、顺序不变）；
+    已分配下载的列与导入模板相同；再导入报已导入；整单删除连同第二SN 一起移除，之后可重新导入；
+    第二SN 撞号时登记查到的来源为导入（生成撞上它报 GEN_IMPORTED_SN）。"""
+    org, pi, bill = mk(w, ("M1", 3))
+    w.enable_mes(org)
+    ok(api.post("/api/generate/dual", m(pi_no=pi, dual=True), w.admin))
+    a, b, a2, b2 = uid("SA"), uid("SB"), uid("TA"), uid("TB")
+    content = xlsx(rec(pi, bill, a, org, sn2=a2), rec(pi, bill, b, org, serial="000002", sn2=b2))
+    assert ok(check(api, content, w.admin))["importable"]
+    no = ok(run(api, content, w.admin))["import_no"]
+    subs = sql.all(
+        "SELECT i.sn, s.sn2, s.seq_prefix, s.seq_dec, s.seq_pi_no, s.rule_version_id, s.gen_batch, i.seq_dec item_dec "
+        "FROM sn_item i JOIN sn_item_sub s ON s.item_id = i.id WHERE i.pi_no = %s ORDER BY i.sn",
+        pi,
+    )
+    assert [
+        (x["sn"], x["sn2"], x["seq_prefix"], x["seq_pi_no"], x["rule_version_id"], x["gen_batch"]) for x in subs
+    ] == [
+        (a, a2, "", pi, 0, no),
+        (b, b2, "", pi, 0, no),
+    ]
+    assert all(x["seq_dec"] == x["item_dec"] for x in subs), "第二SN 的流水 = 导入记录 id（同号池）"
+    assert sql.count("SELECT COUNT(*) FROM sn_registry WHERE sn IN (%s, %s) AND kind = 2", a2, b2) == 2
+    listed = {x["sn"]: x["sn2"] for x in ok(api.get(f"/api/sn-import/items?import_no={no}", w.admin))["items"]}
+    assert listed == {a: a2, b: b2}
+    # 再导入：第二SN 也报已导入
+    again = ok(check(api, xlsx(rec(pi, bill, uid("SC"), org, sn2=a2)), w.admin))
+    assert codes(again)[2] == ["SN2_IMPORTED"], again
+    # 全公司 SN 唯一登记：第二SN 的来源取所挂的号（导入），生成撞上时报撞上导入的号
+    from app.modules.sn.services import registry
+
+    assert registry.holder([a2])["origin"] == "IMPORT"
+    # 整单删除：第二SN 随号移除、登记清掉，之后可重新导入
+    ok(api.post(f"/api/sn-import/imports/{no}/delete", {}, w.admin))
+    assert sql.count("SELECT COUNT(*) FROM sn_item_sub WHERE sn2 IN (%s, %s)", a2, b2) == 0
+    assert sql.count("SELECT COUNT(*) FROM sn_registry WHERE sn IN (%s, %s, %s, %s)", a, b, a2, b2) == 0
+    no = ok(run(api, content, w.admin))["import_no"]
+    # 分配、推送：MES 明细 sn2 为导入的第二SN，字段与顺序不变
+    w.allocate(pi, lines=[(bill, 0)])
+    w.push()
+    sent = {i["sn"]: i for x in MES.received if x["batch"].get("pi") == pi for i in x["batch"].get("items") or []}
+    assert (sent[a]["sn2"], sent[b]["sn2"]) == (a2, b2)
+    assert list(sent[a])[-1] == "sn2"
+    assert MES.store[org][a]["sn2"] == a2
+    # 已分配下载：列与导入模板相同（最后一列第二SN）
+    got = xlsx_rows(get_bytes(api, f"/api/export/file?factory_code={org}&pi={pi}&bill_no={bill}", w.admin))
+    assert got[0] == FULL
+    assert {r[5]: r[-1] for r in got[1:]} == {a: a2, b: b2}

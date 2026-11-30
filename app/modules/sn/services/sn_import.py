@@ -4,7 +4,9 @@
 - 模板（template，列见 COLUMNS，与分配页「已分配」下载的列相同，见 sn_export.FILE_HEADERS）：
   PI、单据编号、附件项次、物料编码（也认「物料编号」）、ERP行号（也认「行号」「单据行号」）、
   完整 SN（也认「SN」）、流水位数、进制位数、流水号、十进制流水号（也认「十进制流水」）、米数、产品单位、
-  生产组织编号、生产组织。流水号、米数、产品单位、生产组织编号选填，其余必填（生产组织即名称，必填）。
+  生产组织编号、生产组织、第二SN。流水号、米数、产品单位、生产组织编号、第二SN 选填，其余必填（生产组织即名称，必填）。
+  第二SN（2026-11-30 放开双 SN 的 PI 导入）：整列可以不要；单 SN 的 PI 须为空，双 SN 的 PI 每行必填；与完整 SN 一样
+  不含空白、全局唯一（与文件里的完整 SN / 第二SN、号池的第一 SN / 第二 SN 都不能相同），不能与本行完整 SN 相同。
   客户编码不在模板里，取单据的客户编码（单据没有客户编码的也能导入）；旧模板里的「客户编码」列不读。
 - 文件：xlsx，首个非空行为表头，按列名认列（去空白、不分大小写比较；顺序不限）：必填的列表头必须有，缺了列出缺哪几列；
   其他列名的列不读；同一列出现两次（含别名）不能导入。之后每行一枚号；认得的列都为空的行跳过。
@@ -13,21 +15,26 @@
   普通操作员只能导入授权生产组织的单据；ERP行号须是该单据的金蝶明细行号，物料编码与该行相同，附件项次与该行生效的
   附件项次相同（金蝶与生成页都没有时不能导入，先在生成页补填），米数填了须与该行相同（转移按「同物料编码、同附件项次、
   米数相符」配对）；该单据在本系统已有生成的号（不论状态、哪个物料行）或已分配的号（含已分配的导入号）时不能导入
-  （只有待分配的导入号时可以继续导入）；进制位数为 10 / 16 / 32 / 36，流水位数 1～12；十进制流水号为非负整数、
-  不超出该进制该位数能表示的最大值；流水号没填时按十进制流水号换算（补前导 0），填了须长度等于流水位数、
+  （只有待分配的导入号时可以继续导入）；双 SN 的 PI 须填第二SN、单 SN 的 PI 不能填；
+  进制位数为 10 / 16 / 32 / 36，流水位数 1～12；十进制流水号为非负整数、不超出该进制该位数能表示的最大值；
+  流水号没填时按十进制流水号换算（补前导 0），填了须长度等于流水位数、
   只用该进制默认字符表里的字符，且换算出的十进制与十进制流水号相同。
 - 先检查（不落库），再「确定导入」：有一行不能导入整个文件都不导入；确定导入时在 PI 操作锁与一个事务里重新检查一遍，
   全部写入，一次导入一个导入单号。
 - 写入：导入记录 sn_import_item（全部列；之后只有 cur_bill_seq 随转移改）+ 号池 sn_item（结构不变：origin = IMPORT，
   待分配，挂在单据序号 0 上，seq_pi_no 为空串、seq_dec 为导入记录 id、rule_version_id 为 0；物料编码、附件项次、
   米数、客户编码（取单据的）、生产组织照常存在号池，供分配、转移、推送用）。与生成一样建立已出号单据台账、带上暂停标记。
+  第二SN 写入第二 SN 表 sn_item_sub（结构不变：挂在这枚号上，seq_prefix 为空串、seq_dec 为导入记录 id、
+  rule_version_id 为 0、gen_batch 为导入单号），与生成的第二 SN 一样随号分配、推送（MES 明细 sn2）、转移。
 - 推送 / 拉取 / 转出给 MES 的明细与生成的号同一结构、字段都有值：billSeq 为当前行号、serial 为流水号、
-  serialDec 为十进制流水、serialPi 为导入的 PI（见 import_details），其余取号池。导入的号与生成的号不进同一批次。
+  serialDec 为十进制流水、serialPi 为导入的 PI（见 import_details），sn2 为导入的第二SN（单 SN 为 null），
+  其余取号池。导入的号与生成的号不进同一批次。
 - 导入的号可分配，分配后可转移（与生成的号同一套规则，见 transfers）；不出现在生成页（号段、单据分配状态、
   已生成数都不计），不能删号，也不占订单的可生成数量。
 - 完整 SN 全局唯一由号池的唯一键保证：导入撞上别人刚生成或导入的号整次不导入，生成撞上导入的号整次回滚。
 - 整单删除（导入页）：一个导入单号的号全部还是待分配时，可整单删除——号从号池移除（之后可重新导入同样的号），
-  导入记录保留并标为已删除；有一枚已分配（含待推送、已推送、已转移）就不能删。与导入、分配共用 PI 操作锁。
+  导入记录保留并标为已删除（第二SN 随号从 sn_item_sub 移除，已删除的导入记录不再显示第二SN）；
+  有一枚已分配（含待推送、已推送、已转移）就不能删。与导入、分配共用 PI 操作锁。
 """
 
 from __future__ import annotations
@@ -158,6 +165,16 @@ COLUMNS = (
     Column("unit", "产品单位", False, hint="选填", example="M"),
     Column("factory_in", "生产组织编号", False, hint="选填；填了须与单据的生产组织编码相同", example="110"),
     Column("org_name", "生产组织", True, (), ORG_MAX, hint="须与单据的生产组织名称相同", example="越南工厂"),
+    Column(
+        "sn2",
+        "第二SN",
+        False,
+        (),
+        SN_MAX,
+        hint="选填（整列可以不要）；PI 开启了双 SN 时每行必填，单 SN 的 PI 不填。要求同完整 SN，"
+        "且不能与完整 SN、文件里其他行的 SN、系统里已有的号相同",
+        example="",
+    ),
 )
 HEADERS = [c.name for c in COLUMNS]
 REQUIRED = [c.name for c in COLUMNS if c.required]
@@ -192,8 +209,15 @@ SERIAL_DEC_MISMATCH = "SERIAL_DEC_MISMATCH"
 LINE_NO_ATTACH = "LINE_NO_ATTACH"
 LINE_VOID = "LINE_VOID"
 BILL_HAS_SN = "BILL_HAS_SN"
-#: 双 SN 的 PI 不支持导入
-DUAL_PI = "DUAL_PI"
+#: 第二SN（2026-11-30 放开双 SN 的 PI 导入）：双 SN 的 PI 必填 / 单 SN 的 PI 不能填 / 含空白 / 与本行完整 SN 相同 /
+#: 与文件里别的行重复 / 号池已有 / 已导入过
+SN2_REQUIRED = "SN2_REQUIRED"
+SN2_NOT_DUAL = "SN2_NOT_DUAL"
+SN2_SPACE = "SN2_SPACE"
+SN2_SAME = "SN2_SAME"
+SN2_FILE_DUP = "SN2_FILE_DUP"
+SN2_IN_POOL = "SN2_IN_POOL"
+SN2_IMPORTED = "SN2_IMPORTED"
 
 
 @dataclass
@@ -215,6 +239,8 @@ class Row:
     unit: str = ""
     factory_in: str = ""
     org_name: str = ""
+    #: 第二SN（选填；双 SN 的 PI 必填）
+    sn2: str = ""
     #: 单据在订单快照中的客户编码（模板没有客户编码列，导入记录与号池按它写；可为空）
     customer: str = ""
     #: 行号、流水位数、进制位数、十进制流水（检查通过才有值；流水号没填时按十进制流水换算后写回 serial）
@@ -283,6 +309,7 @@ _GUIDE_NOTES = (
     "5. PI、单据编号、ERP行号、物料编码、附件项次、生产组织须与该单据（及该行）一致；"
     "该单据在系统中已有生成或已分配的 SN 时不能导入（只有导入的、还待分配的号时可以继续导入）。",
     "6. 导入时先检查，逐行列出不能导入的原因；有一行不能导入，整个文件都不导入。",
+    "7. 第二SN：PI 开启了双 SN 的，每行都要填第二SN；单 SN 的 PI 不填（没有双 SN 的 PI 时这一列可以整列不要）。",
 )
 
 
@@ -409,6 +436,16 @@ def _check_values(r: Row, first: dict[str, int]) -> None:
             r.issues.append((FILE_DUP, {"row": first[r.sn]}))
         else:
             first[r.sn] = r.row_no
+    # 第二SN：同完整 SN 的要求；与文件里的完整 SN、第二SN 合在一起查重（全公司 SN 唯一，不分第一、第二）
+    if r.sn2 and len(r.sn2) <= SN_MAX:
+        if any(ch.isspace() for ch in r.sn2) or not r.sn2.isprintable():
+            r.issues.append((SN2_SPACE, {}))
+        if r.sn2 == r.sn:
+            r.issues.append((SN2_SAME, {}))
+        elif r.sn2 in first:
+            r.issues.append((SN2_FILE_DUP, {"row": first[r.sn2]}))
+        else:
+            first[r.sn2] = r.row_no
     if r.seq_in:
         r.seq = _int(r.seq_in)
         if r.seq is None:
@@ -523,8 +560,11 @@ def _check_order(
     n = used.get(r.bill, 0)
     if n:
         r.issues.append((BILL_HAS_SN, {"bill_no": r.bill, "count": n}))
-    if duals and b["pi"] in duals:
-        r.issues.append((DUAL_PI, {"pi": b["pi"]}))
+    dual = bool(duals) and b["pi"] in duals
+    if dual and not r.sn2:
+        r.issues.append((SN2_REQUIRED, {"pi": b["pi"]}))
+    elif r.sn2 and not dual:
+        r.issues.append((SN2_NOT_DUAL, {"pi": b["pi"]}))
     if r.seq is None:
         return
     if line is None:
@@ -569,20 +609,22 @@ def _validate(cu: CurrentUser, rows: list[Row]) -> None:
             r.issues.append((BILL_NOT_FOUND, {"bill_no": r.bill}))
             continue
         _check_order(cu, r, b, None if r.seq is None else lines.get((r.bill, r.seq)), used, duals)
-    # 与号池、已导入的号重复
+    # 与号池、已导入的号重复（文件里的完整 SN 与第二SN 一起查：与号池的第一 SN、第二 SN 都不能相同）
     sns = sorted(first)
     pool: dict[str, str] = {}
     done: dict[str, str] = {}
     for part in _chunks(sns):
         for x in db.all(f"SELECT sn, pi_no FROM sn_item WHERE sn IN ({marks(len(part))})", *part):
             pool[x["sn"]] = x["pi_no"]
-        # 双 SN：第二 SN 同样全局唯一
+        # 双 SN：第二 SN 同样全局唯一；导入的第二SN 报「已导入」（导入单号即它的 gen_batch）
         for x in db.all(
-            "SELECT s.sn2 sn, i.pi_no FROM sn_item_sub s JOIN sn_item i ON i.id = s.item_id "
-            f"WHERE s.sn2 IN ({marks(len(part))})",
+            "SELECT s.sn2 sn, i.pi_no, IF(i.origin = 'IMPORT', s.gen_batch, NULL) import_no "
+            f"FROM sn_item_sub s JOIN sn_item i ON i.id = s.item_id WHERE s.sn2 IN ({marks(len(part))})",
             *part,
         ):
             pool[x["sn"]] = x["pi_no"]
+            if x["import_no"]:
+                done[x["sn"]] = x["import_no"]
         for x in db.all(
             f"SELECT sn, import_no FROM sn_import_item WHERE sn IN ({marks(len(part))}) AND deleted_at IS NULL",
             *part,
@@ -594,6 +636,10 @@ def _validate(cu: CurrentUser, rows: list[Row]) -> None:
             r.issues.append((IMPORTED, {"import_no": done[r.sn]}))
         elif r.sn in pool:
             r.issues.append((IN_POOL, {"pi": pool[r.sn]}))
+        if r.sn2 in done:
+            r.issues.append((SN2_IMPORTED, {"import_no": done[r.sn2]}))
+        elif r.sn2 in pool:
+            r.issues.append((SN2_IN_POOL, {"pi": pool[r.sn2]}))
 
 
 def _issue_rows(rows: list[Row]) -> list[dict]:
@@ -644,6 +690,12 @@ _INSERT_ITEM = (
     "gen_bill_no, gen_bill_seq, seq_pi_no, seq_dec, length_text, attach_no, rule_version_id, gen_batch, status, "
     "created_at, updated_at) "
     "VALUES (%s,'IMPORT',%s,%s,%s,0,%s,%s,%s,0,'',%s,%s,%s,0,%s,'PENDING_ALLOC',%s,%s)"
+)
+#: 第二SN（结构不变）：挂在号池这枚号上；没有规则与流水（seq_prefix 空串、seq_dec = 导入记录 id、规则版本 0），
+#: 流水归属 PI 为导入的 PI，gen_batch 为导入单号
+_INSERT_SUB = (
+    "INSERT INTO sn_item_sub(item_id, sn2, seq_pi_no, seq_dec, seq_prefix, rule_version_id, gen_batch, created_at) "
+    "VALUES (%s,%s,%s,%s,'',0,%s,%s)"
 )
 
 
@@ -729,6 +781,16 @@ def run(cu: CurrentUser, content: bytes, file_name_in: str | None) -> dict:
                 )
                 # 全公司 SN 唯一登记（兜底：与第二 SN 相同时也由数据库拦下，见 registry）
                 registry.add(sns, registry.FIRST)
+                duo = [r for r in part if r.sn2]
+                if duo:
+                    item_of = {
+                        x["sn"]: x["id"]
+                        for x in db.all(
+                            f"SELECT id, sn FROM sn_item WHERE sn IN ({marks(len(duo))})", *[r.sn for r in duo]
+                        )
+                    }
+                    db.exec_many(_INSERT_SUB, [(item_of[r.sn], r.sn2, r.pi, ids[r.sn], no, now) for r in duo])
+                    registry.add([r.sn2 for r in duo], registry.SECOND)
                 # 导入的号以前在本系统生成、删过（可能已交付 MES）：rev 接着删前的往上加
                 generate.continue_deleted_rev(sns)
                 bill_stats.touch_many((r.pi, r.bill) for r in part)
@@ -737,10 +799,13 @@ def run(cu: CurrentUser, content: bytes, file_name_in: str | None) -> dict:
                     raise
                 # 检查之后别人刚生成或导入了同样的号。用加锁读读最新提交的：普通读是本事务开始时的快照，
                 # 看不到对方刚提交的号（报出的 SN 会不准）；这里之后整笔回滚，锁随即释放
-                hit = db.one(f"SELECT sn FROM sn_item WHERE sn IN ({marks(len(sns))}) LIMIT 1 LOCK IN SHARE MODE", *sns)
+                every = sns + [r.sn2 for r in part if r.sn2]
+                hit = db.one(
+                    f"SELECT sn FROM sn_item WHERE sn IN ({marks(len(every))}) LIMIT 1 LOCK IN SHARE MODE", *every
+                )
                 if hit is None:
-                    # 与第二 SN 相同（全公司 SN 唯一登记拦下的）
-                    hit = registry.holder(sns)
+                    # 与第二 SN 相同（第二 SN 的唯一键或全公司 SN 唯一登记拦下的）
+                    hit = registry.holder(every)
                 raise biz(ErrorCode.IMPORT_CONFLICT, sn=hit["sn"] if hit else part[0].sn) from None
         bills = sorted({r.bill for r in rows})
         for b in bills:
@@ -763,7 +828,7 @@ def run(cu: CurrentUser, content: bytes, file_name_in: str | None) -> dict:
                 .count(len(rs))
                 .status(None, util.PENDING_ALLOC)
                 .batch(no)
-                .info(f"file={file_name} rows={rs[0].row_no}..{rs[-1].row_no}"),
+                .info(f"file={file_name} rows={rs[0].row_no}..{rs[-1].row_no} sn2={sum(1 for r in rs if r.sn2)}"),
             )
     return {
         "import_no": no,
@@ -833,8 +898,8 @@ def items(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
     total = db.count(f"SELECT COUNT(*) FROM sn_import_item s WHERE {w}", *args)
     rows = db.all(
         f"SELECT {_COLS}, s.length_text, s.created_at, s.deleted_at, i.status, i.factory_code cur_factory, "
-        "i.pi_no cur_pi, i.bill_no cur_bill FROM sn_import_item s "
-        f"LEFT JOIN sn_item i ON {IMPORT_JOIN} "
+        "i.pi_no cur_pi, i.bill_no cur_bill, s2.sn2 FROM sn_import_item s "
+        f"LEFT JOIN sn_item i ON {IMPORT_JOIN} LEFT JOIN sn_item_sub s2 ON s2.item_id = i.id "
         f"WHERE {w} ORDER BY s.id DESC LIMIT %s OFFSET %s",
         *args,
         q.size,
@@ -851,6 +916,7 @@ def items(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
                 "allocated_to": r["cur_factory"],
                 "cur_pi": r["cur_pi"],
                 "cur_bill": r["cur_bill"],
+                "sn2": r["sn2"],
             }
             for r in rows
         ],
@@ -950,6 +1016,8 @@ def delete(cu: CurrentUser, no_in: str | None) -> dict:
             part = ids[i : i + CHUNK]
             # 全公司 SN 唯一登记随号一起移除（之后可以重新导入同样的号，与原来相同）
             registry.remove_items(part)
+            # 第二SN 随号一起移除（之后可以重新导入）
+            db.exec(f"DELETE FROM sn_item_sub WHERE item_id IN ({marks(len(part))})", *part)
             db.exec(f"DELETE FROM sn_item WHERE id IN ({marks(len(part))})", *part)
         now = util.now()
         db.exec(

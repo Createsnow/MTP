@@ -182,20 +182,38 @@ def test_bill_transfer_between_dual_pis_and_blocked_across(w, api, sql):
     assert pairs(sql, p2) == [(f"{a}0001", f"{b}0001"), (f"{a}0002", f"{b}0002")]
 
 
-def test_import_blocked_for_dual_pi_and_sn2_is_unique(w, api, sql):
-    """双 SN 的 PI 不支持导入；导入的号与已有的第二 SN 相同时报「号池已有」。"""
-    from app.modules.sn.services import sn_import
-
+def test_import_dual_pi_needs_sn2_and_sn2_is_unique(w, api, sql):
+    """双 SN 的 PI 可以导入（2026-11-30）：双 SN 的 PI 每行须填第二SN，单 SN 的 PI 不能填；第二SN 不含空白、
+    不能与本行完整 SN、文件里别的 SN、号池里的第一 SN / 第二 SN 相同；导入的号与已有的第二 SN 相同时报「号池已有」。"""
     org = w.org(uid("O")[:10])
     _, pi, bill, a, b = dual_pi(w, ("M1", 2), org=org)
     w.generate(pi)
-    _, p2, b2 = mk(w, ("M1", 2, "100", "1"), org=org)
+    _, pd, bd, _, _ = dual_pi(w, ("M1", 9, "100", "1"), org=org)
+    _, ps, bs = mk(w, ("M1", 2, "100", "1"), org=org)
+    x = [f"X{i}" + uid("") for i in range(8)]
     rows = [
-        {"pi": pi, "bill": bill, "sn": "X" + uid("")},
-        {"pi": p2, "bill": b2, "sn": f"{b}0001"},
+        {"pi": pd, "bill": bd, "sn": x[0]},  # 双 SN 没填第二SN
+        {"pi": ps, "bill": bs, "sn": x[1], "sn2": "Y" + uid("")},  # 单 SN 填了第二SN
+        {"pi": ps, "bill": bs, "sn": f"{b}0001"},  # 完整 SN 与已有的第二 SN 相同
+        {"pi": pd, "bill": bd, "sn": x[3], "sn2": x[3]},  # 与本行完整 SN 相同
+        {"pi": pd, "bill": bd, "sn": x[4], "sn2": f"{a}0001"},  # 与号池的第一 SN 相同
+        {"pi": pd, "bill": bd, "sn": x[5], "sn2": x[0]},  # 与文件第 2 行的完整 SN 相同
+        {"pi": pd, "bill": bd, "sn": x[6], "sn2": "Y 6"},  # 含空白
+        {"pi": pd, "bill": bd, "sn": x[7], "sn2": f"{b}0002"},  # 与号池的第二 SN 相同
     ]
     issues = _import_issues(w, api, org, rows)
-    assert "DUAL_PI" in issues[0] and sn_import.IN_POOL in issues[1]
+    assert issues == [
+        {"SN2_REQUIRED"},
+        {"SN2_NOT_DUAL"},
+        {"IN_POOL"},
+        {"SN2_SAME"},
+        {"SN2_IN_POOL"},
+        {"SN2_FILE_DUP"},
+        {"SN2_SPACE"},
+        {"SN2_IN_POOL"},
+    ], issues
+    ok_rows = [{"pi": pd, "bill": bd, "sn": "X" + uid(""), "sn2": "Y" + uid("")}]
+    assert _import_issues(w, api, org, ok_rows) == [set()]
 
 
 def _import_issues(w, api, org, rows) -> list[set[str]]:
@@ -222,6 +240,7 @@ def _import_issues(w, api, org, rows) -> list[set[str]]:
             "米数": "100",
             "生产组织编号": org,
             "生产组织": f"组织{org}",
+            "第二SN": r.get("sn2", ""),
         }
         ws.append([v.get(h, "") for h in sn_import.HEADERS])
     buf = io.BytesIO()
