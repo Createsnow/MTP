@@ -105,12 +105,10 @@
                   </el-table-column>
                   <el-table-column :label="t('common.material')" prop="material_code" min-width="72" show-overflow-tooltip />
                   <el-table-column :label="t('common.lineNo')" width="72">
-                    <template #default="{ row }">
-                      <el-tag v-if="row.imported" size="small" type="warning" effect="plain" disable-transitions>{{ t("allocate.imported") }}</el-tag>
-                      <template v-else>{{ row.seq }}</template>
-                    </template>
+                    <!-- SN 导入的号与生成的号一样按 ERP行号逐行列出、逐行勾选分配，不另加标记 -->
+                    <template #default="{ row }">{{ row.seq }}</template>
                   </el-table-column>
-                  <!-- 订单数量、客户 P/N：金蝶物料行的值（只显示）；导入行、已不在快照的物料行为「—」；
+                  <!-- 订单数量、客户 P/N：金蝶物料行的值（只显示）；已不在快照的物料行为「—」；
                        客户 P/N 完整显示、单行不折行：列宽按本 PI 各行的值量出（pnW），放不下时表格左右滑动 -->
                   <el-table-column :label="t('generate.orderQty')" align="right" width="64">
                     <template #default="{ row }"><span class="num">{{ num(row.order_qty) }}</span></template>
@@ -118,7 +116,7 @@
                   <el-table-column :label="t('orders.customerPn')" :min-width="pnW" class-name="nowrap-cell" label-class-name="nowrap-cell">
                     <template #default="{ row }">{{ row.customer_pn || "—" }}</template>
                   </el-table-column>
-                  <!-- 十进制流水号：本行号中最小、最大的十进制流水（起 ~ 止，只有一枚时只写一个）；导入的号没有流水为「—」；
+                  <!-- 十进制流水号：本行号中最小、最大的十进制流水（起 ~ 止，只有一枚时只写一个）；导入的号取导入记录的十进制流水号；
                        表头与值单行不折行，列宽按表头与本 PI 各行的值量出（decW） -->
                   <el-table-column :label="t('generate.seqDec')" :min-width="decW" class-name="nowrap-cell" label-class-name="nowrap-cell">
                     <template #default="{ row }"><span class="sn-mono">{{ decRange(row) }}</span></template>
@@ -454,7 +452,7 @@ const bills = computed(() => {
   return [...m.values()];
 });
 
-/** 物料行的十进制流水号：起 ~ 止，只有一枚时只写一个；没有流水（导入的号）为「—」。 */
+/** 物料行的十进制流水号：起 ~ 止，只有一枚时只写一个（导入的号取导入记录的十进制流水号）；没有时为「—」。 */
 function decRange(row: any): string {
   if (row.start_seq == null) return "—";
   return row.start_seq === row.end_seq ? String(row.start_seq) : `${row.start_seq} ~ ${row.end_seq}`;

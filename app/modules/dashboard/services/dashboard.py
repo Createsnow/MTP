@@ -2,7 +2,7 @@
 
 在途：待推送、已分配、申请中、暂停交付各多少枚（待分配不给审计员看）；推送中断的批次（含改挂、转出、整批拒绝）；
 拉取后超过告警时长仍未回执的批次；待处理的转组织申请；交付告警（每日自检问题）；订单变更提醒。
-今日（按账户显示时区）：生成、分配、推送与拉取（按确认方式）、MES 取批、转单。
+今日（按账户显示时区）：生成（含 SN 导入的枚数）、分配、推送与拉取（按确认方式）、MES 取批、转单。
 """
 
 from __future__ import annotations
@@ -75,11 +75,15 @@ def load(cu: CurrentUser) -> dict:
         r["action"]: int(r["q"] or 0)
         for r in db.all(
             "SELECT action, SUM(qty) q FROM sn_audit WHERE created_at >= %s AND result = 'OK' AND action IN "
-            "('SN_GENERATE','SN_ALLOCATE','SN_PULL','TRANSFER_BILL')" + fsql + " GROUP BY action",
+            "('SN_GENERATE','SN_IMPORT','SN_ALLOCATE','SN_PULL','TRANSFER_BILL')" + fsql + " GROUP BY action",
             start,
             *fargs,
         )
     }
+    # SN 导入的号算今天生成（PRD 文首 2026-11-30 变更）：导入成功的枚数并入「生成」，页面与接口字段不变
+    imported = today.pop("SN_IMPORT", 0)
+    if imported:
+        today["SN_GENERATE"] = today.get("SN_GENERATE", 0) + imported
     for r in db.all(
         "SELECT confirm_method, SUM(qty) q FROM sn_delivery_batch WHERE batch_type <> 'TRANSFER_OUT' "
         "AND confirmed_at >= %s" + fsql + " GROUP BY confirm_method",
@@ -97,7 +101,9 @@ def load(cu: CurrentUser) -> dict:
         "today": today,
         "today_start": util.fmt(start),
         "tz_offset_min": factories.tz_offset(cu.factories),
+        # 累计生成：本系统生成的 + SN 导入的（没整单删除的），与「今日」生成同一口径
         "total_generated": db.count("SELECT COALESCE(SUM(generated_qty), 0) FROM sn_pi_counter")
+        + db.count("SELECT COUNT(*) FROM sn_import_item WHERE deleted_at IS NULL")
         if not cu.bound
         else None,
     }

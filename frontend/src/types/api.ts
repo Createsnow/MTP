@@ -182,6 +182,8 @@ export interface OrderLine {
   dept_name: string;
   generated_qty: number;
   own_generated_qty: number;
+  /** 其中 SN 导入的号的枚数（已计入已生成、已分配；导入的号不能在生成页删号） */
+  imported_qty?: number;
   allocated_qty: number;
   /** 附件项次、米数、产品单位能否修改：null 可改 / GENERATED 已生成未分配（撤销生成后可改）/ ALLOCATED 已分配 */
   edit_lock: "GENERATED" | "ALLOCATED" | null;

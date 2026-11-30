@@ -165,6 +165,7 @@ export const api = {
       timeout: 0,
     }),
   snImportItems: (params?: Q) => get("/sn-import/items", params),
+  snImportList: (params?: Q) => get("/sn-import/imports", params),
   snImportSummary: (no: string) => get(`/sn-import/imports/${enc(no)}`),
   snImportDelete: (no: string) => post(`/sn-import/imports/${enc(no)}/delete`),
 

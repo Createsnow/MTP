@@ -79,3 +79,20 @@ def import_items(
 ) -> dict:
     f = sn_import.Filter(pi_no=pi, bill_no=bill_no, sn=sn, import_no=import_no)
     return sn_import.items(cu, f, page_of(page, page_size))
+
+
+@router.get(
+    "/imports",
+    summary="已导入的号按导入单号汇总（新的在前）：PI、单据、枚数、待分配 / 已分配枚数、能否整单删除；筛选同 /items",
+)
+def import_list(
+    cu: OperatorDep,
+    pi: str | None = None,
+    bill_no: str | None = None,
+    sn: str | None = None,
+    import_no: str | None = None,
+    page: OptInt = None,
+    page_size: OptInt = None,
+) -> dict:
+    f = sn_import.Filter(pi_no=pi, bill_no=bill_no, sn=sn, import_no=import_no)
+    return sn_import.imports(cu, f, page_of(page, page_size))

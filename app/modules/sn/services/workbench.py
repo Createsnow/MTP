@@ -42,14 +42,16 @@ _BY_MODIFY = "MAX(m.modify_time) IS NULL, MAX(m.modify_time) DESC, last_bill DES
 def _pi_sum() -> str:
     """快照按 PI 汇总（订单数、已生成、额度、最大单据编号、最新修改日期）的 SELECT 部分，
     FROM 由调用处给出（m = sn_prd_mo、c = sn_line_count）；
-    失效的物料行（line_void）不计订单数、额度。"""
+    失效的物料行（line_void）不计订单数、额度；导入到物料行的号（generate.import_own_sql）与本单生成数一样占额度、
+    计入已生成。"""
     v = line_void.current().sql("m")
+    imp = generate.import_own_sql("m")
     return (
         "SELECT m.pi, MAX(m.customer_code) customer_code, COUNT(DISTINCT m.bill_no) bills, "
         "GROUP_CONCAT(DISTINCT m.org_code ORDER BY m.org_code) orgs, "
         f"SUM(CASE WHEN {v} THEN 0 ELSE FLOOR(m.qty) END) total_qty, "
-        "SUM(COALESCE(c.gen_count, 0)) gen_sum, "
-        f"SUM(CASE WHEN {v} THEN 0 ELSE GREATEST(FLOOR(m.qty) - COALESCE(c.own_generated, 0), 0) END) quota, "
+        f"SUM(COALESCE(c.gen_count, 0) + {imp}) gen_sum, "
+        f"SUM(CASE WHEN {v} THEN 0 ELSE GREATEST(FLOOR(m.qty) - COALESCE(c.own_generated, 0) - {imp}, 0) END) quota, "
         "MAX(m.bill_no) last_bill, MAX(m.modify_time) modify_time "
     )
 
@@ -136,12 +138,13 @@ def item_stats(pis: list[str], facs: tuple[str, ...] | None = None, gen_only: bo
 
 
 def gen_own(pis: list[str], facs: tuple[str, ...] | None = None) -> dict[str, int]:
-    """已生成（F-10 第 1 条）：本 PI 各订单的已生成数之和，按号上的生成 PI 计（转组织改 PI 的号仍计入原 PI）。
-    facs = 授权范围（None = 全部），只数范围内的号。"""
+    """已生成（F-10 第 1 条）：本 PI 各订单的已生成数之和，按号上的生成 PI 计（转组织改 PI 的号仍计入原 PI）；
+    SN 导入的号按导入的 PI 一并计入（与生成的号一样计数，整单删除的不算）。
+    facs = 授权范围（None = 全部），只数范围内的号（导入的号按导入时的生产组织）。"""
     if not pis:
         return {}
     isql, iargs = factories.item_scope_sql(facs)
-    return {
+    out = {
         r["seq_pi_no"]: int(r["n"])
         for r in db.all(
             f"SELECT seq_pi_no, COUNT(*) n FROM sn_item WHERE seq_pi_no IN ({marks(len(pis))}){isql} "
@@ -150,6 +153,16 @@ def gen_own(pis: list[str], facs: tuple[str, ...] | None = None) -> dict[str, in
             *iargs,
         )
     }
+    fsql, fargs = factories.scope_sql(facs, "factory_code")
+    for r in db.all(
+        f"SELECT pi_no, COUNT(*) n FROM sn_import_item WHERE pi_no IN ({marks(len(pis))}) AND deleted_at IS NULL"
+        + fsql
+        + " GROUP BY pi_no",
+        *pis,
+        *fargs,
+    ):
+        out[r["pi_no"]] = out.get(r["pi_no"], 0) + int(r["n"])
+    return out
 
 
 def _running(pis: list[str]) -> dict[str, dict]:
@@ -204,7 +217,8 @@ def _frozen(pis: list[str], facs: tuple[str, ...] | None) -> dict[str, int]:
 
 
 def _summary_counts(pis: list[str], facs: tuple[str, ...] | None) -> tuple[int, int]:
-    """（待分配、待推送未建批）枚数，按这些 PI 合计；与 item_stats(gen_only=True) 的 pending、unbatched 之和同一口径，
+    """（待分配、待推送未建批）枚数，按这些 PI 合计；与 item_stats 的 pending、unbatched 之和
+    同一口径（生成的与导入的号一起数），
     只读这两种状态的号（分页时汇总不必对全部 PI 逐张统计）。
     指定按 PI 取号的索引 ix_item_claim（pi_no 开头）：PI 多（超过 200 张）又带授权范围条件（OR 子查询）时，
     MySQL 估错行数会改为全表扫描号池（实测 145 万个号 0.8 秒，指定后 0.08 秒），号池越大越慢。"""
@@ -214,7 +228,7 @@ def _summary_counts(pis: list[str], facs: tuple[str, ...] | None) -> tuple[int, 
     r = db.one(
         "SELECT SUM(status = 'PENDING_ALLOC') pending, "
         "SUM(status = 'TO_PUSH' AND delivery_batch_no IS NULL AND suspend IS NULL) unbatched "
-        f"FROM sn_item FORCE INDEX (ix_item_claim) WHERE pi_no IN ({marks(len(pis))}) AND origin = 'GEN' "
+        f"FROM sn_item FORCE INDEX (ix_item_claim) WHERE pi_no IN ({marks(len(pis))}) "
         "AND status IN ('PENDING_ALLOC', 'TO_PUSH')" + isql,
         *pis,
         *iargs,
@@ -225,7 +239,8 @@ def _summary_counts(pis: list[str], facs: tuple[str, ...] | None) -> tuple[int, 
 def _views(rows: list[dict], detail: list[str], running: dict, facs: tuple[str, ...] | None) -> list[dict]:
     """PI 列表行：号数统计、状态、行上按钮依据；「需先选规则 / 不能生成」只对 detail 中的 PI 判断。"""
     names = [r["pi"] for r in rows]
-    stats = item_stats(names, facs, gen_only=True)
+    # 导入的号与生成的号一样计数（已生成、待分配、已分配）
+    stats = item_stats(names, facs)
     own = gen_own(names, facs)
     frozen = _frozen(names, facs)
     issues = _line_issue_summaries(detail, facs)
@@ -424,6 +439,14 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
             units.get(k),
         )
         v["issues"] = x.issues
+        # 导入到这一行的号与生成的号一样占额度（本单生成数、可生成按 generate.Line）；
+        # 米数、产品单位有导入的值时用导入的（覆盖金蝶值）
+        v["own_generated_qty"] = x.own
+        v["quota"] = x.quota
+        if x.unit_source == generate.UNIT_IMPORT:
+            v["unit"], v["unit_source"] = x.unit, x.unit_source
+        if x.length_source == generate.LENGTH_IMPORT:
+            v["length"], v["length_source"] = x.length, x.length_source
         # 双 SN：第二 SN 的规则（单 SN 为 None）
         v["rule2"] = (
             rules.info(x.res2, x.length, lasts.get(x.reg_prefix2, 0) + 1, x.unit, x.attach) if is_dual else None
@@ -436,29 +459,40 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
         if x.void:
             v["quota"] = 0
         b["lines"].append(v)
-    # 各单据挂在本 PI 下本系统生成的号：待分配、待推送枚数（单据分配状态与分配页左侧同一口径），
+    # 各单据挂在本 PI 下的号（生成的与 SN 导入的一样计）：待分配、待推送枚数（单据分配状态与分配页左侧同一口径），
     # 及各物料行现有号的开始 / 结束 SN 号（最小、最大的完整 SN，与分配页物料行同一口径），按物料行一次取出；
-    # 导入的号不在生成页，不计（否则只有导入号的单据分配后会在「可生成」页签置灰）
-    isql, iargs = factories.item_scope_sql(facs)
+    # 导入的号所在物料行取导入记录的当前行号，并计入该行的已生成、已分配（imported_qty = 其中导入的枚数，不能删号）
+    isql, iargs = factories.item_scope_sql(facs, "i.")
     items: dict[str, tuple[int, int]] = {}
-    line_sn: dict[tuple[str, int], tuple[str, str]] = {}
+    line_sn: dict[tuple[str, int], dict] = {}
     for r in db.all(
-        "SELECT bill_no, bill_seq, SUM(status = 'PENDING_ALLOC') pending, SUM(status = 'TO_PUSH') to_push, "
-        + util.sn_min()
+        "SELECT i.bill_no, COALESCE(im.cur_bill_seq, i.bill_seq) seq, SUM(i.status = 'PENDING_ALLOC') pending, "
+        "SUM(i.status = 'TO_PUSH') to_push, SUM(i.origin = 'IMPORT') imp, "
+        "SUM(i.origin = 'IMPORT' AND i.status <> 'PENDING_ALLOC') imp_alloc, "
+        + util.sn_min("i.sn")
         + " a, "
-        + util.sn_max()
-        + " b FROM sn_item "
-        "WHERE pi_no = %s AND origin = 'GEN'" + isql + " GROUP BY bill_no, bill_seq",
+        + util.sn_max("i.sn")
+        + " b FROM sn_item i LEFT JOIN sn_import_item im ON i.origin = 'IMPORT' AND i.seq_pi_no = '' "
+        "AND im.id = i.seq_dec WHERE i.pi_no = %s"
+        + isql
+        + " GROUP BY i.bill_no, COALESCE(im.cur_bill_seq, i.bill_seq)",
         pi,
         *iargs,
     ):
         p, q = items.get(r["bill_no"], (0, 0))
         items[r["bill_no"]] = (p + int(r["pending"] or 0), q + int(r["to_push"] or 0))
-        line_sn[(r["bill_no"], int(r["bill_seq"]))] = (r["a"], r["b"])
+        line_sn[(r["bill_no"], int(r["seq"]))] = r
     for b in bills.values():
         for v in b["lines"]:
-            a, z = line_sn.get((v["bill_no"], v["seq"]), (None, None))
-            v["start_sn"], v["end_sn"] = a, z
+            x = line_sn.get((v["bill_no"], v["seq"]))
+            v["start_sn"], v["end_sn"] = (x["a"], x["b"]) if x else (None, None)
+            imp, imp_alloc = (int(x["imp"] or 0), int(x["imp_alloc"] or 0)) if x else (0, 0)
+            v["imported_qty"] = imp
+            if imp:
+                v["generated_qty"] += imp
+                v["allocated_qty"] += imp_alloc
+                # 物料行挂着号（含导入的）时附件项次、米数、产品单位不能改（与 orders.edit_lock 同一口径）
+                v["edit_lock"] = "ALLOCATED" if v["allocated_qty"] > 0 else v["edit_lock"] or "GENERATED"
     # 已出号但不在快照（或号挂在本 PI 下）的单据
     in_pi = set(db.column("SELECT DISTINCT bill_no FROM sn_prd_mo WHERE pi = %s", pi))
     other = sorted(no for no in items if no not in in_pi)
@@ -514,7 +548,7 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
         b["total_qty"] = sum(x["qty"] for x in b["lines"] if not x["void"])
         b["generated_qty"] = sum(x["generated_qty"] for x in b["lines"])
         b["quota"] = sum(x["quota"] for x in b["lines"])
-    stats = item_stats([pi], facs, gen_only=True).get(pi, {})
+    stats = item_stats([pi], facs).get(pi, {})
     running = db.one("SELECT * FROM sn_gen_job WHERE running_pi = %s", pi)
     if running is not None and not any(generate.in_scope(facs, x) for x in json.loads(running["plan_json"])["items"]):
         # 别的组织正在生成：不显示它的进度，生成、撤销仍会因 PI 操作锁被拒绝

@@ -231,7 +231,7 @@ def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
         rec(pi, bill, uid("S"), org, seq="x"),  # 15 行号不是正整数
         rec(pi, bill, uid("S"), org, material="M2"),  # 16 第 1 行不是 M2
         rec(pi, bill, uid("S"), org, seq="2", material="M2", attach="29", length="200"),  # 17 附件项次不符
-        rec(pi, bill, uid("S"), org, length="150"),  # 18 米数不符
+        rec(pi, bill, uid("S"), org, length="150"),  # 18 米数与金蝶不同：导入的米数覆盖金蝶值，不报
         rec(pi3, bill3, uid("S"), org, material="M3", attach="Z1", length=""),  # 19 该行没有附件项次：不能导入
         rec(pi, bill, uid("S"), org, base="8"),  # 20 进制不对
         rec(pi, bill, uid("S"), org, seq_len="13", serial="0" * 13),  # 21 流水位数超过 12（流水号也超长）
@@ -249,7 +249,7 @@ def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
         rec(pi, bill, uid("S"), org, org_name=""),  # 33 生产组织为空
     ]
     r = ok(check(api, xlsx(*rows), w.admin))
-    assert (r["total"], r["ok"], r["bad"], r["importable"]) == (31, 5, 26, False), str(r)
+    assert (r["total"], r["ok"], r["bad"], r["importable"]) == (31, 6, 25, False), str(r)
     assert codes(r) == {
         3: ["FILE_DUP"],
         4: ["IN_POOL"],
@@ -263,7 +263,6 @@ def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
         15: ["SEQ_INVALID"],
         16: ["MATERIAL_MISMATCH"],
         17: ["ATTACH_MISMATCH"],
-        18: ["LENGTH_MISMATCH"],
         19: ["LINE_NO_ATTACH"],
         20: ["BASE_INVALID"],
         21: ["TOO_LONG", "SEQ_LEN_INVALID"],
@@ -285,7 +284,6 @@ def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
     assert issue(r, 14)["params"] == {"bill_no": bill, "seq": 9}
     assert issue(r, 16)["params"] == {"bill_no": bill, "seq": 1, "material": "M1"}
     assert issue(r, 17)["params"] == {"bill_no": bill, "seq": 2, "attach": "22"}
-    assert issue(r, 18)["params"] == {"bill_no": bill, "seq": 1, "length": "100"}
     assert issue(r, 19)["params"] == {"bill_no": bill3, "seq": 1}
     assert issue(r, 22)["params"] == {"len": 6}
     assert issue(r, 23)["params"]["base"] == 32
@@ -304,7 +302,7 @@ def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
     assert sql.count(
         "SELECT COUNT(*) FROM sn_audit WHERE action = 'SN_IMPORT' AND result = 'FAIL' AND operator = 'admin' "
         "AND error_msg LIKE %s",
-        "%26 行不能导入%",
+        "%25 行不能导入%",
     )
 
 
@@ -437,13 +435,15 @@ def test_customer_code_comes_from_bill(w, api, sql):
 
 
 def test_generation_refuses_imported_sn(w, api, sql):
-    """导入了将来规则会生成的号：生成整次回滚、不跳号；号池、最大号不变。"""
+    """导入了将来规则会生成的号（导入到同一 PI 的另一张单据）：生成整次回滚、不跳号；号池、最大号不变。"""
     org, pi, bill = mk(w, ("M1", 3))
+    other = uid("MO")
+    w.order(other, org, "C1", pi, ("M1", 1))
     p = "J" + uid("").replace("-", "")
     ok(w.bind_pi(pi, w.rule(p, with_length=False, pi=pi)))
     taken = f"{p}000002"
-    ok(run(api, xlsx(rec(pi, bill, taken, org, serial="000002")), w.admin))
-    pv = ok(w.preview(pi))
+    ok(run(api, xlsx(rec(pi, other, taken, org, serial="000002")), w.admin))
+    pv = ok(w.preview(pi, bills=[bill]))
     assert pv["generatable"], str(pv)
     r = api.post("/api/generate/run", {"token": pv["token"]}, w.admin)
     assert (r.status, r.code) == (409, "GEN_IMPORTED_SN"), str(r)
@@ -451,11 +451,183 @@ def test_generation_refuses_imported_sn(w, api, sql):
     assert sql.count("SELECT COUNT(*) FROM sn_item WHERE pi_no = %s AND origin = 'GEN'", pi) == 0
 
 
+def test_imported_sns_count_like_generated(w, api, sql):
+    """生成页不锁定导入的单据：导入到物料行的号与生成的号一样计数——该行已生成、本单生成数、可生成（数量 − 导入的枚数）、
+    开始 / 结束 SN、单据与 PI 的已生成、待分配、可生成都算上（生成页列表与详情、分配页「还可生成」同一口径）；
+    该行挂着号，附件项次、米数、产品单位不能改；导入的号不能在生成页删号；其余照原来：剩下的额度照常选规则生成，
+    生成后这张单据不能再导入；整单删除导入后计数退回。"""
+    org, pi, bill = mk(w, ("M1", 3))
+    other = uid("MO")
+    w.order(other, org, "C1", pi, ("M1", 2))
+    a = uid("IMP")
+    no = ok(run(api, xlsx(rec(pi, bill, a, org)), w.admin))["import_no"]
+    ctx = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))
+    gb = {x["bill_no"]: x for x in ctx["bills"]}
+    line = gb[bill]["lines"][0]
+    got = tuple(
+        line[k]
+        for k in (
+            "generated_qty",
+            "own_generated_qty",
+            "allocated_qty",
+            "quota",
+            "imported_qty",
+            "start_sn",
+            "edit_lock",
+        )
+    )
+    assert got == (1, 1, 0, 2, 1, a, "GENERATED")
+    b = gb[bill]
+    assert (b["generated_qty"], b["quota"], b["pending_alloc"], b["alloc_state"]) == (1, 2, 1, "PENDING")
+    s = ctx["summary"]
+    assert (s["total_qty"], s["generated_qty"], s["quota"], s["pending_alloc"]) == (5, 1, 4, 1)
+    row = ok(api.get(f"/api/generate/pis?q={pi}", w.admin))["items"][0]
+    assert (row["total_qty"], row["generated_qty"], row["quota"], row["pending_alloc"]) == (5, 1, 4, 1)
+    assert ok(api.get(f"/api/allocation/context?pi={pi}", w.admin))["summary"]["quota"] == 4
+    # 导入的号不能在生成页删号
+    assert api.post("/api/generate/delete", {"pi_no": pi, "bills": [bill]}, w.admin).code == "DELETE_NOTHING"
+    # 剩下的额度照常生成（同一行接着出 2 枚）
+    p = "J" + uid("").replace("-", "")
+    ok(w.bind_pi(pi, w.rule(p, with_length=False, pi=pi)))
+    assert ok(w.preview(pi, bills=[bill]))["quota"] == 2
+    w.generate(pi, bills=[bill])
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE bill_no = %s AND origin = 'GEN'", bill) == 2
+
+    def line_of() -> dict:
+        bills = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))["bills"]
+        return next(x for x in bills if x["bill_no"] == bill)["lines"][0]
+
+    x = line_of()
+    assert (x["generated_qty"], x["quota"], x["imported_qty"]) == (3, 0, 1)
+    # 单据有生成的号后不能再导入（规则不变）
+    r = check(api, xlsx(rec(pi, bill, uid("IMP"), org)), w.admin)
+    assert "BILL_HAS_SN" in codes(r)[2]
+    # 整单删除导入后计数退回（生成的 2 枚还在）
+    ok(api.post(f"/api/sn-import/imports/{no}/delete", {}, w.admin))
+    x = line_of()
+    assert (x["generated_qty"], x["quota"], x["imported_qty"]) == (2, 1, 0)
+
+
+def test_imported_values_override_k3(w, api, sql):
+    """导入列里有的值都带到生成页，覆盖金蝶值：这一行导入的米数、产品单位（填了的只有一种值时）作为该行的米数、
+    产品单位（来源 IMPORT），生成剩下的额度也用它；导入时米数不再与金蝶比（不报米数不符）。
+    这一行导入的值不止一种时不带，保留原来的值；没填的行不算。"""
+    org, pi, bill = mk(w, ("M1", 3, "100", "1", "条"), ("M2", 3, "", "2"), ("M3", 3, "", "3", "个"))
+    rows = [
+        rec(pi, bill, uid("LN"), org, length="150", unit="M"),
+        rec(pi, bill, uid("LN"), org, serial="000002", length="150", unit=""),
+        rec(pi, bill, uid("LN"), org, seq="2", material="M2", attach="2", serial="000003", length="120", unit="M"),
+        rec(pi, bill, uid("LN"), org, seq="3", material="M3", attach="3", serial="000004", length="5", unit="M"),
+        rec(pi, bill, uid("LN"), org, seq="3", material="M3", attach="3", serial="000005", length="6", unit="KG"),
+    ]
+    r = check(api, xlsx(*rows), w.admin)
+    assert r["importable"], str(r)
+    ok(run(api, xlsx(*rows), w.admin))
+    ls = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))["bills"][0]["lines"]
+    got = {x["seq"]: (x["length"], x["length_source"], x["unit"], x["unit_source"]) for x in ls}
+    assert got == {
+        1: ("150", "IMPORT", "M", "IMPORT"),
+        2: ("120", "IMPORT", "M", "IMPORT"),
+        3: ("", "EMPTY", "个", "K3"),
+    }
+
+
+def test_imported_values_override_page_fill(w, api, sql):
+    """导入的米数、产品单位也覆盖生成页填写的值（以导入为准）；整单删除导入后恢复为页面填写的值。"""
+    org, pi, bill = mk(w, ("M1", 3, ""))
+    ok(api.put("/api/orders/unit", m(bill_no=bill, seq=1, value="m"), w.admin))
+    ok(api.put("/api/orders/length", m(bill_no=bill, seq=1, value="80"), w.admin))
+    no = ok(run(api, xlsx(rec(pi, bill, uid("PF"), org, length="150", unit="M")), w.admin))["import_no"]
+
+    def line() -> tuple:
+        x = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))["bills"][0]["lines"][0]
+        return x["length"], x["length_source"], x["unit"], x["unit_source"]
+
+    assert line() == ("150", "IMPORT", "M", "IMPORT")
+    ok(api.post(f"/api/sn-import/imports/{no}/delete", {}, w.admin))
+    assert line() == ("80", "MANUAL", "m", "MANUAL")
+
+
+def test_import_counts_as_generated_today(w, api, sql):
+    """首页：SN 导入成功的枚数算今天生成（并入「今日」的生成），也计入累计生成；接口字段不变。"""
+
+    def gen() -> tuple[int, int]:
+        d = ok(api.get("/api/dashboard", w.admin))
+        return int(d["today"].get("SN_GENERATE", 0)), int(d["total_generated"])
+
+    org, pi, bill = mk(w, ("M1", 3))
+    t0, c0 = gen()
+    ok(run(api, xlsx(rec(pi, bill, uid("TD"), org), rec(pi, bill, uid("TD"), org, serial="000002")), w.admin))
+    assert gen() == (t0 + 2, c0 + 2), "今日生成、累计生成都含导入的枚数"
+
+
+def test_pi_fully_imported_is_generated(w, api, sql):
+    """PI 的数量全部由导入的号占满：可生成为 0，与生成完的一样列在「已生成完」页签，按钮为「查看」。"""
+    org, pi, bill = mk(w, ("M1", 2))
+    ok(run(api, xlsx(rec(pi, bill, uid("IMP"), org), rec(pi, bill, uid("IMP"), org, serial="000002")), w.admin))
+
+    def tab(t: str) -> list[str]:
+        return [x["pi_no"] for x in ok(api.get(f"/api/generate/pis?q={pi}&tab={t}", w.admin))["items"]]
+
+    assert (tab("TO_GENERATE"), tab("GENERATED")) == ([], [pi])
+    row = ok(api.get(f"/api/generate/pis?q={pi}", w.admin))["items"][0]
+    assert (row["total_qty"], row["generated_qty"], row["quota"], row["pending_alloc"]) == (2, 2, 0, 2)
+
+
+def test_import_list_groups_by_import_no(w, api, sql):
+    """导入页列表一行一个导入单：枚数、待分配 / 已分配、能否整单删除；分配后不能删，删除后标为已删除。"""
+    org, pi, bill = mk(w, ("M1", 3))
+    a, b = uid("GA"), uid("GB")
+    no = ok(run(api, xlsx(rec(pi, bill, a, org), rec(pi, bill, b, org, serial="000002")), w.admin, name="g.xlsx"))[
+        "import_no"
+    ]
+    one = ok(api.get(f"/api/sn-import/imports?import_no={no}", w.admin))
+    assert one["total"] == 1
+    x = one["items"][0]
+    assert (x["qty"], x["pending"], x["allocated"], x["pis"], x["bills"], x["file_name"], x["deletable"]) == (
+        2,
+        2,
+        0,
+        [pi],
+        [bill],
+        "g.xlsx",
+        True,
+    )
+    # 按 SN 筛：列出整个导入单
+    assert ok(api.get(f"/api/sn-import/imports?sn={b}", w.admin))["items"][0]["qty"] == 2
+    w.allocate(pi, lines=[(bill, 0)])
+    x = ok(api.get(f"/api/sn-import/imports?import_no={no}", w.admin))["items"][0]
+    assert (x["pending"], x["allocated"], x["deletable"]) == (0, 2, False)
+
+
+def test_imported_sns_allocate_by_erp_line(w, api, sql):
+    """导入的号与生成的号一样按 ERP行号逐行分配：只勾第 2 行只分第 2 行的号，第 1 行仍待分配；
+    单据序号 0 仍表示全部导入的号。"""
+    org, pi, bill = mk(w, ("M1", 3), ("M2", 3, "100", "2"))
+    a1, a2, b1 = uid("L1"), uid("L1"), uid("L2")
+    rows = [
+        rec(pi, bill, a1, org),
+        rec(pi, bill, a2, org, serial="000002"),
+        rec(pi, bill, b1, org, seq="2", material="M2", attach="2", serial="000003"),
+    ]
+    ok(run(api, xlsx(*rows), w.admin))
+    al = ok(api.get(f"/api/allocation/context?pi={pi}", w.admin))
+    got = sorted((x["seq"], x["material_code"], x["attach_no"], x["qty"], x["imported"]) for x in al["lines"])
+    assert got == [(1, "M1", "1", 2, True), (2, "M2", "2", 1, True)]
+    pv = ok(api.post("/api/allocation/preview", m(pi_no=pi, lines=[m(bill_no=bill, seq=2)]), w.admin))
+    assert pv["qty"] == 1
+    assert w.allocate(pi, lines=[(bill, 2)])["qty"] == 1
+    st = {r["sn"]: r["status"] for r in sql.all("SELECT sn, status FROM sn_item WHERE bill_no = %s", bill)}
+    assert (st[b1], st[a1], st[a2]) == ("ALLOCATED", "PENDING_ALLOC", "PENDING_ALLOC")
+    assert w.allocate(pi, lines=[(bill, 0)])["qty"] == 2
+
+
 FIELDS = ("serial", "serialDec", "serialPi", "billSeq", "attachNo", "materialCode", "length", "customerCode")
 
 
 def test_imported_sns_are_allocated_and_delivered_with_full_items(w, api, sql):
-    """导入的号在分配页标为「导入」行（单据序号 0），不在生成页（不占可生成数量）；分配后照常推送，与生成的号分开成批，
+    """导入的号在分配页与生成的号一样按 ERP行号逐行列出、逐行分配，在生成页与生成的号一样计数；
+    分配后照常推送，与（同一 PI 别的单据）生成的号分开成批，
     明细字段、顺序与生成的号相同，都有值（模拟 MES 按接口必填项校验后照常接收）；MES 查询拿到的相同。"""
     org, pi, bill = mk(w, ("M1", 2))
     w.enable_mes(org)
@@ -465,27 +637,34 @@ def test_imported_sns_are_allocated_and_delivered_with_full_items(w, api, sql):
     # 生成页：不计导入的号，可生成数量不变
     ctx = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))
     gb = next(x for x in ctx["bills"] if x["bill_no"] == bill)
-    assert (gb["alloc_state"], gb["pending_alloc"], gb["quota"], gb["segments"]["use_count"]) == (None, 0, 2, 0)
+    # 导入的号与生成的号一样计数：2 枚占满本行额度，单据待分配
+    assert (gb["alloc_state"], gb["pending_alloc"], gb["quota"], gb["segments"]["use_count"]) == ("PENDING", 2, 0, 0)
     # 删号：按单据删没有号，按 SN 删视为不存在
     assert api.post("/api/generate/delete", {"pi_no": pi, "bills": [bill]}, w.admin).code == "DELETE_NOTHING"
     assert api.post("/api/generate/delete", {"pi_no": pi, "start_sn": a}, w.admin).code == "DELETE_SN_NOT_FOUND"
-    # 分配页：一行「导入」（单据序号 0），分到单据的生产组织
+    # 分配页：与生成的物料行一样按 ERP行号一行，分到单据的生产组织；订单数量、十进制流水取得到
     al = ok(api.get(f"/api/allocation/context?pi={pi}", w.admin))
     line = next(x for x in al["lines"] if x["bill_no"] == bill)
-    assert (line["seq"], line["imported"], line["pending_alloc"], line["org_code"], line["material_code"]) == (
-        0,
-        True,
-        2,
-        org,
-        "M1",
-    )
-    r = w.allocate(pi, lines=[(bill, 0)])
+    assert (
+        line["seq"],
+        line["imported"],
+        line["pending_alloc"],
+        line["org_code"],
+        line["material_code"],
+        line["attach_no"],
+        line["order_qty"],
+        line["start_seq"],
+        line["end_seq"],
+    ) == (1, True, 2, org, "M1", "1", 2, 7, 8)
+    r = w.allocate(pi, lines=[(bill, 1)])
     assert (r["qty"], r["orgs"]) == (2, [org])
-    # 同一 PI、同一组织另有生成的号：与导入的号分开成批
+    # 同一 PI、同一组织另一张单据生成的号：与导入的号分开成批
+    other = uid("MO")
+    w.order(other, org, "C1", pi, ("M1", 2))
     p = "G" + uid("").replace("-", "")
     ok(w.bind_pi(pi, w.rule(p, with_length=False, pi=pi)))
     w.generate(pi)
-    w.allocate(pi, lines=[(bill, 1)])
+    w.allocate(pi, lines=[(other, 1)])
     gen = [x["sn"] for x in sql.all("SELECT sn FROM sn_item WHERE pi_no = %s AND origin = 'GEN'", pi)]
     w.push()
     sent = [x["batch"] for x in MES.received if x["batch"].get("pi") == pi and x["batch"].get("items")]
@@ -560,12 +739,9 @@ def test_imported_sns_transfer_like_generated(w, api, sql):
     org_b = w.org(uid("O")[:10])
     w.enable_mes(org)
     w.enable_mes(org_b)
-    # 单据已有生成的号就不能导入：先导入，再生成
+    # 单据上只有导入的号
     a = uid("SA")
     imp = ok(run(api, xlsx(rec(pi, bill, a, org, serial="000009")), w.admin))
-    p = "K" + uid("").replace("-", "")
-    ok(w.bind_pi(pi, w.rule(p, with_length=False, pi=pi)))
-    w.generate(pi)
     w.allocate(pi)
     w.push()
     assert MES.store[org][a]["billSeq"] == 1
@@ -573,7 +749,7 @@ def test_imported_sns_transfer_like_generated(w, api, sql):
     loc = ok(api.get(f"/api/transfers/locate?q={a}", w.admin))
     assert (loc["by"], loc["bill_no"], loc["material_code"]) == ("SN", bill, "M1")
     src = ok(api.get(f"/api/transfers/sources?kind=BILL&pi={pi}", w.admin))["bills"]
-    assert next(x for x in src if x["bill_no"] == bill)["qty"] == 3
+    assert next(x for x in src if x["bill_no"] == bill)["qty"] == 1
     assert [r["seqs"] for r in next(x for x in src if x["bill_no"] == bill)["rows"]] == [[1]], (
         "导入的号按导入记录的行号"
     )
@@ -584,11 +760,8 @@ def test_imported_sns_transfer_like_generated(w, api, sql):
     before = {(x["bill_no"], x["seq"]): x["gen_count"] for x in sql.all(counts, bill, to_bill)}
     body = bill_body(pi, bill, to_bill, org, to_pi=to_pi, to_material="M1")
     pre = ok(api.post("/api/transfers/preview", body, w.admin))
-    assert (pre["total"], pre["transferable"], pre["blocked"]) == (3, 3, {}), str(pre)
-    assert {(x["bill_no"], x["seq"], x["after"] - x["before"]) for x in pre["generated_changes"]} == {
-        (bill, 1, -2),
-        (to_bill, 2, 2),
-    }, "只计生成的 2 枚"
+    assert (pre["total"], pre["transferable"], pre["blocked"]) == (1, 1, {}), str(pre)
+    assert not [x for x in pre["generated_changes"] if x["after"] != x["before"]], "导入的号不计已生成数"
     t = ok(api.post("/api/transfers", body, w.admin))
     assert t["kind"] == "BILL"
     x = sql.one("SELECT * FROM sn_item WHERE sn = %s", a)
@@ -600,13 +773,13 @@ def test_imported_sns_transfer_like_generated(w, api, sql):
     moved = ok(api.get(f"/api/transfers/sources?kind=BILL&pi={to_pi}", w.admin))["bills"]
     assert [r["seqs"] for r in next(x for x in moved if x["bill_no"] == to_bill)["rows"]] == [[2]], "转移后为当前行号"
     after = {(r["bill_no"], r["seq"]): r["gen_count"] for r in sql.all(counts, bill, to_bill)}
-    assert (after[(bill, 1)], after[(to_bill, 2)]) == (before[(bill, 1)] - 2, before.get((to_bill, 2), 0) + 2)
+    assert after == before, "导入的号不改物料行计数"
     assert (to_bill, 0) not in after and (bill, 0) not in after, "导入的号不进物料行计数"
     w.push()
     assert (MES.store[org][a]["billNo"], MES.store[org][a]["billSeq"], MES.store[org][a]["rev"]) == (to_bill, 2, 2)
-    # 分配页：目标单据的「导入」行
+    # 分配页：目标单据第 2 行（导入记录的当前行号），标「导入」
     al = ok(api.get(f"/api/allocation/context?pi={to_pi}", w.admin))
-    assert any(y["bill_no"] == to_bill and y["seq"] == 0 and y["imported"] for y in al["lines"])
+    assert any(y["bill_no"] == to_bill and y["seq"] == 2 and y["imported"] for y in al["lines"])
     # 再按号段转组织到 org_b：来源 MES 收到转出批次（billSeq 为转出前的行号 2），转入方收到新号
     body2 = m(
         factory_code=org,
@@ -810,14 +983,20 @@ def test_delete_whole_import_only_while_all_pending(w, api, sql):
 
 def test_material_map_moves_imported_sns_too(w, api, sql):
     """物料行失去对应、「确认对应」到新行：该行上的导入号（号池单据序号为 0，所在行记在导入记录）
-    与生成的号一起改到新行，物料编码改为新行的；否则导入号仍挂在已不存在的行上，下发给 MES 的 ERP行号、物料仍是旧的。"""
+    与生成的号一起改到新行，物料编码改为新行的；否则导入号仍挂在已不存在的行上，下发给 MES 的 ERP行号、物料仍是旧的。
+    这一行上生成的号是从同一 PI 别的单据转单转进来的（单据有生成的号后不能再导入：先导入、再转入）。"""
     from conftest import BILLS
 
     org, pi, bill = mk(w, ("M1", 5), ("M2", 5))
     imp = uid("SI")
     ok(run(api, xlsx(rec(pi, bill, imp, org)), w.admin))
+    src = uid("MO")
+    w.order(src, org, "C1", pi, ("M1", 5))
     ok(w.bind_pi(pi, w.rule("Q" + uid("").replace("-", ""), with_length=False, pi=pi)))
-    w.generate(pi, lines=[(bill, 1)])
+    w.generate(pi, bills=[src])
+    w.allocate(pi, lines=[(src, 1)])
+    ok(api.post("/api/transfers", bill_body(pi, src, bill, org, to_material="M1"), w.admin))
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE bill_no = %s AND bill_seq = 1 AND origin = 'GEN'", bill) == 5
     BILLS[bill]["TreeEntity"][0]["MaterialId"] = {"Number": "M9", "Name": "x"}
     BILLS[bill]["TreeEntity"].append(
         {"Seq": 3, "MaterialId": {"Number": "M9", "Name": "x"}, "Qty": 5.0, "Flength": "100", "FTERM": "1"}

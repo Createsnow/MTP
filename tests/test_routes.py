@@ -47,7 +47,11 @@ def _moved(r: dict) -> dict:
 
 
 #: 基准之后新增的接口：(路径, 处理函数)
-ADDED: set[tuple[str, str]] = {("/api/modules", "app.platform.module.list_modules")}
+ADDED: set[tuple[str, str]] = {
+    ("/api/modules", "app.platform.module.list_modules"),
+    # SN 导入页按导入单号汇总的列表（只读，非 MES 接口）
+    ("/api/sn-import/imports", "app.modules.sn.routes.sn_import.import_list"),
+}
 
 
 def _name(ep) -> str:

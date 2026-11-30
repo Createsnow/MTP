@@ -23,7 +23,7 @@ from app.core.security import CurrentUser
 from app.db.session import db, marks, retry_deadlock
 from app.modules.order.services import changes, line_void, orders
 from app.modules.org.services import factories
-from app.modules.sn.services import bill_stats, delivery, workbench
+from app.modules.sn.services import bill_stats, delivery, generate, workbench
 from app.platform import audit, locks
 
 #: 分配页左侧页签：待分配（含待处理）/ 已分配
@@ -35,6 +35,12 @@ BILL_PROCESSING = "PROCESSING"
 BILL_ALLOCATED = "ALLOCATED"
 #: 推送失败或重试用尽仍未确认的批次（与 workbench.item_stats 的「推送中断」同一口径）
 _BROKEN = "(d.result = 'FAILED' OR (d.result = 'UNCONFIRMED' AND d.push_state = 'EXHAUSTED'))"
+#: 号池 i 里 SN 导入的号 → 导入记录 im（号池的 seq_dec 即导入记录 id）
+_IMPORT_REC = "i.origin = 'IMPORT' AND i.seq_pi_no = '' AND im.id = i.seq_dec"
+#: 号所在的物料行（ERP行号）：导入的号取导入记录的当前行号，生成的号取号池单据序号
+_LINE_SEQ = "COALESCE(im.cur_bill_seq, i.bill_seq)"
+#: 十进制流水：导入的号取导入记录的十进制流水号，生成的号取号池
+_DEC = "COALESCE(im.seq_dec, i.seq_dec)"
 
 
 def target_org(bill_no: str) -> tuple[str | None, str | None]:
@@ -47,12 +53,21 @@ def target_org(bill_no: str) -> tuple[str | None, str | None]:
     return (so[0] if so else None), None
 
 
+#: 号池里 SN 导入的号所在的物料行（ERP行号）记在导入记录的当前行号（号池单据序号为 0，号池的 seq_dec 即导入记录 id）
+_IMPORT_LINE = (
+    "(bill_seq = 0 AND origin = 'IMPORT' AND seq_pi_no = '' AND EXISTS "
+    "(SELECT 1 FROM sn_import_item s WHERE s.id = sn_item.seq_dec AND s.cur_bill_seq = %s))"
+)
+
+
 def _scope(pi: str, bills_in: list[str] | None, lines_in: list[dict] | None) -> tuple[str, list]:
-    """分配范围（整张 PI / 单据 / 物料行）的 SQL 条件。"""
+    """分配范围（整张 PI / 单据 / 物料行）的 SQL 条件（号池表 sn_item 不带别名）。
+    物料行 = 单据 + ERP行号：生成的号按号池单据序号，导入的号按导入记录的当前行号（与生成的号同一行显示、同一行分配）；
+    单据序号 0 = 本单据全部导入的号（原「导入」行的写法，照常可用）。"""
     if lines_in:
         keys = [(util.trim(x.get("bill_no")), int(x.get("seq") or 0)) for x in lines_in]
-        cond = " OR ".join(["(bill_no = %s AND bill_seq = %s)"] * len(keys))
-        return f" AND ({cond})", [v for k in keys for v in k]
+        cond = " OR ".join([f"(bill_no = %s AND (bill_seq = %s OR {_IMPORT_LINE}))"] * len(keys))
+        return f" AND ({cond})", [v for b, q in keys for v in (b, q, q)]
     nos = [util.trim(b) for b in bills_in or [] if util.trim(b)]
     if nos:
         return f" AND bill_no IN ({marks(len(nos))})", nos
@@ -393,21 +408,18 @@ def context(cu: CurrentUser, pi_in: str | None) -> dict:
     facs = cu.read_factories(None)
     isql, iargs = factories.item_scope_sql(facs, "i.")
     rows = db.all(
-        # 导入行（单据序号 0）可含多个物料：列出全部（逗号分隔）；生成的物料行一行一个物料
-        "SELECT i.bill_no, i.bill_seq, IF(MAX(i.origin = 'IMPORT'), COALESCE(GROUP_CONCAT(DISTINCT "
-        "NULLIF(i.material_code, '') ORDER BY i.material_code SEPARATOR ','), ''), MAX(i.material_code)) "
-        "material_code, COUNT(*) n, "
+        # 物料行 = 单据 + ERP行号：生成的号按号池单据序号，SN 导入的号按导入记录的当前行号（转移后随号改），
+        # 与生成的号一样逐行列出（不再合成一个「导入」行）；同一行既有导入又有生成的号时合在一行
+        f"SELECT i.bill_no, {_LINE_SEQ} bill_seq, MAX(i.material_code) material_code, COUNT(*) n, "
         "SUM(i.status = 'PENDING_ALLOC') pending, SUM(i.status = 'TO_PUSH') to_push, "
         f"SUM(i.status = 'TO_PUSH' AND d.id IS NOT NULL AND {_BROKEN}) failed, "
         "MAX(CASE WHEN i.status = 'PENDING_ALLOC' THEN i.gen_org_code END) gen_org, MAX(i.factory_code) org, "
-        "MIN(i.sn) a, MAX(i.sn) b, MAX(i.origin = 'IMPORT') imported, "
-        # 附件项次：号上的值（生成时写定）；导入行可有多个，同物料一样列出全部
-        "IF(MAX(i.origin = 'IMPORT'), COALESCE(GROUP_CONCAT(DISTINCT NULLIF(i.attach_no, '') "
-        "ORDER BY i.attach_no SEPARATOR ','), ''), MAX(i.attach_no)) attach_no, "
-        # 十进制流水号：本行生成的号中最小、最大的十进制流水（导入的号没有流水）
-        "MIN(CASE WHEN i.origin = 'GEN' THEN i.seq_dec END) s, MAX(CASE WHEN i.origin = 'GEN' THEN i.seq_dec END) e "
+        "MIN(i.sn) a, MAX(i.sn) b, MAX(i.origin = 'IMPORT') imported, MAX(i.attach_no) attach_no, "
+        # 十进制流水号：本行号中最小、最大的十进制流水（生成的号取号池，导入的号取导入记录的十进制流水号）
+        f"MIN({_DEC}) s, MAX({_DEC}) e "
         "FROM sn_item i LEFT JOIN sn_delivery_batch d ON d.batch_no = i.delivery_batch_no "
-        "WHERE i.pi_no = %s" + isql + " GROUP BY i.bill_no, i.bill_seq ORDER BY i.bill_no, i.bill_seq",
+        f"LEFT JOIN sn_import_item im ON {_IMPORT_REC} "
+        "WHERE i.pi_no = %s" + isql + f" GROUP BY i.bill_no, {_LINE_SEQ} ORDER BY i.bill_no, {_LINE_SEQ}",
         pi,
         *iargs,
     )
@@ -436,7 +448,7 @@ def context(cu: CurrentUser, pi_in: str | None) -> dict:
                 "seq": r["bill_seq"],
                 "material_code": r["material_code"],
                 "attach_no": r["attach_no"] or "",
-                # 订单数量、客户 P/N 取金蝶快照的物料行（只显示）；导入行、已不在快照的物料行为空
+                # 订单数量、客户 P/N 取金蝶快照的物料行（只显示）；已不在快照的物料行为空
                 "order_qty": None if k3 is None else orders.sn_qty(k3),
                 "customer_pn": "" if k3 is None else k3["customer_pn"],
                 "start_seq": None if r["s"] is None else int(r["s"]),
@@ -454,7 +466,7 @@ def context(cu: CurrentUser, pi_in: str | None) -> dict:
                 "bill_org_name": bo_name or (names.get(bo_code, "") if bo_code else ""),
                 "mes_enabled": bool(f and f["mes_enabled"]),
                 "skip": block,
-                # SN 导入的号（挂在单据序号 0 上；物料为导入时填的，可能没有）
+                # 本行有 SN 导入的号（页面在 ERP行号旁标「导入」；显示、勾选、分配与生成的物料行相同）
                 "imported": bool(r["imported"]),
             }
         )
@@ -468,10 +480,12 @@ def context(cu: CurrentUser, pi_in: str | None) -> dict:
         x["bill_state"] = bill_states[x["bill_no"]]
     stats = workbench.item_stats([pi], facs).get(pi, {})
     msql, margs = factories.scope_sql(facs, "m.org_code")
-    # 可生成不算失效的物料行（line_void），与生成页同一口径
+    # 可生成不算失效的物料行（line_void），导入到物料行的号与本单生成数一样占额度，与生成页同一口径
     void = line_void.current().sql("m")
+    imp = generate.import_own_sql("m")
     quota = db.scalar(
-        f"SELECT SUM(CASE WHEN {void} THEN 0 ELSE GREATEST(FLOOR(m.qty) - COALESCE(c.own_generated, 0), 0) END) "
+        f"SELECT SUM(CASE WHEN {void} THEN 0 "
+        f"ELSE GREATEST(FLOOR(m.qty) - COALESCE(c.own_generated, 0) - {imp}, 0) END) "
         "FROM sn_prd_mo m "
         "LEFT JOIN sn_line_count c ON c.bill_no = m.bill_no AND c.seq = m.seq WHERE m.pi = %s" + msql,
         pi,

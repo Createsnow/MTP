@@ -13,8 +13,9 @@
 - 每行的条件（逐行列出不能导入的原因）：必填的都要填，各列不超长；SN 不含空白，文件内不重复，也不能与号池
   （已生成、已导入的号）重复；单据须在订单快照中，PI、生产组织（名称）与单据相同（生产组织编号填了也须相符）；
   普通操作员只能导入授权生产组织的单据；ERP行号须是该单据的金蝶明细行号，物料编码与该行相同，附件项次与该行生效的
-  附件项次相同（金蝶与生成页都没有时不能导入，先在生成页补填），米数填了须与该行相同（转移按「同物料编码、同附件项次、
-  米数相符」配对）；该单据在本系统已有生成的号（不论状态、哪个物料行）或已分配的号（含已分配的导入号）时不能导入
+  附件项次相同（金蝶与生成页都没有时不能导入，先在生成页补填），米数不与该行比（导入的米数、产品单位覆盖金蝶值，
+  见 generate.import_values）；该单据在本系统已有生成的号（不论状态、哪个物料行）或已分配的号（含已分配的导入号）
+  时不能导入
   （只有待分配的导入号时可以继续导入）；双 SN 的 PI 须填第二SN、单 SN 的 PI 不能填；
   进制位数为 10 / 16 / 32 / 36，流水位数 1～12；十进制流水号为非负整数、不超出该进制该位数能表示的最大值；
   流水号没填时按十进制流水号换算（补前导 0），填了须长度等于流水位数、
@@ -29,9 +30,11 @@
 - 推送 / 拉取 / 转出给 MES 的明细与生成的号同一结构、字段都有值：billSeq 为当前行号、serial 为流水号、
   serialDec 为十进制流水、serialPi 为导入的 PI（见 import_details），sn2 为导入的第二SN（单 SN 为 null），
   其余取号池。导入的号与生成的号不进同一批次。
-- 导入的号可分配，分配后可转移（与生成的号同一套规则，见 transfers）；不出现在生成页（号段、单据分配状态、
-  已生成数都不计），不能删号，也不占订单的可生成数量。
-- 完整 SN 全局唯一由号池的唯一键保证：导入撞上别人刚生成或导入的号整次不导入，生成撞上导入的号整次回滚。
+- 分配页与生成的号一样按物料行（ERP行号 = 导入记录的当前行号）逐行列出、逐行分配（见 allocation._scope）。
+- 导入的号可分配，分配后可转移（与生成的号同一套规则，见 transfers）；不进生成页的号段，不能删号；
+  生成页与生成的号一样计数（PRD 文首 2026-11-30 变更，见 generate.import_own）：
+  占所在物料行的额度、计入已生成与已分配；整单删除导入后退回。
+- 完整 SN 全局唯一由号池的唯一键保证：导入撞上别人刚生成或导入的号整次不导入，（别的单据）生成撞上导入的号整次回滚。
 - 整单删除（导入页）：一个导入单号的号全部还是待分配时，可整单删除——号从号池移除（之后可重新导入同样的号），
   导入记录保留并标为已删除（第二SN 随号从 sn_item_sub 移除，已删除的导入记录不再显示第二SN）；
   有一枚已分配（含待推送、已推送、已转移）就不能删。与导入、分配共用 PI 操作锁。
@@ -161,7 +164,7 @@ COLUMNS = (
         hint="非负整数（十进制）；须在进制位数、流水位数能表示的范围内，流水号按它换算",
         example="1",
     ),
-    Column("length", "米数", False, hint="选填；填了须与该行的米数相同，原样保存", example="0100"),
+    Column("length", "米数", False, hint="选填；原样保存；填了的作为该行的米数（覆盖金蝶值）", example="0100"),
     Column("unit", "产品单位", False, hint="选填", example="M"),
     Column("factory_in", "生产组织编号", False, hint="选填；填了须与单据的生产组织编码相同", example="110"),
     Column("org_name", "生产组织", True, (), ORG_MAX, hint="须与单据的生产组织名称相同", example="越南工厂"),
@@ -198,6 +201,7 @@ SEQ_INVALID = "SEQ_INVALID"
 LINE_NOT_FOUND = "LINE_NOT_FOUND"
 MATERIAL_MISMATCH = "MATERIAL_MISMATCH"
 ATTACH_MISMATCH = "ATTACH_MISMATCH"
+#: 米数不符：2026-11-30 起导入的米数覆盖金蝶值、不再检查（问题码保留，页面词条不动）
 LENGTH_MISMATCH = "LENGTH_MISMATCH"
 BASE_INVALID = "BASE_INVALID"
 SEQ_LEN_INVALID = "SEQ_LEN_INVALID"
@@ -581,9 +585,7 @@ def _check_order(
             r.issues.append((ATTACH_MISMATCH, {**at, "attach": eff_attach}))
         else:
             r.issues.append((LINE_NO_ATTACH, at))
-    eff_length = line["eff_length"] or ""
-    if r.length and r.length != eff_length:
-        r.issues.append((LENGTH_MISMATCH, {**at, "length": eff_length or "—"}))
+    # 米数不与物料行比：导入的米数覆盖金蝶值（PRD 文首 2026-11-30 变更第 3 条，见 generate.import_values）
 
 
 def _validate(cu: CurrentUser, rows: list[Row]) -> None:
@@ -923,6 +925,78 @@ def items(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
         total,
         q,
     )
+
+
+def imports(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
+    """已导入的号按导入单号汇总（新的在前），导入页列表一行一个导入单（展开看逐枚的号，见 items）：
+    文件名、涉及的 PI 与单据、生产组织、枚数、待分配 / 已分配枚数、导入人与时间、整单删除人与时间；
+    deletable = 没删过且全部待分配（与 summary 同一口径，删除时后台照常重新检查）。
+    筛选与 items 相同（PI、单据编号、SN 前缀、导入单号）：导入单里有一枚号符合即列出整个导入单；
+    普通操作员只看授权组织的记录（按导入时的组织）。"""
+    where = ["1 = 1"]
+    args: list[Any] = []
+    facs = cu.read_factories(None)
+    if facs is not None:
+        where.append(f"s.factory_code IN ({marks(len(facs))})")
+        args += facs
+    for col, v in (("pi_no", f.pi_no), ("bill_no", f.bill_no), ("import_no", f.import_no)):
+        v = util.trim(v)
+        if v:
+            where.append(f"s.{col} = %s")
+            args.append(v)
+    sn = util.trim(f.sn)
+    if sn:
+        where.append("s.sn LIKE %s")
+        args.append(util.like_prefix(sn))
+    w = " AND ".join(where)
+    total = db.count(f"SELECT COUNT(DISTINCT s.import_no) FROM sn_import_item s WHERE {w}", *args)
+    nos = db.column(
+        f"SELECT s.import_no FROM sn_import_item s WHERE {w} GROUP BY s.import_no ORDER BY MAX(s.id) DESC "
+        "LIMIT %s OFFSET %s",
+        *args,
+        q.size,
+        q.offset,
+    )
+    out: list[dict] = []
+    if nos:
+        fsql, fargs = ("", []) if facs is None else (f" AND s.factory_code IN ({marks(len(facs))})", list(facs))
+        rows = db.all(
+            "SELECT s.import_no, MAX(s.file_name) file_name, COUNT(*) qty, "
+            "GROUP_CONCAT(DISTINCT s.pi_no ORDER BY s.pi_no SEPARATOR ',') pis, "
+            "GROUP_CONCAT(DISTINCT s.bill_no ORDER BY s.bill_no SEPARATOR ',') bills, "
+            "GROUP_CONCAT(DISTINCT s.factory_code ORDER BY s.factory_code SEPARATOR ',') factories, "
+            "MIN(s.created_by) created_by, MIN(s.created_at) created_at, MAX(s.deleted_by) deleted_by, "
+            "MAX(s.deleted_at) deleted_at, SUM(i.status = 'PENDING_ALLOC') pending, "
+            "SUM(i.id IS NOT NULL AND i.status <> 'PENDING_ALLOC') allocated "
+            f"FROM sn_import_item s LEFT JOIN sn_item i ON {IMPORT_JOIN} "
+            f"WHERE s.import_no IN ({marks(len(nos))})" + fsql + " GROUP BY s.import_no",
+            *nos,
+            *fargs,
+        )
+        by_no = {r["import_no"]: r for r in rows}
+        for no in nos:
+            r = by_no.get(no)
+            if r is None:
+                continue
+            allocated = int(r["allocated"] or 0)
+            out.append(
+                {
+                    "import_no": no,
+                    "file_name": r["file_name"] or "",
+                    "qty": int(r["qty"]),
+                    "pis": (r["pis"] or "").split(",") if r["pis"] else [],
+                    "bills": (r["bills"] or "").split(",") if r["bills"] else [],
+                    "factories": (r["factories"] or "").split(",") if r["factories"] else [],
+                    "pending": int(r["pending"] or 0),
+                    "allocated": allocated,
+                    "created_by": r["created_by"],
+                    "created_at": util.fmt(r["created_at"]),
+                    "deleted_by": r["deleted_by"],
+                    "deleted_at": util.fmt(r["deleted_at"]),
+                    "deletable": r["deleted_at"] is None and allocated == 0,
+                }
+            )
+    return util.page_result(out, total, q)
 
 
 def with_details(rows: list[dict]) -> list[dict]:

@@ -633,6 +633,8 @@ class Line:
     #: 所在单据自己生成、还没删的号的前缀（单据前缀锁定；没号为 None）
     locked: str | None = None
     locked2: str | None = None
+    #: 导入到这一行的号的枚数（见 import_own；已计入 own）：导入的号与生成的号一样占本行额度
+    imported: int = 0
 
     @property
     def quota(self) -> int:
@@ -659,6 +661,9 @@ def load_lines_of(groups: dict[str, list[tuple[str, int]]]) -> dict[str, list[Li
     }
     counts, fills, lens, units = orders.line_extras(all_keys)
     blocks = changes.generation_blocks(bills)
+    imported = import_own(bills)
+    imp_units = import_values(bills, "unit")
+    imp_lengths = import_values(bills, "length_text")
     vrule = line_void.current()
     regs = rules.pi_rules([pi for pi, keys in groups.items() if keys])
     duals = rules.dual_pis(pi for pi, keys in groups.items() if keys)
@@ -707,7 +712,13 @@ def load_lines_of(groups: dict[str, list[tuple[str, int]]]) -> dict[str, list[Li
             res2 = res_of(reg2, True) if dual else None
             attach, _src = orders.effective_attach(r, fills.get(k))
             length, length_src = orders.effective_length(r, lens.get(k))
+            if k in imp_lengths:
+                # 导入列里有的值都带上：导入时填的米数覆盖金蝶值、页面填写值
+                length, length_src = imp_lengths[k], LENGTH_IMPORT
             unit, unit_src = orders.effective_unit(r, units.get(k))
+            if k in imp_units:
+                # 导入列里有的值都带上：导入时填的产品单位覆盖金蝶值、页面填写值
+                unit, unit_src = imp_units[k], UNIT_IMPORT
             line = Line(
                 r["bill_no"],
                 r["seq"],
@@ -716,7 +727,7 @@ def load_lines_of(groups: dict[str, list[tuple[str, int]]]) -> dict[str, list[Li
                 r["org_code"],
                 r["pi"],
                 orders.sn_qty(r),
-                0 if c is None else int(c["own_generated"]),
+                (0 if c is None else int(c["own_generated"])) + imported.get(k, 0),
                 length,
                 length_src,
                 unit,
@@ -731,10 +742,62 @@ def load_lines_of(groups: dict[str, list[tuple[str, int]]]) -> dict[str, list[Li
                 reg_prefix2=None if reg2 is None else reg2["prefix"],
                 locked=used.get(k[0]),
                 locked2=used2.get(k[0]),
+                imported=imported.get(k, 0),
             )
             _check(line, reg, taken, reg2)
             out[pi].append(line)
     return out
+
+
+def import_own_sql(alias: str) -> str:
+    """SQL 表达式：别名 alias 的订单快照行（sn_prd_mo）导入到这一行的号的枚数（与 import_own 同一口径），
+    PI 列表、分配页「还可生成」与本单生成数（own_generated）相加后算可生成；走导入表索引 ix_import_bill。"""
+    return (
+        f"(SELECT COUNT(*) FROM sn_import_item xs WHERE xs.bill_no = {alias}.bill_no AND xs.bill_seq = {alias}.seq "
+        "AND xs.deleted_at IS NULL)"
+    )
+
+
+#: 米数、产品单位的来源：取导入时填的（见 import_values，覆盖金蝶值与页面填写值）
+LENGTH_IMPORT = UNIT_IMPORT = "IMPORT"
+
+
+def import_values(bills, col: str) -> dict[tuple[str, int], str]:
+    """（单据, ERP行号）→ 导入到这一行的号填的米数（col = length_text）或产品单位（col = unit）：
+    这一行导入记录（没整单删除的）里填了的只有一种值时才给（没填的行不算；填了不同的值不给，保留原来的值）。
+    覆盖金蝶值与页面填写值：生成页显示它、生成剩下的额度也用它；只是读的时候带上，不写成页面填写值
+    （整单删除导入后恢复为原来的值）。"""
+    assert col in ("length_text", "unit")
+    nos = sorted(set(bills))
+    if not nos:
+        return {}
+    return {
+        (r["bill_no"], int(r["bill_seq"])): r["v"]
+        for r in db.all(
+            f"SELECT bill_no, bill_seq, MAX({col}) v, COUNT(DISTINCT {col}) n FROM sn_import_item "
+            f"WHERE bill_no IN ({marks(len(nos))}) AND deleted_at IS NULL AND {col} IS NOT NULL AND {col} <> '' "
+            "GROUP BY bill_no, bill_seq",
+            *nos,
+        )
+        if int(r["n"]) == 1
+    }
+
+
+def import_own(bills) -> dict[tuple[str, int], int]:
+    """（单据, ERP行号）→ 导入到这一行的号的枚数（按导入时的单据与行号，没整单删除的；号转走后仍算，
+    与本单生成数 own_generated 一样「转移不退额度」）。导入的号与生成的号一样占本行额度：可生成 = 数量 − 本单生成数
+    − 这个枚数；生成页详情、PI 列表、预演与确认生成、项次提示共用（SQL 里同一口径见 import_own_sql）。"""
+    nos = sorted(set(bills))
+    if not nos:
+        return {}
+    return {
+        (r["bill_no"], int(r["bill_seq"])): int(r["n"])
+        for r in db.all(
+            f"SELECT bill_no, bill_seq, COUNT(*) n FROM sn_import_item WHERE bill_no IN ({marks(len(nos))}) "
+            "AND deleted_at IS NULL GROUP BY bill_no, bill_seq",
+            *nos,
+        )
+    }
 
 
 def _rule_issue(
@@ -895,10 +958,12 @@ def _prefix_pending(prefix: str, memo: dict, only_pi: str | None = None) -> list
             )
         }
         vrule = line_void.current()
+        # 导入的号与生成的号一样占额度
+        imported = import_own(bills)
         for r in snap:
             k = (r["bill_no"], r["seq"])
             c = counts.get(k)
-            quota = orders.sn_qty(r) - (0 if c is None else int(c["own_generated"]))
+            quota = orders.sn_qty(r) - (0 if c is None else int(c["own_generated"])) - imported.get(k, 0)
             if quota <= 0 or vrule.is_void(r) or r["bill_no"] in held or k in deleted:
                 continue
             attach, _src = orders.effective_attach(r, fills.get(k))
@@ -1563,7 +1628,8 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
             x["bill_no"],
             x["seq"],
         )
-        if line is None or vrule.is_void(line) or orders.sn_qty(line) - int(lc["own_generated"]) < x["qty"]:
+        imp = import_own([x["bill_no"]]).get((x["bill_no"], x["seq"]), 0)
+        if line is None or vrule.is_void(line) or orders.sn_qty(line) - int(lc["own_generated"]) - imp < x["qty"]:
             raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
     # 规则版本落库并归属本 PI；同一次生成里规则相同的物料行共用同一版
     versions: dict[str, dict] = {}
