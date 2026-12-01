@@ -136,6 +136,7 @@ import { batchResultLabel, cfgStatusLabel } from "@/constants";
 import { tzLabel } from "@/utils/time";
 import type { Factory } from "@/types/api";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import HelpTip from "@/components/HelpTip.vue";
 
 const { t } = useI18n();
@@ -244,6 +245,8 @@ async function doToggle() {
 
 // 打开页签先显示现有列表，再自动同步一次（失败只保留现有列表）
 onMounted(() => sync(true));
+// 切回、页头刷新、再点菜单：只重新读本系统的组织列表，不去金蝶同步（同步仍按「同步」按钮与进页一次）
+usePageRefresh(() => load(true));
 </script>
 
 <style scoped>

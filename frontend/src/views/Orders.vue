@@ -273,6 +273,7 @@ import { useAuthStore } from "@/stores/auth";
 import { usePaged } from "@/composables/usePaged";
 import { useTime } from "@/composables/useTime";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import FactorySelect from "@/components/FactorySelect.vue";
 import K3ConfigDrawer from "./orders/K3ConfigDrawer.vue";
 import { firstSyncThisLogin } from "@/utils/syncOnce";
@@ -516,6 +517,9 @@ watch(tab, (v) => {
  * 进入页面先显示现有快照，同时触发一次进页同步（后台比对同步，立即返回）；
  * 本页面、本次登录只触发一次，稍后刷新一次列表以显示同步结果。
  */
+// 切回、页头刷新、再点菜单：只重新读本系统的快照、统计与告警（refresh），不触发金蝶比对 / 同步
+usePageRefresh(refresh);
+
 onMounted(async () => {
   if (route.query.tab === "alerts") tab.value = "alerts";
   loadK3();

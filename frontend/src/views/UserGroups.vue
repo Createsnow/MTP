@@ -47,6 +47,7 @@ import { api } from "@/api";
 import { MENU } from "@/router";
 import { roleLabel } from "@/constants";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 
 const GROUPS = ["admin", "manager", "operator", "auditor", "mes"];
 
@@ -63,12 +64,16 @@ function spanGroup({ row, columnIndex }: { row: { first: boolean; span: number }
   return row.first ? { rowspan: row.span, colspan: 1 } : { rowspan: 0, colspan: 0 };
 }
 
-onMounted(async () => {
-  for (const g of GROUPS) {
+/** 各用户组的启用账户数（切回、页头刷新、再点菜单时重新统计）。 */
+function loadCounts() {
+  return Promise.all(GROUPS.map((g) => {
     const q = g === "mes" ? { kind: "mes" } : { kind: "page", role: g };
-    api.users({ ...q, status: "ACTIVE", page: 1, page_size: 1 }).then((r: any) => (counts[g] = r.total)).catch(() => undefined);
-  }
-});
+    return api.users({ ...q, status: "ACTIVE", page: 1, page_size: 1 }).then((r: any) => (counts[g] = r.total)).catch(() => undefined);
+  }));
+}
+
+onMounted(loadCounts);
+usePageRefresh(loadCounts);
 </script>
 
 <style scoped>

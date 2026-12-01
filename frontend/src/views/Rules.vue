@@ -270,6 +270,7 @@ import { api } from "@/api";
 import FactorySelect from "@/components/FactorySelect.vue";
 import HelpTip from "@/components/HelpTip.vue";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import { BASES, CHARSETS } from "@/constants";
 import { growWarn } from "@/snParts";
 import { useFactories } from "@/composables/useFactories";
@@ -598,6 +599,8 @@ async function remove(row: any) {
 }
 
 onMounted(load);
+// 切回、页头刷新、再点菜单：按当前搜索重新取规则（停在当前页）
+usePageRefresh(load);
 </script>
 
 <style scoped>

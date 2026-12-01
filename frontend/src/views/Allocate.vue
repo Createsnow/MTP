@@ -236,6 +236,7 @@ import { BATCH_RESULT_TYPE, BILL_FOLD_OVER, batchResultLabel, batchSourceLabel, 
 import { lineSort } from "@/genScope.js";
 import { colWidth, textWidth } from "@/colWidth.js";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import DeliveryBatchDrawer from "@/components/batch/DeliveryBatchDrawer.vue";
 import AllocatedPane from "./allocate/AllocatedPane.vue";
 
@@ -555,6 +556,19 @@ watch(tab, () => {
 
 // 单据列表在量出每页能放几行后自动加载（useFitRows）
 onMounted(() => loadCtx());
+
+/**
+ * 切回、页头刷新、再点菜单、在前台时每 60 秒：静默刷新左侧单据列表（停在当前页）、右侧推送进度与推送批次（待分配页签）
+ * 或已分配明细（已分配页签）。右侧物料行有勾选、正在分配 / 续推或正在加载详情时不刷新右侧详情：
+ * 重新取数会让表格清掉勾选（只刷新左侧列表）。所选单据刷新后变为已分配时与原有轮询一样自动切到已分配页签。
+ */
+async function refreshSilent() {
+  const jobs: Promise<unknown>[] = [loadList(true)];
+  if (tab.value === "ALLOCATED") jobs.push(Promise.resolve(allocated.value?.load()));
+  else if (!picked.value.length && !busy.value && !ctxLoading.value) jobs.push(loadCtx(true).then(loadAlloc));
+  await Promise.all(jobs);
+}
+usePageRefresh(refreshSilent, { interval: 60_000 });
 
 onUnmounted(() => {
   clearTimeout(ctxTimer);

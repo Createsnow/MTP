@@ -262,6 +262,7 @@ async function exportSn() {
 }
 
 onMounted(() => load(1));
+defineExpose({ reload: () => load() });
 </script>
 
 <style scoped>

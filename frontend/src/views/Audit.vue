@@ -99,6 +99,7 @@ import { useTime } from "@/composables/useTime";
 import { AUDIT_ACTIONS, actionLabel, roleLabel, statusLabel } from "@/constants";
 import { downloadWithToken } from "@/utils/download";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import FactorySelect from "@/components/FactorySelect.vue";
 
 const { t } = useI18n();
@@ -156,6 +157,8 @@ onMounted(async () => {
   meta.value = await api.auditMeta();
   await load(1);
 });
+// 切回、页头刷新、再点菜单：按当前筛选重查当前页
+usePageRefresh(() => load());
 </script>
 
 <style scoped>

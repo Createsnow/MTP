@@ -10,7 +10,7 @@
       </div>
       <el-scrollbar class="nav">
         <!-- 按业务模块分组（工单 / SN / 箱号 / 托号 / 日志 / 账户 / 组织），每组可展开收起；首页单独一项 -->
-        <!-- 已打开的功能切回上次的地址（保留页面内的参数），未打开的新开页签 -->
+        <!-- 已打开的功能切回上次的地址（保留页面内的参数），未打开的新开页签；再点一次当前页 = 静默刷新本页数据 -->
         <el-menu :default-active="activePath" :default-openeds="openeds" :collapse="collapsed" :collapse-transition="false" class="menu" @select="onMenu">
           <template v-for="g in menus" :key="g.group">
             <template v-if="!g.icon">
@@ -121,6 +121,7 @@ import TabBar from "./TabBar.vue";
 import { LOCALES, type Locale } from "@/i18n";
 import { MENU, menuAllowed } from "@/router";
 import { useTime } from "@/composables/useTime";
+import { refreshPage } from "@/pageRefresh.js";
 
 const { t, locale } = useI18n();
 const store = useAuthStore();
@@ -153,8 +154,10 @@ watch(() => route.fullPath, () => {
   lastPath = route.path;
 }, { immediate: true });
 
+/** 点菜单：别的页切过去；点的是当前页时静默刷新本页数据（页面用 usePageRefresh 登记；没登记的页不动）。 */
 function onMenu(path: string) {
-  router.push(tabs.find(path)?.fullPath ?? path);
+  if (path === route.path) refreshPage(path);
+  else router.push(tabs.find(path)?.fullPath ?? path);
 }
 
 /**

@@ -1,8 +1,7 @@
 <template>
   <div class="page">
-    <PageHead :title="t('dashboard.title', { name: store.profile?.name || '' })" :desc="scopeDesc">
-      <el-button :loading="loading" @click="load"><el-icon><Refresh /></el-icon><span>{{ t("common.refresh") }}</span></el-button>
-    </PageHead>
+    <!-- 页头「刷新」按钮由 usePageRefresh 提供；页面在前台时每 60 秒自动刷新 -->
+    <PageHead :title="t('dashboard.title', { name: store.profile?.name || '' })" :desc="scopeDesc" />
 
     <!-- 平台名称与定位 -->
     <div class="surface hero">
@@ -146,6 +145,7 @@ import { useI18n } from "vue-i18n";
 import { api } from "@/api";
 import { useAuthStore } from "@/stores/auth";
 import { useTime } from "@/composables/useTime";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import { BATCH_RESULT_TYPE, batchResultLabel, batchSourceLabel, batchTypeLabel, statusLabel } from "@/constants";
 import { tzLabel } from "@/utils/time";
 import { MENU, menuAllowed } from "@/router";
@@ -156,7 +156,6 @@ const router = useRouter();
 const store = useAuthStore();
 const { fmt } = useTime();
 const data = ref<any>(null);
-const loading = ref(false);
 
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString();
 // 统计范围与「在途数字可能有延迟」一起收进标题旁的问号
@@ -208,15 +207,12 @@ function openBatch(batchNo: string) {
 }
 
 async function load() {
-  loading.value = true;
-  try {
-    data.value = await api.dashboard();
-  } finally {
-    loading.value = false;
-  }
+  data.value = await api.dashboard();
 }
 
 onMounted(load);
+// 首页不缓存（每次切回都重新加载）；在前台时每 60 秒静默刷新统计
+usePageRefresh(load, { interval: 60_000 });
 </script>
 
 <style scoped>

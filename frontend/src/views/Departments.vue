@@ -1,8 +1,6 @@
 <template>
   <div class="page">
-    <PageHead :title="t('departments.title')" :desc="t('departments.desc')">
-      <el-button :loading="loading" @click="load"><el-icon><Refresh /></el-icon><span>{{ t("common.refresh") }}</span></el-button>
-    </PageHead>
+    <PageHead :title="t('departments.title')" :desc="t('departments.desc')" />
     <div class="surface">
       <div class="toolbar">
         <FactorySelect v-if="store.multiScope" v-model="factory" scoped clearable @update:model-value="load" />
@@ -35,6 +33,7 @@ import { useI18n } from "vue-i18n";
 import { api } from "@/api";
 import { useAuthStore } from "@/stores/auth";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import FactorySelect from "@/components/FactorySelect.vue";
 
 type Dept = { org_code: string; org_name: string; dept_code: string; dept_name: string; bills: number; line_count: number; modify_time: string | null };
@@ -61,6 +60,7 @@ async function load() {
 }
 
 onMounted(load);
+usePageRefresh(load);
 </script>
 
 <style scoped>

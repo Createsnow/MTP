@@ -369,6 +369,7 @@ import { leaveStateLabel, suspendLabel } from "@/constants";
 import { useAuthStore } from "@/stores/auth";
 import type { OrderLine } from "@/types/api";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import FactorySelect from "@/components/FactorySelect.vue";
 import RuleDialog from "@/views/generate/RuleDialog.vue";
 import DeleteDialog from "@/views/generate/DeleteDialog.vue";
@@ -1164,6 +1165,10 @@ onMounted(() => {
   if (pi) openDetail({ pi: String(pi) });
   else if (bill_no) openDetail({ bill_no: String(bill_no) });
 });
+
+/** 切回、页头刷新、再点菜单：静默刷新 PI 列表与打开的 PI 详情（勾选、点选顺序、手填还没保存的值都保留）；
+ *  生成、删号等操作进行中或生成任务在跑时只刷新列表（进度另有轮询）。 */
+usePageRefresh(() => (detailPi.value && !busy.value && !running.value ? reloadCtx() : loadList(true)));
 
 onUnmounted(() => {
   stopPoll();

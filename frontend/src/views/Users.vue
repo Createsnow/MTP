@@ -146,6 +146,7 @@ import { usePaged } from "@/composables/usePaged";
 import { useTime } from "@/composables/useTime";
 import { ROLE_CODES, roleLabel } from "@/constants";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import HelpTip from "@/components/HelpTip.vue";
 import FactorySelect from "@/components/FactorySelect.vue";
 import { useFactories } from "@/composables/useFactories";
@@ -169,6 +170,8 @@ const form = reactive({ ...EMPTY, factory_codes: [] as string[] });
 const { items, state, load } = usePaged<any>((q) => api.users({ ...f, kind: tab.value, role: tab.value === "mes" ? "" : f.role, ...q }));
 /** 每页条数按表格容器高度算（正好放满，不出上下滚动条）；量出后、高度变化后从第 1 页重新加载 */
 const box = ref<HTMLElement | null>(null);
+// 切回、页头刷新、再点菜单：按当前筛选重查当前页
+usePageRefresh(() => load());
 useFitRows(box, (n) => {
   state.pageSize = n;
   load(1);

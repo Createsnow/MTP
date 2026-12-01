@@ -70,6 +70,7 @@ import { onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "@/api";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import FactorySelect from "@/components/FactorySelect.vue";
 import { useFactories } from "@/composables/useFactories";
 import { usePaged } from "@/composables/usePaged";
@@ -119,6 +120,8 @@ function onDone(kind: Kind, doc: any) {
 }
 
 onMounted(() => list.load(1));
+// 切回、页头刷新、再点菜单：按当前筛选重查当前页
+usePageRefresh(() => list.load());
 </script>
 
 <style scoped>

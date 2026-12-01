@@ -2,10 +2,10 @@
   <div class="page page--fill">
     <PageHead :title="t('query.title')" :desc="t('query.desc')" />
     <div class="surface fill">
-      <!-- 每个页签第一次打开时查询一次，之后按各自的「查询」按钮刷新 -->
+      <!-- 每个页签第一次打开时查询一次，之后按各自的「查询」按钮刷新；页头「刷新」、切回本页时重查当前页签 -->
       <el-tabs v-model="tab" class="tabs-fill">
         <el-tab-pane :label="t('query.tabSn')" name="sn" lazy>
-          <SnTab :init="{ factory_code: initFactory, pi: initPi, bill_no: str(route.query.bill_no) }" />
+          <SnTab ref="snTab" :init="{ factory_code: initFactory, pi: initPi, bill_no: str(route.query.bill_no) }" />
         </el-tab-pane>
         <!-- 交付批次、交付告警：系统管理员、普通操作员；审计员只有 SN 明细 -->
         <el-tab-pane v-if="store.canAct" :label="t('query.tabDelivery')" name="delivery" lazy>
@@ -13,7 +13,7 @@
             @open-delivery="(no) => (deliveryNo = no)" />
         </el-tab-pane>
         <el-tab-pane v-if="store.canAct" :label="t('query.tabAlerts')" name="alerts" lazy>
-          <AlertsTab @open-delivery="(no) => (deliveryNo = no)" />
+          <AlertsTab ref="alertsTab" @open-delivery="(no) => (deliveryNo = no)" />
         </el-tab-pane>
       </el-tabs>
     </div>
@@ -29,6 +29,7 @@ import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { useAuthStore } from "@/stores/auth";
 import PageHead from "@/components/PageHead.vue";
+import { usePageRefresh } from "@/composables/usePageRefresh";
 import DeliveryBatchDrawer from "@/components/batch/DeliveryBatchDrawer.vue";
 import SnTab from "@/views/query/SnTab.vue";
 import DeliveryTab from "@/views/query/DeliveryTab.vue";
@@ -48,7 +49,11 @@ const initPi = str(route.query.pi);
 const initBatch = str(route.query.batch_no);
 const tab = ref(initTab);
 
+const snTab = ref<InstanceType<typeof SnTab> | null>(null);
 const deliveryTab = ref<InstanceType<typeof DeliveryTab> | null>(null);
+const alertsTab = ref<InstanceType<typeof AlertsTab> | null>(null);
+/** 切回、页头刷新、再点菜单：当前页签按筛选框里的条件重查当前页（与翻页相同），别的页签切过去时不自动查 */
+usePageRefresh(() => ({ sn: snTab, delivery: deliveryTab, alerts: alertsTab })[tab.value]?.value?.reload());
 const deliveryNo = ref(initTab === "delivery" ? initBatch : "");
 </script>
 
