@@ -177,65 +177,89 @@
                   </el-radio-group>
                 </template>
                 <template v-else-if="p.kind === 'SEQ'">
-                  <!-- 前缀已归属本 PI（含号已全部删掉的）：进制、流水位数锁定为那个前缀的格式，置灰（悬停显示原因） -->
-                  <span class="fi" :title="lockTitle">
-                    {{ t("generate.rule.base") }}
-                    <el-radio-group v-model="p.base" size="small" class="mono-seg" :disabled="!!locked">
-                      <el-radio-button v-for="b in BASES" :key="b" :value="b">{{ b }}</el-radio-button>
-                    </el-radio-group>
+                  <!-- 流水组件（2026-12-01）：行上只显示设置结果（进制 · 位数 · 自动突破 · 起始号 · 字符表），点「修改」在浮窗里改；
+                       浮窗里的改动暂存，点「确认」才生效，「取消」或点击外部放弃。前缀已归属本 PI 时进制、位数、字符表锁定
+                       （浮窗里置灰，悬停显示原因），起始号仍可改；自动突破按前缀统一设置（已登记时置灰） -->
+                  <span class="seq-sum" :title="locked ? lockTitle : undefined">
+                    <span>{{ t("generate.rule.baseN", { n: p.base }) }}</span>
+                    <i>·</i><span>{{ t("generate.rule.seqLenN", { n: p.len }) }}</span>
+                    <i>·</i><span :class="{ off: !p.grow }">{{ t(p.grow ? "generate.rule.seqGrow" : "generate.rule.seqGrowOff") }}</span>
+                    <i>·</i><span>{{ t("generate.rule.seqStartN", { n: p.start ?? startMin }) }}</span>
+                    <i>·</i><span :class="{ cs: !!p.charset }" :title="p.charset || undefined">
+                      {{ t("generate.rule.charsetState", { s: t(p.charset ? "generate.rule.charsetCustom" : "generate.rule.charsetDefault") }) }}</span>
+                    <el-icon v-if="locked" class="lk"><Lock /></el-icon>
                   </span>
-                  <span class="fi" :title="lockTitle">
-                    {{ t("generate.rule.seqLen") }}
-                    <el-input-number v-model="p.len" :min="1" :max="SEQ_LEN_MAX" :step="1" step-strictly size="small" class="w100" :disabled="!!locked" />
-                  </span>
-                  <!-- 上限自动突破（默认开启）：流水用完位数后自动加位（4 位用到 9999 后接 5 位 10000，以此类推）；
-                       关闭时保持原逻辑（位数按订单数量定，用完报规则位数已用尽） -->
-                  <!-- 自动突破按前缀统一设置：前缀第一次被选时按这里的选择，之后只能在规则库改（这里置灰） -->
-                  <el-tooltip placement="top" :content="t(growLocked ? 'generate.rule.seqGrowLocked' : 'generate.rule.seqGrowPrefix')">
-                    <span class="fi grow" :class="{ on: p.grow }">
-                      <el-switch v-model="p.grow" size="small" :disabled="growLocked" />
-                      {{ t("generate.rule.seqGrow") }}
-                    </span>
-                  </el-tooltip>
+                  <el-popover v-model:visible="sdOpen" trigger="click" placement="bottom-start" :width="540" @show="sdLoad(p)">
+                    <template #reference>
+                      <el-button link type="primary" size="small">{{ t("generate.rule.seqEdit") }}</el-button>
+                    </template>
+                    <div class="sd-pop">
+                      <div class="sd-hd">{{ t("generate.rule.seqEditTitle") }}</div>
+                      <div class="sd-row" :title="lockTitle">
+                        <span class="lb">{{ t("generate.rule.base") }}</span>
+                        <el-radio-group :model-value="sd.base" size="small" class="mono-seg" :disabled="!!locked" @update:model-value="sdBase">
+                          <el-radio-button v-for="b in BASES" :key="b" :value="b">{{ b }}</el-radio-button>
+                        </el-radio-group>
+                      </div>
+                      <div class="sd-row" :title="lockTitle">
+                        <span class="lb">{{ t("generate.rule.seqLen") }}</span>
+                        <el-input-number v-model="sd.len" :min="1" :max="SEQ_LEN_MAX" :step="1" step-strictly size="small" class="w100" :disabled="!!locked" />
+                      </div>
+                      <!-- 上限自动突破（默认开启）：流水用完位数后自动加位（4 位用到 9999 后接 5 位 10000，以此类推）；
+                           关闭时保持原逻辑（位数按订单数量定，用完报规则位数已用尽）。按前缀统一设置：前缀第一次被选时按这里的选择，
+                           之后只能在规则库改（这里置灰） -->
+                      <div class="sd-row">
+                        <span class="lb">{{ t("generate.rule.seqGrow") }}</span>
+                        <el-tooltip placement="top" :content="t(growLocked ? 'generate.rule.seqGrowLocked' : 'generate.rule.seqGrowPrefix')">
+                          <el-switch :model-value="sd.grow" size="small" :disabled="growLocked" @update:model-value="sdGrow" />
+                        </el-tooltip>
+                      </div>
+                      <!-- 起始号（十进制流水）：下限 startMin ～ 最大流水，默认为下限；等于下限时按未指定保存（start = null，请求体与原来相同）。
+                           新前缀下限为 1，本 PI 已用这个前缀时为接续的下一个号（前缀最大号 + 1） -->
+                      <div class="sd-row">
+                        <span class="lb">{{ t("generate.rule.seqStart") }}</span>
+                        <el-input-number :model-value="sd.start ?? startMin" :min="startMin" :max="maxSeq(sd)" value-on-clear="min" :step="1"
+                          step-strictly size="small" class="w140"
+                          @update:model-value="(v: any) => (sd.start = Number(v) > startMin ? Number(v) : null)" />
+                      </div>
+                      <!-- 字符表（只能是数字和大写字母，输入小写自动转大写；空 = 该进制默认字符表，首字符用于左侧补位） -->
+                      <div class="sd-row top" :title="lockTitle">
+                        <span class="lb">{{ t("generate.rule.charset") }}</span>
+                        <div class="sd-cs">
+                          <div class="sd-cs-in">
+                            <el-input :model-value="sd.charset" size="small" class="sn-mono" :placeholder="charsetOf(sd.base, '')" :disabled="!!locked"
+                              @update:model-value="(v: string) => (sd.charset = v.toUpperCase())" />
+                            <el-button size="small" :disabled="!!locked || !sd.charset" @click="sd.charset = ''">{{ t("generate.rule.charsetReset") }}</el-button>
+                          </div>
+                          <div class="sd-meta">
+                            <span class="cnt" :class="{ bad: sdCsErr === 'LENGTH' }">{{ charsetOf(sd.base, sd.charset).length }} / {{ sd.base }}</span>
+                            <span v-if="sdCsErr" class="bad">{{ t(`generate.rule.err.CHARSET_${sdCsErr}`, { base: sd.base }) }}</span>
+                          </div>
+                          <div class="sd-meta">{{ t("generate.rule.charsetPad") }}</div>
+                        </div>
+                      </div>
+                      <!-- 流水示例（本地按暂存的设置算）：起始号 ～ 本位数最大；开启自动突破时另带突破后的第一个号 -->
+                      <div class="sd-row">
+                        <span class="lb">{{ t("generate.rule.seqSample") }}</span>
+                        <span class="sn-mono sd-sample">
+                          {{ sdSample.min }} ～ {{ sdSample.max }}
+                          <template v-if="sdSample.brk">　{{ t("generate.rule.seqSampleBrk", { s: sdSample.brk }) }}</template>
+                        </span>
+                      </div>
+                      <div v-if="sdGrowDup" class="sd-warn">{{ t("generate.rule.growNoSep") }}</div>
+                      <div v-if="seqShort(sd)" class="sd-warn">
+                        {{ t("generate.rule.seqTooShort", { need, max: maxSeq(sd), len: sd.len, base: sd.base }) }}
+                      </div>
+                      <div class="sd-ft">
+                        <el-button size="small" @click="sdOpen = false">{{ t("common.cancel") }}</el-button>
+                        <el-button size="small" type="primary" :disabled="!!sdCsErr" @click="sdSave(p)">{{ t("common.confirm") }}</el-button>
+                      </div>
+                    </div>
+                  </el-popover>
                   <!-- 自动突破开启、流水后紧跟的字符可能出现在流水里（如米数前不填分隔符）：加位前后可能重号，只提示、不拦 -->
                   <span v-if="growDup" class="fi seq-short">{{ t("generate.rule.growNoSep") }}</span>
                   <span v-if="seqShort(p)" class="fi seq-short">
                     {{ t("generate.rule.seqTooShort", { need, max: maxSeq(p), len: p.len, base: p.base }) }}
-                  </span>
-                  <!-- 起始号（十进制流水）：下限 startMin ～ 最大流水，默认为下限；等于下限时按未指定保存（start = null，请求体与原来相同）。
-                       新前缀下限为 1，本 PI 已用这个前缀时为接续的下一个号（前缀最大号 + 1） -->
-                  <span class="fi">
-                    {{ t("generate.rule.seqStart") }}
-                    <el-input-number :model-value="p.start ?? startMin" :min="startMin" :max="maxSeq(p)" value-on-clear="min" :step="1"
-                      step-strictly size="small" class="w140"
-                      @update:model-value="(v: any) => (p.start = Number(v) > startMin ? Number(v) : null)" />
-                  </span>
-                  <!-- 字符表（2026-12-01）：默认 / 自定义 +「修改」浮窗；改动暂存，点「确定」才生效，「取消」或点击外部放弃。
-                       前缀已归属本 PI 时与进制、位数一样锁定（置灰，悬停显示原因） -->
-                  <span class="fi" :title="locked ? lockTitle : p.charset || undefined">
-                    {{ t("generate.rule.charset") }}
-                    <span class="cs-state" :class="{ on: !!p.charset }">{{ t(p.charset ? "generate.rule.charsetCustom" : "generate.rule.charsetDefault") }}</span>
-                    <el-popover v-model:visible="csPop" trigger="click" placement="bottom-end" :width="440" :disabled="!!locked" @show="csDraft = p.charset ?? ''">
-                      <template #reference>
-                        <el-button link type="primary" size="small" :disabled="!!locked">{{ t("generate.rule.charsetEdit") }}</el-button>
-                      </template>
-                      <div class="cs-pop">
-                        <div class="cs-hd">{{ t("generate.rule.charsetTitle") }}</div>
-                        <el-input :model-value="csDraft" size="small" class="sn-mono" :placeholder="charsetOf(p.base, '')"
-                          @update:model-value="(v: string) => (csDraft = v.toUpperCase())" />
-                        <div class="cs-meta">
-                          <span :class="{ bad: csErr(p) === 'LENGTH' }">{{ charsetOf(p.base, csDraft).length }} / {{ p.base }}</span>
-                          <span v-if="csErr(p)" class="bad">{{ t(`generate.rule.err.CHARSET_${csErr(p)}`, { base: p.base }) }}</span>
-                        </div>
-                        <div class="cs-tip">{{ t("generate.rule.charsetPad") }}</div>
-                        <div class="cs-ft">
-                          <el-button size="small" @click="csDraft = ''">{{ t("generate.rule.charsetReset") }}</el-button>
-                          <span class="sp" />
-                          <el-button size="small" @click="csPop = false">{{ t("common.cancel") }}</el-button>
-                          <el-button size="small" type="primary" :disabled="!!csErr(p)" @click="csSave(p)">{{ t("common.confirm") }}</el-button>
-                        </div>
-                      </div>
-                    </el-popover>
                   </span>
                 </template>
                 <template v-else-if="p.kind === 'INC'">
@@ -323,7 +347,7 @@
 import { computed, h, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Bottom, Delete, QuestionFilled, Top } from "@element-plus/icons-vue";
+import { Bottom, Delete, Lock, QuestionFilled, Top } from "@element-plus/icons-vue";
 import { api } from "@/api";
 import { ApiError } from "@/api/http";
 import { BASES } from "@/constants";
@@ -354,6 +378,8 @@ type IncPreview = {
   text?: string | null; prefix?: string | null; error?: { code: string; message: string; params?: Record<string, unknown> } | null;
   current?: string[] | null; free?: { value: number; text: string; prefix: string; pi_no: string }[];
 };
+/** 流水组件的进制、位数、上限自动突破（组件本身或浮窗里暂存的设置） */
+type SeqCfg = { base?: number; len?: number; grow?: boolean };
 type Seg = { text: string; cls: string };
 type Sample = { sn: string; segs: Seg[] | null };
 /** 分段：前缀（流水之前；带附件项次时为附件项次之前）/ 附件项次（附件项次及它与流水之间的固定字符，有附件项次时才有）/
@@ -474,7 +500,7 @@ const needDefault = computed(() => seqNeed(props.nextSeq, props.piQuota));
 const autoLen = (base: number, grow: boolean) => (grow ? SEQ_LEN_DEFAULT : seqLenFor(base, needDefault.value));
 const autoSeq = (base = 10, grow = true): Part => ({ ...newPart("SEQ"), base, grow, len: autoLen(base, grow) });
 /** 当前进制、位数下的最大流水（起始号上限）；上限自动突破时为加到 12 位的最大流水 */
-const maxSeq = (p: Part) => maxSeqOf(p.base, p.len, p.grow);
+const maxSeq = (p: SeqCfg) => maxSeqOf(p.base, p.len, p.grow);
 /** 组件的取值：保存时定值的组件取值；流水取第一个号；米数、单位取第一个物料行的 */
 function chipValue(p: Part) {
   const v = partValue(p, partCtx.value);
@@ -757,27 +783,8 @@ function schedule() {
 watch(parts, () => mode.value === "CUSTOM" && schedule(), { deep: true });
 watch([incCustomers, incPick], () => mode.value === "CUSTOM" && hasInc.value && schedule());
 
-/** 改进制时：位数还是上一个进制按订单数量给的默认值（没手动改过）就跟着换成新进制的默认值；本 PI 已用的前缀格式锁定，不动 */
+/** 流水组件（行上只显示结果，进制、位数、自动突破、起始号、字符表在「修改」浮窗里改） */
 const seqPart = computed(() => parts.value.find((p) => p.kind === "SEQ"));
-watch(
-  () => [seqPart.value?.id, seqPart.value?.base] as const,
-  ([id, b], [oldId, old]) => {
-    const p = seqPart.value;
-    // 只管同一个流水组件上改进制；整体换组成（打开、套用常用格式、重置）时不动
-    if (!p || id !== oldId || b === undefined || old === undefined || b === old || prefixUsed.value || locked.value || p.grow) return;
-    if (p.len === seqLenFor(old, needDefault.value)) p.len = seqLenFor(b, needDefault.value);
-  },
-);
-/** 开关上限自动突破时：位数还是默认值（没手动改过）就换成另一种的默认值（开启 4 位，关闭按订单数量）；本 PI 已用的前缀格式锁定，不动 */
-watch(
-  () => [seqPart.value?.id, seqPart.value?.grow] as const,
-  ([id, g], [oldId, old]) => {
-    const p = seqPart.value;
-    if (!p || id !== oldId || g === undefined || old === undefined || g === old || prefixUsed.value || locked.value) return;
-    const b = Number(p.base) || 10;
-    if (p.len === autoLen(b, !!old)) p.len = autoLen(b, !!g);
-  },
-);
 /** 前缀改成（或套用常用格式后成为）已归属本 PI 的前缀：进制、流水位数改为它锁定的格式（同一前缀下不能改） */
 watch(
   () => [locked.value, seqPart.value?.id] as const,
@@ -797,26 +804,49 @@ watch(
     }
   },
 );
-/** 改进制时字符表清空（回到新进制的默认字符表，与规则库页相同）；本 PI 已用的前缀格式锁定，不动 */
-watch(
-  () => [seqPart.value?.id, seqPart.value?.base] as const,
-  ([id, b], [oldId, old]) => {
-    const p = seqPart.value;
-    if (!p || id !== oldId || b === undefined || old === undefined || b === old || locked.value) return;
-    if (p.charset) p.charset = "";
-  },
-);
-/** 字符表浮窗：csDraft 为暂存的输入（空 = 默认字符表），点「确定」才写回流水组件 */
-const csPop = ref(false);
-const csDraft = ref("");
-const csErr = (p: Part) => charsetError(Number(p.base) || 10, csDraft.value);
-function csSave(p: Part) {
-  if (csErr(p)) return;
-  p.charset = normCharset(Number(p.base) || 10, csDraft.value);
-  csPop.value = false;
+/** 流水设置浮窗：sd 为暂存的设置（打开时从流水组件取），点「确认」才写回组件 */
+const sdOpen = ref(false);
+const sd = reactive({ base: 10, len: 4, grow: true, start: null as number | null, charset: "" });
+function sdLoad(p: Part) {
+  Object.assign(sd, { base: Number(p.base) || 10, len: Number(p.len) || 4, grow: !!p.grow, start: p.start ?? null, charset: p.charset ?? "" });
+}
+/** 改进制：位数还是上一个进制按订单数量给的默认值（没手动改过）就跟着换成新进制的默认值；字符表回到新进制的默认字符表。
+ *  本 PI 已用的前缀格式锁定（浮窗里置灰），不会走到这里 */
+function sdBase(v: any) {
+  const b = Number(v), old = sd.base;
+  if (b === old) return;
+  sd.base = b;
+  if (!prefixUsed.value && !sd.grow && sd.len === seqLenFor(old, needDefault.value)) sd.len = seqLenFor(b, needDefault.value);
+  sd.charset = "";
+}
+/** 开关上限自动突破：位数还是默认值（没手动改过）就换成另一种的默认值（开启 4 位，关闭按订单数量）；本 PI 已用的前缀格式不动 */
+function sdGrow(v: any) {
+  const g = !!v, old = sd.grow;
+  if (g === old) return;
+  sd.grow = g;
+  if (!prefixUsed.value && !locked.value && sd.len === autoLen(sd.base, old)) sd.len = autoLen(sd.base, g);
+}
+const sdCsErr = computed(() => charsetError(sd.base, sd.charset));
+/** 浮窗里的流水示例：起始号 ～ 本位数最大号；开启自动突破时另带突破后的第一个号 */
+const sdSample = computed(() => {
+  const cs = charsetOf(sd.base, sdCsErr.value ? "" : sd.charset);
+  const top = maxSeqOf(sd.base, sd.len);
+  const st = Math.min(sd.start ?? startMin.value, sd.grow ? Number.MAX_SAFE_INTEGER : top);
+  return {
+    min: seqTextOf(st, sd.base, sd.len, cs, sd.grow),
+    max: seqTextOf(Math.max(top, st), sd.base, sd.len, cs, sd.grow),
+    brk: sd.grow && sd.len < SEQ_LEN_MAX ? seqTextOf(Math.max(top, st) + 1, sd.base, sd.len, cs, true) : "",
+  };
+});
+/** 浮窗里按暂存的设置提示自动突破可能重号 */
+const sdGrowDup = computed(() => growWarn({ ...built.value.spec, seq_grow: sd.grow }, charsetOf(sd.base, sd.charset)));
+function sdSave(p: Part) {
+  if (sdCsErr.value) return;
+  Object.assign(p, { base: sd.base, len: sd.len, grow: sd.grow, start: sd.start, charset: normCharset(sd.base, sd.charset) });
+  sdOpen.value = false;
 }
 /** 位数不够装下本 PI 还要的流水（不含余量）：提示改大位数或换进制 */
-const seqShort = (p: Part) => !p.grow && !prefixUsed.value && !locked.value && maxSeq(p) < need.value;
+const seqShort = (p: SeqCfg) => !p.grow && !prefixUsed.value && !locked.value && maxSeq(p) < need.value;
 
 async function previewCustom() {
   sample.min = null;
@@ -1056,16 +1086,26 @@ async function useDefault() {
 .kt .q { margin-left: 2px; vertical-align: -2px; cursor: help; }
 .set { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 12px; color: var(--el-text-color-regular); min-width: 0; }
 .set .fi { display: inline-flex; align-items: center; gap: 6px; }
-.set .cs-state { color: var(--el-text-color-secondary); }
-.set .cs-state.on { color: var(--el-color-warning); font-weight: 500; }
-.cs-pop { display: flex; flex-direction: column; gap: 8px; }
-.cs-pop .cs-hd { font-weight: 500; }
-.cs-pop .cs-meta { display: flex; gap: 12px; font-size: 12px; color: var(--el-text-color-secondary); }
-.cs-pop .cs-meta .bad { color: var(--el-color-danger); }
-.cs-pop .cs-tip { font-size: 12px; color: var(--el-text-color-secondary); }
-.cs-pop .cs-ft { display: flex; align-items: center; gap: 8px; }
-.cs-pop .cs-ft .sp { flex: 1; }
-.cs-pop .cs-ft .el-button + .el-button { margin-left: 0; }
+.set .seq-sum { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--el-text-color-primary); }
+.set .seq-sum i { font-style: normal; color: var(--el-text-color-placeholder); }
+.set .seq-sum .off { color: var(--el-text-color-secondary); }
+.set .seq-sum .cs { color: var(--el-color-warning); font-weight: 500; }
+.set .seq-sum .lk { color: var(--el-text-color-secondary); }
+.sd-pop { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.sd-pop .sd-hd { font-weight: 500; font-size: 14px; }
+.sd-pop .sd-row { display: flex; align-items: center; gap: 12px; }
+.sd-pop .sd-row.top { align-items: flex-start; }
+.sd-pop .sd-row.top .lb { line-height: 24px; }
+.sd-pop .lb { width: 84px; flex: none; color: var(--el-text-color-regular); }
+.sd-pop .sd-cs { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.sd-pop .sd-cs-in { display: flex; gap: 8px; }
+.sd-pop .sd-meta { display: flex; gap: 12px; font-size: 12px; color: var(--el-text-color-secondary); }
+.sd-pop .sd-meta .cnt { flex: none; white-space: nowrap; }
+.sd-pop .bad { color: var(--el-color-danger); }
+.sd-pop .sd-sample { color: var(--el-color-primary); }
+.sd-pop .sd-warn { font-size: 12px; color: var(--el-color-warning); }
+.sd-pop .sd-ft { display: flex; justify-content: flex-end; gap: 8px; }
+.sd-pop .sd-ft .el-button + .el-button { margin-left: 0; }
 .set .grow { padding: 0 8px; height: 24px; border-radius: 12px; background: var(--el-fill-color-light); }
 .set .grow.on { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 .set .seq-short { color: var(--el-color-warning); font-size: 12px; }
