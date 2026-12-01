@@ -124,3 +124,12 @@ def test_missing_kept_table_is_created(cur) -> None:
 def test_refuses_without_history(cur) -> None:
     cur.execute(f"DROP TABLE {HISTORY}")
     assert any(HISTORY in b for b in rk.problems(rk.inspect(cur)))
+
+
+def test_keep_only_account_tables(capsys) -> None:
+    """只有两种重建方式：--keep 只能从账户相关的 4 张表里选（sn_user、sn_user_factory 必须保留），
+    写别的表（如订单快照）直接拒绝，不连库、不改库。"""
+    assert rk.main(["--keep", "sn_user,sn_user_factory,sn_prd_mo"]) == 2
+    assert "不能保留 sn_prd_mo" in capsys.readouterr().out
+    assert rk.main(["--keep", "sn_factory"]) == 2
+    assert "必须包含 sn_user、sn_user_factory" in capsys.readouterr().out

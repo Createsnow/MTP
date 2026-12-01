@@ -1,4 +1,4 @@
-"""保留账户、按 V1 重建其他表（测试阶段 V1__init.sql 改过表结构，又不想重建账户时用；运维手册 8.7）。
+"""保留账户相关表、按 V1 重建其他表（测试阶段 V1__init.sql 改过表结构，又不想重建账户时用；运维手册 8.2）。
 
 保留（不删不改）：sn_user、sn_user_factory（账户与授权组织）、sn_factory（生产组织与 MES 对接配置）、
 sn_k3_config（金蝶连接）、flyway_schema_history（迁移记录）。保留的表先逐张与 V1 比对结构（字段、索引），
@@ -180,11 +180,11 @@ def problems(p: Plan) -> list[str]:
     out = []
     missing = [t for t in REQUIRED_KEEP if t not in p.existing]
     if missing:
-        out.append(f"库里没有账户表 {', '.join(missing)}：没有账户可保留，按运维手册 8.1 整体重建")
+        out.append(f"库里没有账户表 {', '.join(missing)}：没有账户可保留，按运维手册 8.1 删除整库、重建并授权")
     for t, d in p.diffs.items():
         out.append(f"{t} 与 V1 结构不一致：" + "；".join(d))
     if not p.history:
-        out.append(f"库里没有 {HISTORY}（或为空）：不是本系统按 V1 建的库，按运维手册 8.1 整体重建")
+        out.append(f"库里没有 {HISTORY}（或为空）：不是本系统按 V1 建的库，按运维手册 8.1 删除整库、重建并授权")
     elif any(not h["success"] for h in p.history):
         out.append(f"{HISTORY} 里有失败的迁移记录，先人工处理")
     elif any(h["version"] not in (None, "0", "1") for h in p.history):
@@ -260,13 +260,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--keep",
         default=",".join(KEEP),
-        help=f"保留的表，逗号分隔（默认 {','.join(KEEP)}；sn_user、sn_user_factory 必须保留）",
+        help=f"保留的表，逗号分隔（默认 {','.join(KEEP)}；只能从这几张里选，sn_user、sn_user_factory 必须保留）",
     )
     p.add_argument("--allow-db", default="", help="库名不是 sn_dev / sn_test 时，写上当前库名才执行")
     a = p.parse_args(argv)
     keep = tuple(dict.fromkeys(t.strip() for t in a.keep.split(",") if t.strip()))
     if not set(REQUIRED_KEEP) <= set(keep):
-        print("--keep 必须包含 sn_user、sn_user_factory；账户也不保留时按运维手册 8.1 整体重建")
+        print("--keep 必须包含 sn_user、sn_user_factory；账户也不保留时按运维手册 8.1 删除整库、重建并授权")
+        return 2
+    other = [x for x in keep if x not in KEEP]
+    if other:
+        # 只有两种重建方式（运维手册第 8 章）：删整库重建，或只保留账户相关表、其他表全部按 V1 重建
+        print(f"--keep 只能保留账户相关表 {', '.join(KEEP)}，不能保留 {', '.join(other)}：其他表一律按 V1 重建")
         return 2
     db.configure(settings.db_target(), 1)
     t = db.target
