@@ -754,7 +754,7 @@ def import_own_sql(alias: str) -> str:
     PI 列表、分配页「还可生成」与本单生成数（own_generated）相加后算可生成；走导入表索引 ix_import_bill。"""
     return (
         f"(SELECT COUNT(*) FROM sn_import_item xs WHERE xs.bill_no = {alias}.bill_no AND xs.bill_seq = {alias}.seq "
-        "AND xs.deleted_at IS NULL)"
+        "AND (xs.deleted_at IS NULL OR xs.deleted_away = 1))"
     )
 
 
@@ -784,8 +784,9 @@ def import_values(bills, col: str) -> dict[tuple[str, int], str]:
 
 
 def import_own(bills) -> dict[tuple[str, int], int]:
-    """（单据, ERP行号）→ 导入到这一行的号的枚数（按导入时的单据与行号，没整单删除的；号转走后仍算，
-    与本单生成数 own_generated 一样「转移不退额度」）。导入的号与生成的号一样占本行额度：可生成 = 数量 − 本单生成数
+    """（单据, ERP行号）→ 导入到这一行的号的枚数（按导入时的单据与行号，没删除的；号转走后仍算，
+    与本单生成数 own_generated 一样「转移不退额度」；转走后在别处删掉的（deleted_away）也仍算，额度不退回）。
+    导入的号与生成的号一样占本行额度：可生成 = 数量 − 本单生成数
     − 这个枚数；生成页详情、PI 列表、预演与确认生成、项次提示共用（SQL 里同一口径见 import_own_sql）。"""
     nos = sorted(set(bills))
     if not nos:
@@ -794,7 +795,7 @@ def import_own(bills) -> dict[tuple[str, int], int]:
         (r["bill_no"], int(r["bill_seq"])): int(r["n"])
         for r in db.all(
             f"SELECT bill_no, bill_seq, COUNT(*) n FROM sn_import_item WHERE bill_no IN ({marks(len(nos))}) "
-            "AND deleted_at IS NULL GROUP BY bill_no, bill_seq",
+            "AND (deleted_at IS NULL OR deleted_away = 1) GROUP BY bill_no, bill_seq",
             *nos,
         )
     }

@@ -1273,7 +1273,8 @@ def test_generate_page_deletes_imported_sns(w, api, sql):
 def test_transferred_imported_sns_belong_to_target(w, api, sql):
     """导入的号转到别的单据后归目标单据管：导入页不再列出，整单删除不删、不检查（权限、目标 PI 都不管）；
     额度仍占导入时的物料行（转移不退额度，与生成的号一样），目标行已生成 +1、可生成不变；在目标 PI 的生成页删掉后
-    额度才退回原单。同单据转组织的号仍算原单的：整单删除一起删，普通操作员没有那个组织的权限就整单不删。"""
+    目标行已生成 −1，额度也不退回原单（号转出即用掉原单的额度）。同单据转组织的号仍算原单的：整单删除一起删，
+    普通操作员没有那个组织的权限就整单不删。"""
     org, pi, bill = mk(w, ("M1", 3))
     org_b = w.org(uid("O")[:10])
     a, b, c = uid("TA"), uid("TB"), uid("TC")
@@ -1333,10 +1334,14 @@ def test_transferred_imported_sns_belong_to_target(w, api, sql):
     assert api.post(f"/api/sn-import/imports/{no}/delete", {}, w.admin).code == "IMPORT_NOT_FOUND"
     x = _line(api, w, pi, bill, 1)
     assert (x["generated_qty"], x["quota"]) == (0, 2)
-    # 在目标 PI 的生成页删掉 b：额度退回原单，目标行已生成 −1
+    # 在目标 PI 的生成页删掉 b：目标行已生成 −1、可生成不变；额度不退回原单（b 转出时已用掉原单的额度）
     d = ok(api.post("/api/generate/delete", m(pi_no=to_pi, start_sn=b), w.admin))
     assert (d["qty"], d["imported"]) == (1, 1)
-    assert _line(api, w, pi, bill, 1)["quota"] == 3
+    assert _line(api, w, pi, bill, 1)["quota"] == 2
+    assert sql.one("SELECT deleted_at IS NOT NULL d, deleted_away FROM sn_import_item WHERE sn = %s", b) == {
+        "d": 1,
+        "deleted_away": 1,
+    }
     t = _line(api, w, to_pi, to_bill, 2)
     assert (t["generated_qty"], t["quota"]) == (0, 5)
 

@@ -668,6 +668,7 @@ CREATE TABLE sn_import_item (
   created_at    DATETIME     NOT NULL,
   deleted_by    VARCHAR(32)  NULL COMMENT '整单删除人（未删除为 NULL）',
   deleted_at    DATETIME     NULL COMMENT '整单删除时间',
+  deleted_away  TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '删除时已不在导入时的物料行（转到别的单据或别的行）：额度仍占导入时的物料行（转移不退额度）',
   PRIMARY KEY (id),
   KEY ix_import_sn (sn) COMMENT '不唯一：整单删除后可重新导入同样的号（唯一性由号池保证）',
   KEY ix_import_no (import_no),

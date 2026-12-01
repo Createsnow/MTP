@@ -1260,10 +1260,21 @@ def map_material(cu: CurrentUser, alert: dict, target_seq: int | None, note: str
             part = imp_ids[i : i + 1000]
             db.exec(f"UPDATE sn_import_item SET cur_bill_seq = %s WHERE id IN ({marks(len(part))})", target_seq, *part)
         # 导入的号占的额度（按导入记录的单据、导入时行号，见 generate.import_own）与下面生成的号的本单生成数一样
-        # 并入新行：导入到旧行、没删除的导入记录（含已转到别的单据的）的导入时行号改为新行。否则额度仍记在旧行上，
-        # 新行可生成多出导入的枚数（超出订单数量），旧行（物料已变）可生成少了这么多；米数、产品单位同样随之到新行
+        # 并入新行：导入到旧行、还占额度的导入记录（没删除的，含已转到别的单据的；转走后在别处删掉的）的导入时行号
+        # 改为新行。否则额度仍记在旧行上，新行可生成多出导入的枚数（超出订单数量），旧行（物料已变）可生成少了这么多；
+        # 米数、产品单位同样随之到新行
         db.exec(
-            "UPDATE sn_import_item SET bill_seq = %s WHERE bill_no = %s AND bill_seq = %s AND deleted_at IS NULL",
+            "UPDATE sn_import_item SET bill_seq = %s WHERE bill_no = %s AND bill_seq = %s "
+            "AND (deleted_at IS NULL OR deleted_away = 1)",
+            target_seq,
+            bill,
+            old,
+        )
+        # 生成的号的出生行（生成序号）同样改为新行（含已转到别的单据的）：删号时按出生行判断退不退额度
+        # （见 deletion），本单生成数并到新行后，在新行删这些号照常退额度
+        db.exec(
+            f"UPDATE sn_item SET gen_bill_seq = %s WHERE gen_bill_no = %s AND origin = '{util.ORIGIN_GEN}' "
+            "AND gen_bill_seq = %s",
             target_seq,
             bill,
             old,

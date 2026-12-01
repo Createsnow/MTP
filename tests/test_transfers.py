@@ -781,13 +781,15 @@ def test_bill_transfer_view_respects_read_scope(w, api):
     assert api.get(f"/api/transfers/bill/{t['id']}/items", other).code == "FACTORY_FORBIDDEN"
 
 
-def test_all_list_merges_bill_and_org(w, api):
+def test_all_list_merges_bill_and_org(w, api, sql):
     """记录页：转单与转组织合在一张表，新的在前；按类型筛选；都直接生效。"""
     org, pi, src = setup(w, qty=2, mes=False)
     tgt = uid("MO")
     w.order(tgt, org, "C1", pi, ("M1", 2))
     w.allocate(pi)
     bt = ok(api.post("/api/transfers/bill", bill_body(pi, src, tgt, org), w.admin))
+    # 两张单在同一秒建出时先后取决于两张表各自的 id（与别的用例建了多少转移单有关）：转单拨早 1 秒，先后确定
+    sql.exec("UPDATE sn_bill_transfer SET created_at = created_at - INTERVAL 1 SECOND WHERE id = %s", bt["id"])
     op = w.user(emp("F"), "operator", org)
     ot = ok(api.post("/api/transfers/org/direct", org_body(None, pi, tgt, w.org(uid("O")[:10])), op))
 

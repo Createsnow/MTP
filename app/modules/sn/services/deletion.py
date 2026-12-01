@@ -8,8 +8,10 @@
   删掉的号在流水里留下空号段，重新生成时可选用（见 generate 的流水来源 RANGE）。先删中间、再删到它后面时，
   相连的空号段一起变成尾部、不再列出。被删号涉及几个前缀（含转入号）逐个前缀算。
   流水归属 PI 自己生成到的最大号（sn_pi_counter.last_seq_dec，统计用）同样按该 PI 现存号的最大流水退回。
-- 计数：额度还给号现在挂的物料行（现住址）——该行已生成数、已分配数减去删掉的枚数，本单生成数（own_generated）
-  减去删掉的枚数（不小于 0），可生成数量随之增加（不超过订单数量）。号的生成行不变。
+- 计数：号现在挂的物料行的已生成数、已分配数减去删掉的枚数。额度只退还在出生行（生成单据、生成序号）上的号：
+  这些号的本单生成数（own_generated）减去删掉的枚数，可生成随之增加；转到别的单据或别的行的号（含同单据换行）
+  删掉时额度不退，所在行与出生行的可生成都不变（转移不退额度：号转出即用掉出生行的额度，删掉也不还；
+  要退额度先转回出生行再删）。同单据同行只换生产组织的仍在出生行，照常退。
   流水归属 PI 的生成枚数（sn_pi_counter.generated_qty）一并减去。
 - 交付批次：号在未确认或失败的交付批次中时，删除后该批次作废，批次里其余的号按作废的规则回号池或当场重建批次
   （与人工作废同一逻辑）；已确认的批次不动。
@@ -21,8 +23,9 @@
 - SN 导入的号（2026-11-30 起）与生成的号一样能删（状态不限，同一套存档、批次作废、审计）：按单据、物料行删时一起删
   （所在物料行按导入记录的当前行号，与分配页、生成页同一口径），按 SN 只能删单枚——导入的号没有连续流水，
   起止号里有导入的号时拒绝（DELETE_IMPORT_RANGE）。导入的号不占规则流水，不涉及前缀最大号与空号段，也不记在
-  sn_line_count（生成页按导入记录计数）：删后导入记录标为已删除，额度退回导入时的物料行（导入记录的单据与行号，
-  不管号现在挂在哪；转移不退额度，与生成的号一样），导入页不再显示。锁另加导入记录的 PI（额度所在）。
+  sn_line_count（生成页按导入记录计数）：删后导入记录标为已删除、导入页不再显示；额度与生成的号同一规则——
+  号还在导入时的物料行（单据与行号都相同）上时退回，已转到别的单据或别的行的另标 deleted_away，额度仍占导入时的
+  物料行（见 generate.import_own）。删掉的号照常可以重新导入（重新占额度）。锁另加导入记录的 PI（额度所在）。
 - 导入页整单删除（delete_import）共用这里的删除：范围是导入单里还在原单上的号（号池现在的单据 = 导入时的单据，
   同单据换行、转组织的也算；转到别的单据的号不删、不检查，归目标单据管，在其所在 PI 的生成页删）。
 """
@@ -389,8 +392,16 @@ def _execute(
             if b["result"] in ("UNCONFIRMED", "FAILED")
         ]
         ids = db.column(f"SELECT i.id FROM sn_item i WHERE {where} ORDER BY i.seq_pi_no, i.seq_dec FOR UPDATE", *args)
-        # 导入的号的导入记录（号池 seq_dec 即导入记录 id）：删后标为已删除，额度退回、导入页不再显示
+        # 导入的号的导入记录（号池 seq_dec 即导入记录 id）：删后标为已删除、导入页不再显示；
+        # 删时已不在导入时的物料行（转到别的单据或别的行）的另标 deleted_away，额度仍占导入时的物料行（不退回）
         import_ids = db.column(f"SELECT i.seq_dec FROM sn_item i WHERE {where} AND i.origin = 'IMPORT'", *args)
+        away_ids = set(
+            db.column(
+                f"SELECT i.seq_dec FROM {_FROM} WHERE {where} AND i.origin = 'IMPORT' "
+                "AND (i.bill_no <> im.bill_no OR im.cur_bill_seq <> im.bill_seq)",
+                *args,
+            )
+        )
         now = util.now()
         del_no = util.next_id("D")
         per_line = db.all(
@@ -400,9 +411,12 @@ def _execute(
             f"GROUP BY i.pi_no, i.bill_no, {_SEQ}",
             *args,
         )
-        # 生成的号的计数（sn_line_count，按号现在挂的物料行）；导入的号不记在这里
+        # 生成的号的计数（sn_line_count，按号现在挂的物料行）；导入的号不记在这里。
+        # own = 其中还在出生行（生成单据、生成序号）上的枚数：只有这些退额度；转到别的单据或别的行的号删掉时
+        # 只减所在行的已生成、已分配，所在行与出生行的额度都不变（转移不退额度）
         per_gen_line = db.all(
-            "SELECT i.bill_no, i.bill_seq, COUNT(*) n, SUM(i.status <> 'PENDING_ALLOC') a FROM sn_item i "
+            "SELECT i.bill_no, i.bill_seq, COUNT(*) n, SUM(i.status <> 'PENDING_ALLOC') a, "
+            "SUM(i.bill_no = i.gen_bill_no AND i.bill_seq = i.gen_bill_seq) own FROM sn_item i "
             f"WHERE {where} AND i.origin = 'GEN' GROUP BY i.bill_no, i.bill_seq",
             *args,
         )
@@ -444,16 +458,20 @@ def _execute(
                 now,
                 *part,
             )
+        away = sorted(away_ids)
+        for i in range(0, len(away), CHUNK):
+            part = away[i : i + CHUNK]
+            db.exec(f"UPDATE sn_import_item SET deleted_away = 1 WHERE id IN ({marks(len(part))})", *part)
         for r in per_gen_line:
-            n, a = int(r["n"]), int(r["a"] or 0)
-            # 额度还给现住址：号现在挂的物料行
+            n, a, own = int(r["n"]), int(r["a"] or 0), int(r["own"] or 0)
+            # 已生成、已分配按号现在挂的物料行减；额度只退还在出生行上的号（own，此时现住址即出生行）
             db.exec(
                 "UPDATE sn_line_count SET gen_count = GREATEST(gen_count - %s, 0), "
                 "alloc_count = GREATEST(alloc_count - %s, 0), own_generated = GREATEST(own_generated - %s, 0), "
                 "updated_at = %s WHERE bill_no = %s AND seq = %s",
                 n,
                 a,
-                n,
+                own,
                 now,
                 r["bill_no"],
                 r["bill_seq"],
