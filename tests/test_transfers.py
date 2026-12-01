@@ -788,8 +788,9 @@ def test_all_list_merges_bill_and_org(w, api, sql):
     w.order(tgt, org, "C1", pi, ("M1", 2))
     w.allocate(pi)
     bt = ok(api.post("/api/transfers/bill", bill_body(pi, src, tgt, org), w.admin))
-    # 两张单在同一秒建出时先后取决于两张表各自的 id（与别的用例建了多少转移单有关）：转单拨早 1 秒，先后确定
-    sql.exec("UPDATE sn_bill_transfer SET created_at = created_at - INTERVAL 1 SECOND WHERE id = %s", bt["id"])
+    # 同一秒建的两张单：建单时间带毫秒，先后照样分得清（两张表的 id 各自递增，不能用来比）。
+    # 转单的 id 拨到比转组织单大得多，确认排序不靠 id
+    sql.exec("UPDATE sn_bill_transfer SET id = id + 1000000 WHERE id = %s", bt["id"])
     op = w.user(emp("F"), "operator", org)
     ot = ok(api.post("/api/transfers/org/direct", org_body(None, pi, tgt, w.org(uid("O")[:10])), op))
 

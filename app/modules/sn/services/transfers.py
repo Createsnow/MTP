@@ -1085,7 +1085,8 @@ def transfer_bill(cu: CurrentUser, req: TransferRequest) -> dict:
             len(ok),
             reason,
             cu.emp_no,
-            util.now(),
+            # 毫秒：记录页转单、转组织合在一起按时间排先后，同一秒建的两张单也分得清（见 list_all）
+            util.now_millis(),
         )
         moved = _move(cu, KIND_BILL, tid, no, ok, p.targets)
         audit.record(
@@ -1152,7 +1153,8 @@ def _insert_org(cu, p: Plan, qty: int, reason: str) -> tuple[int, str]:
         p.to_material(),
         reason,
         cu.emp_no,
-        util.now(),
+        # 毫秒：同 sn_bill_transfer.created_at（记录页按时间排先后）
+        util.now_millis(),
     )
     return tid, no
 
@@ -1437,7 +1439,8 @@ ALL_FIELDS = (
 def list_all(
     cu: CurrentUser, kind: str | None, factory: str | None, pi: str | None, bill: str | None, page: util.Page
 ) -> dict:
-    """转单与转组织合在一张表里（新的在前）；kind = BILL / ORG 只看一种。"""
+    """转单与转组织合在一张表里（新的在前）；kind = BILL / ORG 只看一种。两张表的 id 各自递增、不能互相比，
+    先后按建单时间（毫秒）排；毫秒也相同时再按 id。"""
     kind = util.trim(kind).upper()
     parts: list[str] = []
     args: list = []
