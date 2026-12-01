@@ -37,6 +37,9 @@
             <div class="mtitle">
               <span class="sn-mono big">{{ cur.prefix }}</span>
               <el-tag effect="plain">{{ t("rules.seqFormatVal", { base: cur.base, n: cur.seq_len }) }}</el-tag>
+              <!-- 字符表不是该进制默认字符表：标「自定义字符表」，悬停显示完整字符表 -->
+              <el-tag v-if="normCharset(cur.base, cur.charset)" type="warning" effect="plain" class="sn-mono" :title="cur.charset">
+                {{ t("generate.rule.charsetTag") }}</el-tag>
               <el-tag :type="cur.used ? 'success' : 'info'" effect="light">{{ cur.used ? t("rules.used") : t("rules.unused") }}</el-tag>
               <el-tag v-if="cur.role === 2" type="warning" effect="plain">{{ t("rules.roleSecond") }}</el-tag>
               <el-tooltip v-if="cur.inc" placement="bottom" :content="t('generate.rule.incTip')">
@@ -101,8 +104,12 @@
             <el-table-column :label="t('rules.prefix')" min-width="90">
               <template #default="{ row }"><span class="sn-mono">{{ cur.inc ? cur.prefix : row.version?.prefix }}</span></template>
             </el-table-column>
-            <el-table-column :label="t('rules.base')" width="80">
-              <template #default="{ row }">{{ row.version?.base ? t("generate.rule.baseN", { n: row.version.base }) : "—" }}</template>
+            <el-table-column :label="t('rules.base')" min-width="80">
+              <template #default="{ row }">
+                {{ row.version?.base ? t("generate.rule.baseN", { n: row.version.base }) : "—" }}
+                <el-tag v-if="row.version && normCharset(row.version.base, row.version.charset)" size="small" type="warning" effect="plain"
+                  class="ml" :title="row.version.charset">{{ t("generate.rule.charsetTag") }}</el-tag>
+              </template>
             </el-table-column>
             <el-table-column :label="t('rules.suffixCol')" min-width="80">
               <template #default="{ row }"><span class="sn-mono">{{ row.version?.suffix || "—" }}</span></template>
@@ -192,7 +199,10 @@
         <el-form-item :label="t('rules.seqLen')"><el-input-number v-model="form.seq_len" :min="1" :max="12" :disabled="formatLocked" /></el-form-item>
         <el-form-item>
           <template #label>{{ t("rules.charset") }}<HelpTip :content="t('rules.charsetHint')" /></template>
-          <el-input v-model.trim="form.charset" :placeholder="defaultCharset" class="sn-mono" :disabled="formatLocked" />
+          <!-- 只能是数字和大写字母：输入小写自动转大写（后台收到小写直接报错） -->
+          <el-input :model-value="form.charset" :placeholder="defaultCharset" class="sn-mono" :disabled="formatLocked"
+            @update:model-value="(v: string) => (form.charset = v.toUpperCase().trim())" />
+          <div v-if="charsetErr" class="hint err">{{ t(`generate.rule.err.CHARSET_${charsetErr}`, { base: form.base }) }}</div>
         </el-form-item>
         <el-form-item>
           <template #label>{{ t("rules.withLength") }}<HelpTip :content="t('rules.withLengthHint')" /></template>
@@ -272,7 +282,7 @@ import HelpTip from "@/components/HelpTip.vue";
 import PageHead from "@/components/PageHead.vue";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import { BASES, CHARSETS } from "@/constants";
-import { growWarn } from "@/snParts";
+import { charsetError, growWarn, normCharset } from "@/snParts";
 import { useFactories } from "@/composables/useFactories";
 import { useAuthStore } from "@/stores/auth";
 
@@ -306,6 +316,8 @@ const EMPTY = {
 };
 const form = reactive({ ...EMPTY });
 const defaultCharset = computed(() => CHARSETS[form.base]);
+/** 字符表的问题（与后台 encoding.validate 相同：字符数 = 进制、只能是数字和大写字母、不重复；空 = 默认字符表） */
+const charsetErr = computed(() => (formatLocked.value ? "" : charsetError(form.base, form.charset)));
 /** 各组用到的 PI（生成过号的与已选未生成的），供 PI 筛选。 */
 const groupPis = (g: any): string[] => [...g.pis, ...g.selected_pis];
 const piValues = computed(() => [...new Set(rows.value.flatMap(groupPis))].sort());

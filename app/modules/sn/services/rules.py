@@ -520,7 +520,13 @@ def format_locked(prefix: str, used: codec.Spec, spec: codec.Spec) -> BizError:
     """同一前缀下格式与已用的不同（same_seq_format 为假）时的错误：流水部分不同报 RULE_PREFIX_FORMAT_LOCKED，
     只有附件项次段不同报 RULE_PREFIX_ATTACH_LOCKED。"""
     if (used.base, used.seq_len, used.charset) != (spec.base, spec.seq_len, spec.charset):
-        return biz(ErrorCode.RULE_PREFIX_FORMAT_LOCKED, prefix=prefix, base=used.base, seq_len=used.seq_len)
+        return biz(
+            ErrorCode.RULE_PREFIX_FORMAT_LOCKED,
+            prefix=prefix,
+            base=used.base,
+            seq_len=used.seq_len,
+            charset=used.charset,
+        )
     return biz(ErrorCode.RULE_PREFIX_ATTACH_LOCKED, prefix=prefix, used=attach_text(used))
 
 
@@ -2495,7 +2501,8 @@ def _custom_spec(c: dict) -> codec.Spec:
             c.get("suffix"),
             c.get("base") or 10,
             c.get("seq_len") or CUSTOM_SEQ_LEN,
-            None,
+            # 字符表（2026-12-01 起生成页流水组件可改）：不传或空 = 该进制默认字符表
+            c.get("charset"),
             c.get("with_length", False),
             c.get("length_pad") or 0,
             c.get("sep_before") or "",
@@ -2606,7 +2613,8 @@ def _custom_resolved(source: str, c: dict, pi: str | None = None) -> Resolved:
 
 def _custom_dict(spec: codec.Spec, inc: Inc | None = None, customers=None) -> dict:
     """自定义规则参数（生成页「选规则」组件按它拆回）。带识别码时 prefix 为前缀层文本，另带 inc_start、inc_end、
-    inc_tail，customers 给出时另带 inc_customers（适用客户；不带识别码时与原来相同，没有这几项）。"""
+    inc_tail，customers 给出时另带 inc_customers（适用客户；不带识别码时与原来相同，没有这几项）；
+    字符表不是该进制默认字符表时另带 charset。"""
     out = {
         "prefix": spec.prefix if inc is None else inc.head,
         "base": spec.base,
@@ -2618,6 +2626,9 @@ def _custom_dict(spec: codec.Spec, inc: Inc | None = None, customers=None) -> di
         "with_unit": spec.with_unit,
         "suffix": spec.suffix,
     }
+    if spec.charset != codec.DEFAULT_CHARSETS.get(spec.base):
+        # 自定义字符表：与默认字符表相同时没有这一项（与原来相同）
+        out["charset"] = spec.charset
     if spec.with_attach:
         # 附件项次（前缀与流水之间）：不带时没有这两项（与原来相同）
         out.update({"with_attach": True, "attach_head": spec.attach_head, "attach_tail": spec.attach_tail})

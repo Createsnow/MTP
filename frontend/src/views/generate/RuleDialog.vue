@@ -39,6 +39,8 @@
           <span class="c sn-mono" :class="{ sample: o.start_sample }" :title="o.start_sample ? t('generate.rule.listCol.startSample') : o.start_sn">{{ o.start_sn || "—" }}</span>
           <span class="c sn-mono" :title="o.max_sn">{{ o.max_sn || "—" }}</span>
           <span class="tags">
+            <!-- 字符表不是该进制默认字符表：标「自定义字符表」，悬停显示完整字符表（进制列太窄，放在标签列） -->
+            <el-tag v-if="o.custom?.charset" size="small" type="warning" class="sn-mono" :title="o.custom.charset">{{ t("generate.rule.charsetTag") }}</el-tag>
             <el-tag v-if="o.recommended" size="small" type="success">{{ t("generate.rule.recommended") }}</el-tag>
             <el-tag v-if="o.plan" size="small" type="info">{{ t(`generate.plan.${o.plan}`) }}</el-tag>
             <!-- 识别码：本 PI 将用的号段前缀（只预显示）；取不到值时（已用完须改前缀等）标红 -->
@@ -208,6 +210,33 @@
                       step-strictly size="small" class="w140"
                       @update:model-value="(v: any) => (p.start = Number(v) > startMin ? Number(v) : null)" />
                   </span>
+                  <!-- 字符表（2026-12-01）：默认 / 自定义 +「修改」浮窗；改动暂存，点「确定」才生效，「取消」或点击外部放弃。
+                       前缀已归属本 PI 时与进制、位数一样锁定（置灰，悬停显示原因） -->
+                  <span class="fi" :title="locked ? lockTitle : p.charset || undefined">
+                    {{ t("generate.rule.charset") }}
+                    <span class="cs-state" :class="{ on: !!p.charset }">{{ t(p.charset ? "generate.rule.charsetCustom" : "generate.rule.charsetDefault") }}</span>
+                    <el-popover v-model:visible="csPop" trigger="click" placement="bottom-end" :width="440" :disabled="!!locked" @show="csDraft = p.charset ?? ''">
+                      <template #reference>
+                        <el-button link type="primary" size="small" :disabled="!!locked">{{ t("generate.rule.charsetEdit") }}</el-button>
+                      </template>
+                      <div class="cs-pop">
+                        <div class="cs-hd">{{ t("generate.rule.charsetTitle") }}</div>
+                        <el-input :model-value="csDraft" size="small" class="sn-mono" :placeholder="charsetOf(p.base, '')"
+                          @update:model-value="(v: string) => (csDraft = v.toUpperCase())" />
+                        <div class="cs-meta">
+                          <span :class="{ bad: csErr(p) === 'LENGTH' }">{{ charsetOf(p.base, csDraft).length }} / {{ p.base }}</span>
+                          <span v-if="csErr(p)" class="bad">{{ t(`generate.rule.err.CHARSET_${csErr(p)}`, { base: p.base }) }}</span>
+                        </div>
+                        <div class="cs-tip">{{ t("generate.rule.charsetPad") }}</div>
+                        <div class="cs-ft">
+                          <el-button size="small" @click="csDraft = ''">{{ t("generate.rule.charsetReset") }}</el-button>
+                          <span class="sp" />
+                          <el-button size="small" @click="csPop = false">{{ t("common.cancel") }}</el-button>
+                          <el-button size="small" type="primary" :disabled="!!csErr(p)" @click="csSave(p)">{{ t("common.confirm") }}</el-button>
+                        </div>
+                      </div>
+                    </el-popover>
+                  </span>
                 </template>
                 <template v-else-if="p.kind === 'INC'">
                   <!-- 识别码：只能填数字，范围 0–999；位数为结束值的位数，不足补 0。值由后台按客户编码下的 PI 依次取（只预显示） -->
@@ -297,12 +326,13 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Bottom, Delete, QuestionFilled, Top } from "@element-plus/icons-vue";
 import { api } from "@/api";
 import { ApiError } from "@/api/http";
-import { BASES, CHARSETS } from "@/constants";
+import { BASES } from "@/constants";
 import { useTime } from "@/composables/useTime";
 import { translateApiError } from "@/i18n";
 import {
   CUTS, DATE_FMTS, INC_MAX, PAD_MAX, PREFIX_MAX, SEP_MAX, SEPS, SEQ_LEN_MAX, TEMPLATES, TEXT_MAX,
-  SEQ_LEN_DEFAULT, addIndex, attachText, attachWarn, blockReason, growWarn, fromSpec, insertAt, maxSeqOf, moveTo, newErrors, newPart, partValue,
+  SEQ_LEN_DEFAULT, addIndex, attachText, attachWarn, blockReason, charsetError, charsetOf, growWarn, fromSpec, insertAt, maxSeqOf, moveTo,
+  newErrors, newPart, normCharset, partValue,
   partsSig, sampleSegments,
   seqLenFor, seqNeed, seqText as seqTextOf, textPart, todayIn, toSpec,
 } from "@/snParts.js";
@@ -315,7 +345,8 @@ type RulePrefix = { prefix: string; custom: CustomRule | null; seq_grow?: boolea
 /** SN 组成的一个组件（见 snParts.js） */
 type Part = {
   id: number; kind: string; text?: string; cut?: string; n?: number; fmt?: string; date?: string;
-  base?: number; len?: number; start?: number | null; grow?: boolean; pad?: number; end?: number; head?: string; tail?: string;
+  base?: number; len?: number; charset?: string; start?: number | null; grow?: boolean; pad?: number; end?: number; head?: string;
+  tail?: string;
 };
 /** 识别码的预显示（/rules/preview 的 inc，见 rules.preview）：本 PI 将取的值、号段前缀；取不到值时 error 为原因；
  *  current 为已生效的适用客户（前缀还没有规则时为 null），free 为已释放、可以改选的号段 */
@@ -433,8 +464,8 @@ const tplOn = computed(() => {
   return TPL_KEYS.find((k) => partsSig(TEMPLATES[k](today())) === cur) ?? "";
 });
 
-/** 流水文本（与后台 encoding.encode_seq 相同的字符表；上限自动突破时装不下按实际位数） */
-const seqText = (n: number, base: number, len: number, grow = false) => seqTextOf(n, base, len, CHARSETS[base] ?? CHARSETS[10], grow);
+/** 流水文本（与后台 encoding.encode_seq 相同：流水组件的字符表，空为该进制默认字符表；上限自动突破时装不下按实际位数） */
+const seqText = (n: number, base: number, len: number, grow = false, charset = "") => seqTextOf(n, base, len, charsetOf(base, charset), grow);
 /** 本 PI 还要用到的最大流水：need 不留余量（位数不够的提示用），needDefault 留余量（定默认位数用） */
 const need = computed(() => seqNeed(props.nextSeq, props.piQuota, 1));
 const needDefault = computed(() => seqNeed(props.nextSeq, props.piQuota));
@@ -451,7 +482,7 @@ function chipValue(p: Part) {
   const l = props.lines[0];
   if (p.kind === "SEQ") {
     const st = Number(p.start);
-    return seqText(Number.isSafeInteger(st) && st > startMin.value ? st : startMin.value, Number(p.base) || 10, Number(p.len) || 4, !!p.grow);
+    return seqText(Number.isSafeInteger(st) && st > startMin.value ? st : startMin.value, Number(p.base) || 10, Number(p.len) || 4, !!p.grow, p.charset);
   }
   if (p.kind === "LEN") return p.pad ? (l?.length ?? "").padStart(p.pad, "0") : l?.length ?? "";
   if (p.kind === "ATTACH") return attachText(p, l?.attach_no);
@@ -579,7 +610,13 @@ const locked = computed(() => lockedOf(built.value.spec.prefix));
 const lockTitle = computed(() =>
   locked.value
     ? translateApiError(
-      { code: "RULE_PREFIX_FORMAT_LOCKED", params: { prefix: built.value.spec.prefix, base: locked.value.base, seq_len: locked.value.seq_len } },
+      {
+        code: "RULE_PREFIX_FORMAT_LOCKED",
+        params: {
+          prefix: built.value.spec.prefix, base: locked.value.base, seq_len: locked.value.seq_len,
+          charset: charsetOf(locked.value.base, locked.value.charset),
+        },
+      },
       "",
     )
     : undefined,
@@ -587,7 +624,7 @@ const lockTitle = computed(() =>
 /** 后连接符不填（或以数字、小数点开头）：项次与流水分不开，可能重号（只提示，保存时再确认一次） */
 const attachDup = computed(() => attachWarn(built.value.spec));
 /** 自动突破开启、流水后紧跟的字符可能出现在流水里：加位前后可能重号（只提示，保存时再确认一次） */
-const growDup = computed(() => growWarn(built.value.spec, CHARSETS[built.value.spec.base] ?? CHARSETS[10]));
+const growDup = computed(() => growWarn(built.value.spec, charsetOf(built.value.spec.base, built.value.spec.charset)));
 /** 前缀已归属本 PI 时附件项次段锁定（带不带、连接符与它相同）：不同时的提示，并且不能保存 */
 const attachLockTitle = computed(() => (locked.value ? attachLockError.value || undefined : undefined));
 const attachLockError = computed(() => {
@@ -612,11 +649,13 @@ const seqStart = () => {
 };
 const anyGenerated = computed(() => props.lines.some((l) => l.generated_qty > 0));
 /** 编码格式的比较项（流水上限自动突破按前缀，起始号只管下一次生成，都不算） */
-const CFG_KEYS = ["prefix", "base", "seq_len", "with_length", "length_pad", "sep_before", "sep_after", "with_unit", "suffix",
+const CFG_KEYS = ["prefix", "base", "seq_len", "charset", "with_length", "length_pad", "sep_before", "sep_after", "with_unit", "suffix",
   "inc_start", "inc_end", "inc_tail", "inc_customers", "inc_pick", "with_attach", "attach_head", "attach_tail"] as const;
 const cfgOf = (c: any) => CFG_KEYS.map((k) => {
   const v = c?.[k];
   if (k === "with_length" || k === "with_unit") return !!v;
+  // 字符表：没有、空与该进制默认字符表相同
+  if (k === "charset") return normCharset(c?.base, v);
   if (k === "with_attach") return !!v;
   if (k === "attach_head" || k === "attach_tail") return c?.with_attach ? v || "" : "";
   if (k === "length_pad") return c?.with_length ? Number(v) || 0 : 0;
@@ -747,6 +786,9 @@ watch(
     if (!lk || !p) return;
     if (p.base !== lk.base) p.base = lk.base;
     if (p.len !== lk.seq_len) p.len = lk.seq_len;
+    // 字符表同样锁定（空 = 默认字符表）
+    const cs = normCharset(lk.base, lk.charset);
+    if ((p.charset ?? "") !== cs) p.charset = cs;
     // 附件项次的连接符同样锁定（组成里有附件项次组件时改为锁定的连接符；带不带不自动改，不一致时提示）
     const a = parts.value.find((x) => x.kind === "ATTACH");
     if (a && lk.with_attach) {
@@ -755,6 +797,24 @@ watch(
     }
   },
 );
+/** 改进制时字符表清空（回到新进制的默认字符表，与规则库页相同）；本 PI 已用的前缀格式锁定，不动 */
+watch(
+  () => [seqPart.value?.id, seqPart.value?.base] as const,
+  ([id, b], [oldId, old]) => {
+    const p = seqPart.value;
+    if (!p || id !== oldId || b === undefined || old === undefined || b === old || locked.value) return;
+    if (p.charset) p.charset = "";
+  },
+);
+/** 字符表浮窗：csDraft 为暂存的输入（空 = 默认字符表），点「确定」才写回流水组件 */
+const csPop = ref(false);
+const csDraft = ref("");
+const csErr = (p: Part) => charsetError(Number(p.base) || 10, csDraft.value);
+function csSave(p: Part) {
+  if (csErr(p)) return;
+  p.charset = normCharset(Number(p.base) || 10, csDraft.value);
+  csPop.value = false;
+}
 /** 位数不够装下本 PI 还要的流水（不含余量）：提示改大位数或换进制 */
 const seqShort = (p: Part) => !p.grow && !prefixUsed.value && !locked.value && maxSeq(p) < need.value;
 
@@ -996,6 +1056,16 @@ async function useDefault() {
 .kt .q { margin-left: 2px; vertical-align: -2px; cursor: help; }
 .set { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 12px; color: var(--el-text-color-regular); min-width: 0; }
 .set .fi { display: inline-flex; align-items: center; gap: 6px; }
+.set .cs-state { color: var(--el-text-color-secondary); }
+.set .cs-state.on { color: var(--el-color-warning); font-weight: 500; }
+.cs-pop { display: flex; flex-direction: column; gap: 8px; }
+.cs-pop .cs-hd { font-weight: 500; }
+.cs-pop .cs-meta { display: flex; gap: 12px; font-size: 12px; color: var(--el-text-color-secondary); }
+.cs-pop .cs-meta .bad { color: var(--el-color-danger); }
+.cs-pop .cs-tip { font-size: 12px; color: var(--el-text-color-secondary); }
+.cs-pop .cs-ft { display: flex; align-items: center; gap: 8px; }
+.cs-pop .cs-ft .sp { flex: 1; }
+.cs-pop .cs-ft .el-button + .el-button { margin-left: 0; }
 .set .grow { padding: 0 8px; height: 24px; border-radius: 12px; background: var(--el-fill-color-light); }
 .set .grow.on { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 .set .seq-short { color: var(--el-color-warning); font-size: 12px; }

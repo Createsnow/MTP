@@ -236,7 +236,7 @@ def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
         rec(pi, bill, uid("S"), org, base="8"),  # 20 进制不对
         rec(pi, bill, uid("S"), org, seq_len="13", serial="0" * 13),  # 21 流水位数超过 12（流水号也超长）
         rec(pi, bill, uid("S"), org, serial="00001"),  # 22 流水号位数不对
-        rec(pi, bill, uid("S"), org, base="32", serial="00000I"),  # 23 32 进制不用 I
+        rec(pi, bill, uid("S"), org, base="32", serial="00000W"),  # 23 32 进制只到 V
         rec(pi, bill, uid("S"), org, base="16", serial="00000a"),  # 24 字母要大写
         rec(pi, bill, uid("S"), org, material="", serial="", dec=""),  # 25 必填为空（流水号选填）
         rec(pig, billg, uid("S"), org, seq="2", material="M2", attach="22", length="200"),  # 26 单据已有生成的号
@@ -1398,3 +1398,19 @@ def test_imported_sns_transferred_to_other_pi_count_as_transferred_in(w, api, sq
     sql.exec("UPDATE sn_prd_mo SET pi = %s WHERE bill_no = %s", to_pi, same)
     ok(api.post("/api/transfers", bill_body(to_pi, to_bill, same, org, to_pi=to_pi), w.admin))
     assert ok(api.get(f"/api/generate/context?pi={to_pi}", w.admin))["summary"]["transferred_in"] == 1
+
+
+def test_import_32_serial_uses_standard_charset(w, api, sql):
+    """32 进制按标准字符表 0–9、A–V（2026-12-01，与客户文档一致）：流水号 00DJ = 435、00M0 = 704；
+    流水号不填时按它换算。"""
+    org, pi, bill = mk(w, ("M1", 3))
+    rows = [
+        rec(pi, bill, uid("S"), org, base="32", seq_len="4", serial="00DJ", dec="435"),
+        rec(pi, bill, uid("S"), org, base="32", seq_len="4", serial="00M0", dec="704"),
+        rec(pi, bill, uid("S"), org, base="32", seq_len="4", serial="", dec="435"),
+    ]
+    r = ok(check(api, xlsx(*rows), w.admin))
+    assert (r["total"], r["ok"], r["importable"]) == (3, 3, True), str(r)
+    ok(run(api, xlsx(*rows), w.admin))
+    got = [x["serial_text"] for x in sql.all("SELECT serial_text FROM sn_import_item WHERE pi_no = %s ORDER BY id", pi)]
+    assert got == ["00DJ", "00M0", "00DJ"]

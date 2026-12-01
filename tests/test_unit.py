@@ -38,7 +38,7 @@ def test_sn_is_prefix_serial_length_unit_suffix():
     assert codec.format_sn(7, FULL, "51.5", "条") == "光-SN0007-051.5M条#尾", "米数补 0、分隔符、单位都写入"
     assert codec.format_sn(7, FULL, "123456", "条") == "光-SN0007-123456M条#尾", "米数超过补 0 位数不截断"
     assert codec.format_sn(7, UNIT_ONLY, "100", "PCS") == "U007PCS"
-    assert codec.encode_seq(31, B32) == "000Z"
+    assert codec.encode_seq(31, B32) == "000V"
     assert codec.encode_seq(32, B32) == "0010"
 
 
@@ -100,9 +100,10 @@ def test_schema_columns_stop_at_column_list():
     assert all(n.islower() for t in schema_tables() for n, _d in schema_columns(t))
 
 
-def test_default_32_charset_drops_confusable_letters():
-    assert DEFAULT_CHARSETS[32] == "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-    assert not set("ILOU") & set(DEFAULT_CHARSETS[32])
+def test_default_32_charset_is_standard():
+    """32 进制默认字符表为标准写法 0–9、A–V（2026-12-01 起，与客户文档一致）。"""
+    assert DEFAULT_CHARSETS[32] == "0123456789ABCDEFGHIJKLMNOPQRSTUV"
+    assert codec.encode_seq(435, B32) == "00DJ" and codec.encode_seq(704, B32) == "00M0"
 
 
 def test_rejects_overflow_instead_of_widening():

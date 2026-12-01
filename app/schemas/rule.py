@@ -70,6 +70,8 @@ class CustomRuleIn(In):
     prefix: str | None = None
     base: int | None = None
     seq_len: int | None = None
+    #: 字符表（2026-12-01 起生成页流水组件可改）：只能是数字和大写字母，长度 = 进制、不重复；不传或空 = 该进制默认字符表
+    charset: str | None = None
     with_length: bool | None = False
     length_pad: int | None = 0
     sep_before: str | None = ""

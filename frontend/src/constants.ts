@@ -1,4 +1,5 @@
 import { t } from "@/i18n";
+import { DEFAULT_CHARSETS } from "@/snParts.js";
 
 type TagType = "" | "info" | "primary" | "success" | "warning" | "danger";
 
@@ -27,13 +28,8 @@ export const BATCH_TYPES = ["DELIVERY", "NEW", "SAME_ORG_TRANSFER", "TRANSFER_IN
 export const RECEIPT_RESULT_TYPE: Record<string, TagType> = {
   ACCEPTED: "success",
 };
-/** 规则进制 → 系统默认字符表（与后端 encoding.DEFAULT_CHARSETS 一致；32 进制去掉 I L O U）。 */
-export const CHARSETS: Record<number, string> = {
-  10: "0123456789",
-  16: "0123456789ABCDEF",
-  32: "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
-  36: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-};
+/** 规则进制 → 系统默认字符表（与后端 encoding.DEFAULT_CHARSETS 一致；32 进制为标准写法 0–9、A–V，定义在 snParts.js）。 */
+export const CHARSETS: Record<number, string> = DEFAULT_CHARSETS;
 export const BASES = Object.keys(CHARSETS).map(Number);
 /** 可新建的页面账户角色（系统管理员只有一个，不能新建；管理员只有系统管理员能建，见 Users.vue）。 */
 export const ROLE_CODES = ["operator", "auditor"];

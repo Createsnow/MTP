@@ -108,6 +108,8 @@ export interface CustomRule {
   prefix: string;
   base: number;
   seq_len: number;
+  /** 字符表：不是该进制默认字符表时才有（2026-12-01 起生成页流水组件可改） */
+  charset?: string;
   with_length: boolean;
   length_pad: number;
   sep_before: string;

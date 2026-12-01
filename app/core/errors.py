@@ -119,12 +119,13 @@ class ErrorCode(Enum):
     RULE_BASE_INVALID = (400, "进制仅支持 10 / 16 / 32 / 36")
     RULE_SEQ_LEN_INVALID = (400, "流水位数须为 1–12")
     RULE_CHARSET_LENGTH = (400, "字符表的字符数必须等于进制")
-    RULE_CHARSET_INVALID = (400, "字符表不能含空格")
+    RULE_CHARSET_INVALID = (400, "字符表只能是数字和大写字母")
     RULE_CHARSET_DUPLICATE = (400, "字符表不能有重复字符")
     RULE_SN_TOO_LONG = (400, "前缀 + 附件项次 + 流水 + 分隔符 + 米数 + 单位 + 后缀总长不能超过 64")
     RULE_PREFIX_FORMAT_LOCKED = (
         409,
-        "前缀 {prefix} 已按 {base} 进制、{seq_len} 位流水使用；同一前缀下进制、流水位数、字符表不能改，须换新前缀",
+        "前缀 {prefix} 已按 {base} 进制、{seq_len} 位流水、字符表 {charset} 使用；"
+        "同一前缀下进制、流水位数、字符表不能改，须换新前缀",
     )
     RULE_PREFIX_ATTACH_LOCKED = (
         409,

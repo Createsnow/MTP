@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  TEMPLATES, addIndex, attachText, attachWarn, growWarn, maxSeqOf, seqText, autoIndex, blockReason, defaultParts, formatDate, fromSpec, insertAt, isoWeek, movePart, moveTo, newErrors, newPart,
+  DEFAULT_CHARSETS, TEMPLATES, addIndex, charsetError, charsetOf, normCharset, attachText, attachWarn, growWarn, maxSeqOf, seqText, autoIndex, blockReason, defaultParts, formatDate, fromSpec, insertAt, isoWeek, movePart, moveTo, newErrors, newPart,
   partValue, partsSig, sampleSegments, todayIn, toSpec,
 } from "./snParts.js";
 
@@ -10,10 +10,10 @@ const ctx = { pi: "P2610-0701", billNo: "26100701" };
 const codes = (r) => r.errors.map((e) => e.code);
 
 /** 与后台 encoding.format_sn 同算法（10 / 32 进制），只用来核对换算结果能拼出示例 SN */
-const CS = { 10: "0123456789", 32: "0123456789ABCDEFGHJKMNPQRSTVWXYZ" };
+const CS = { 10: "0123456789", 32: "0123456789ABCDEFGHIJKLMNOPQRSTUV" };
 function sn(spec, seq, length = "", unit = "") {
   let s = "";
-  for (let i = 0, x = seq; i < spec.seq_len; i++, x = Math.floor(x / spec.base)) s = CS[spec.base][x % spec.base] + s;
+  for (let i = 0, x = seq; i < spec.seq_len; i++, x = Math.floor(x / spec.base)) s = (spec.charset || CS[spec.base])[x % spec.base] + s;
   const len = spec.length_pad ? length.padStart(spec.length_pad, "0") : length;
   const mid = spec.with_length ? spec.sep_before + len + spec.sep_after : "";
   return spec.prefix + s + mid + (spec.with_unit ? unit : "") + spec.suffix;
@@ -357,4 +357,40 @@ test("上限自动突破：流水之后紧跟的字符可能出现在流水里�
   assert.equal(growWarn({ seq_grow: true, with_length: true, length_sep_before: "" }, D10), true);
   assert.equal(growWarn({ seq_grow: true, with_length: true, length_sep_before: "-" }, D10), false);
   assert.equal(growWarn(null, D10), false);
+});
+
+test("字符表（2026-12-01）：32 进制默认为 0–9、A–V；只能是数字和大写字母、长度 = 进制、不重复；空 = 默认", () => {
+  assert.equal(DEFAULT_CHARSETS[32], "0123456789ABCDEFGHIJKLMNOPQRSTUV");
+  assert.equal(seqText(435, 32, 4, DEFAULT_CHARSETS[32]), "00DJ");
+  assert.equal(seqText(704, 32, 4, DEFAULT_CHARSETS[32]), "00M0");
+  assert.equal(charsetOf(32, ""), DEFAULT_CHARSETS[32]);
+  assert.equal(charsetOf(10, "9876543210"), "9876543210");
+  assert.equal(charsetError(10, ""), "");
+  assert.equal(charsetError(10, "9876543210"), "");
+  assert.equal(charsetError(10, "98765"), "LENGTH");
+  assert.equal(charsetError(10, "987654321a"), "INVALID");
+  assert.equal(charsetError(10, "987654321-"), "INVALID");
+  assert.equal(charsetError(10, "9876543211"), "DUPLICATE");
+  assert.equal(normCharset(32, DEFAULT_CHARSETS[32]), "", "与默认字符表相同按默认");
+  assert.equal(normCharset(10, " 9876543210 "), "9876543210");
+});
+
+test("流水组件的字符表：默认时请求体不带 charset；自定义时带上并往返不变；有错不能保存", () => {
+  const def = toSpec([P("TEXT", { text: "P" }), P("SEQ")], ctx);
+  assert.equal("charset" in def.spec, false, "默认字符表：请求体与原来相同");
+  const parts = [P("TEXT", { text: "P" }), P("SEQ", { len: 3, charset: "9876543210" })];
+  const r = toSpec(parts, ctx);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.spec.charset, "9876543210");
+  assert.equal(sn(r.spec, 1), "P998", "首字符补位");
+  const back = fromSpec(r.spec, [P("TEXT", { text: "P" })]);
+  assert.equal(back.find((p) => p.kind === "SEQ").charset, "9876543210");
+  assert.equal(fromSpec({ prefix: "P", base: 32, seq_len: 4 }, []).find((p) => p.kind === "SEQ").charset, "");
+  assert.equal(fromSpec({ prefix: "P", base: 32, seq_len: 4, charset: DEFAULT_CHARSETS[32] }, []).find((p) => p.kind === "SEQ").charset, "");
+  const bad = toSpec([P("TEXT", { text: "P" }), P("SEQ", { charset: "98765" })], ctx);
+  assert.deepEqual(bad.errors.map((e) => e.code), ["CHARSET_LENGTH"]);
+  // 上限自动突破的重号提示按实际字符表：字母字符表 + 单位
+  const g = toSpec([P("TEXT", { text: "P" }), P("SEQ", { charset: "ABCDEFGHIJ" }), P("UNIT")], ctx).spec;
+  assert.equal(growWarn(g, charsetOf(g.base, g.charset)), true);
+  assert.equal(growWarn(g, charsetOf(g.base, "")), false);
 });

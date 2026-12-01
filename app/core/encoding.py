@@ -28,11 +28,11 @@ from dataclasses import dataclass, replace
 
 from app.core.errors import ErrorCode
 
-#: 默认字符表（字母一律大写）；32 进制去掉易混的 I、L、O、U
+#: 默认字符表（字母一律大写）；32 进制为标准写法 0–9、A–V（2026-12-01 起，与客户文档一致；原先去掉 I、L、O、U）
 DEFAULT_CHARSETS: dict[int, str] = {
     10: "0123456789",
     16: "0123456789ABCDEF",
-    32: "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
+    32: "0123456789ABCDEFGHIJKLMNOPQRSTUV",
     36: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
 }
 MAX_SEQ_LEN = 12
@@ -45,8 +45,8 @@ _ATTACH_RE = re.compile(r"^[0-9]+(\.[0-9]+)?$")
 _ATTACH_CHARS = "0123456789."
 SN_MAX = 64
 LONG_MAX = 2**63 - 1
-#: 字符表不能含空白
-_CHARSET_RE = re.compile(r"^\S+$")
+#: 字符表只能是数字和大写字母（2026-12-01 起；小写不自动转换，直接报错）
+_CHARSET_RE = re.compile(r"^[0-9A-Z]+$")
 #: 中文（含中文标点、全角字符）：页面填写的米数、产品单位不能含这些字符
 _CHINESE_RE = re.compile(r"[　-〿㐀-䶿一-鿿豈-﫿＀-￯]")
 

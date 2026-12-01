@@ -4,8 +4,10 @@
  *
  * 组件 kind：
  * - TEXT 固定文本 / SEP 分隔符 / PI / BILL 单据编号 / DATE 日期：保存时取值，成为固定字符；
- * - SEQ 流水（进制、位数、起始号、上限自动突破）：必须且只有一个；上限自动突破默认开启（流水用完位数后自动加位，
+ * - SEQ 流水（进制、位数、字符表、起始号、上限自动突破）：必须且只有一个；上限自动突破默认开启（流水用完位数后自动加位，
  *   保存时为 seq_grow，后台按位数另出版本；关闭时保持原逻辑：位数按订单数量定、用完报规则位数已用尽）；
+ *   字符表（charset，2026-12-01 起可改）空串 = 该进制默认字符表（DEFAULT_CHARSETS），保存时不带 charset（请求体与原来相同）；
+ *   自定义时只能是数字和大写字母、长度 = 进制、不重复（charsetError），首字符用于左侧补位；
  * - LEN 米数（补 0 位数）、UNIT 单位：各最多一个，生成时取物料行的值；
  * - INC 识别码（中间件，范围 start~end，0–999，位数为结束值的位数、不足补 0）：最多一个，只能在流水之前。
  *   它之前的组件为前缀层（prefix，防重只看它），它与流水之间的固定字符为 inc_tail；值由后台按客户编码下的 PI
@@ -23,14 +25,48 @@
  * 所以米数、单位须在流水之后、单位在米数之后；不带米数时流水与单位之间不能有组件。
  *
  * @typedef {{ id: number, kind: string, text?: string, cut?: "ALL"|"LAST"|"FIRST", n?: number, fmt?: string,
- *   date?: string, base?: number, len?: number, start?: number|null, grow?: boolean, pad?: number, end?: number,
- *   sep?: string }} Part
+ *   date?: string, base?: number, len?: number, charset?: string, start?: number|null, grow?: boolean, pad?: number,
+ *   end?: number, sep?: string }} Part
  * @typedef {{ pi?: string, billNo?: string, incText?: string }} PartCtx
  * @typedef {{ prefix: string, base: number, seq_len: number, with_length: boolean, length_pad: number,
  *   sep_before: string, sep_after: string, with_unit: boolean, suffix: string, seq_start: number|null,
  *   seq_grow: boolean, inc_start?: number, inc_end?: number, inc_tail?: string, with_attach?: boolean,
- *   attach_head?: string, attach_tail?: string }} CustomSpec
+ *   attach_head?: string, attach_tail?: string, charset?: string }} CustomSpec
  */
+
+/** 规则进制 → 系统默认字符表（与后台 encoding.DEFAULT_CHARSETS 一致；32 进制为标准写法 0–9、A–V，2026-12-01 起） */
+export const DEFAULT_CHARSETS = {
+  10: "0123456789",
+  16: "0123456789ABCDEF",
+  32: "0123456789ABCDEFGHIJKLMNOPQRSTUV",
+  36: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+};
+/** 字符表只能是数字和大写字母（后台 encoding._CHARSET_RE） */
+const CHARSET_RE = /^[0-9A-Z]+$/;
+
+/** 实际用的字符表：空串（或没有）为该进制默认字符表。 */
+export function charsetOf(base, charset) {
+  return (charset ?? "").trim() || DEFAULT_CHARSETS[Number(base)] || DEFAULT_CHARSETS[10];
+}
+
+/** 保存用的字符表：与该进制默认字符表相同（或为空）时为空串，否则原样（去首尾空格）。 */
+export function normCharset(base, charset) {
+  const cs = (charset ?? "").trim();
+  return !cs || cs === DEFAULT_CHARSETS[Number(base)] ? "" : cs;
+}
+
+/**
+ * 字符表的问题（与后台 encoding.validate 同序）：LENGTH 字符数不等于进制 / INVALID 含数字、大写字母以外的字符 /
+ * DUPLICATE 有重复字符；空串（= 默认字符表）或合法时为空串。
+ */
+export function charsetError(base, charset) {
+  const cs = (charset ?? "").trim();
+  if (!cs) return "";
+  if (cs.length !== Number(base)) return "LENGTH";
+  if (!CHARSET_RE.test(cs)) return "INVALID";
+  if (new Set(cs).size !== cs.length) return "DUPLICATE";
+  return "";
+}
 
 export const KINDS = ["TEXT", "SEP", "PI", "BILL", "DATE", "INC", "ATTACH", "SEQ", "LEN", "UNIT"];
 /** 只能有一个的组件 */
@@ -109,7 +145,7 @@ export function newPart(kind, today = "") {
     case "PI": return withId({ kind, cut: "ALL", n: 7 });
     case "BILL": return withId({ kind, cut: "LAST", n: 7 });
     case "DATE": return withId({ kind, fmt: "YYMMDD", date: today });
-    case "SEQ": return withId({ kind, base: 10, len: 4, start: null, grow: true });
+    case "SEQ": return withId({ kind, base: 10, len: 4, charset: "", start: null, grow: true });
     case "LEN": return withId({ kind, pad: 0 });
     case "UNIT": return withId({ kind });
     case "INC": return withId({ kind, start: 0, end: 9 });
@@ -231,7 +267,8 @@ function textParts(s) {
 export function fromSpec(spec, head) {
   const s = spec || {};
   const seq = withId({
-    kind: "SEQ", base: Number(s.base) || 10, len: Number(s.seq_len) || 4, start: s.seq_start ?? null, grow: s.seq_grow ?? true,
+    kind: "SEQ", base: Number(s.base) || 10, len: Number(s.seq_len) || 4, charset: normCharset(Number(s.base) || 10, s.charset),
+    start: s.seq_start ?? null, grow: s.seq_grow ?? true,
   });
   // 识别码：前缀层（head）之后、流水之前，后面接它与流水之间的固定字符
   const inc = s.inc_end != null ? [withId({ kind: "INC", start: Number(s.inc_start) || 0, end: Number(s.inc_end) }), ...textParts(s.inc_tail)] : [];
@@ -312,6 +349,10 @@ export function toSpec(parts, ctx = {}) {
   const fullLen = prefix.length + (incPart ? incWidth(incPart) + incTail.length : 0);
   if (fullLen > PREFIX_MAX) errors.push({ code: "PREFIX_TOO_LONG", max: PREFIX_MAX });
   if (sepBefore.trim().length > SEP_MAX || sepAfter.trim().length > SEP_MAX) errors.push({ code: "SEP_TOO_LONG", max: SEP_MAX });
+  // 字符表（流水组件，空串 = 默认）：浮窗里有错不能确定，切换进制时清空，这里兜底
+  const csErr = charsetError(Number(seq.base) || 10, seq.charset);
+  if (csErr) errors.push({ code: `CHARSET_${csErr}`, base: Number(seq.base) || 10 });
+  const charset = normCharset(Number(seq.base) || 10, seq.charset);
   const lenPart = parts.find((p) => p.kind === "LEN");
   const start = Number(seq.start);
   const spec = {
@@ -329,6 +370,8 @@ export function toSpec(parts, ctx = {}) {
   };
   if (incPart) Object.assign(spec, { inc_start: Number(incPart.start) || 0, inc_end: Number(incPart.end), inc_tail: incTail });
   if (attPart) Object.assign(spec, { with_attach: true, attach_head: attachHead, attach_tail: attachTail });
+  // 自定义字符表：默认字符表时不带（请求体与原来相同）
+  if (charset) spec.charset = charset;
   return { spec, errors };
 }
 
