@@ -1699,10 +1699,13 @@ def prefix_archive(q: str | None = None, pi: str | None = None, facs: tuple[str,
         for row in db.all(f"SELECT rule_id, pi_no FROM {REG_ALL} b WHERE rule_id IN ({m})", *ids):
             picked.setdefault(row["rule_id"], set()).add(row["pi_no"])
     groups: dict[str, dict] = {}
+    live_memo: dict[str, bool] = {}
     for r in rs:
         vs = versions.get(r["id"], [])
         cur = _current_of(r, vs)
         base = _base_versions(vs)
+        # 规则下现在还有号（能否删除，与 delete 同一判断；各前缀走号池前缀索引，同一前缀只查一次）
+        rule_live = any(_live(p, live_memo) for p in sorted(_rule_prefixes(r, vs)))
         # 已选未生成的 PI 将用哪个前缀（resolve：已归属本 PI 的版本、首次归属或共用前缀时为当前版本的前缀）
         will: dict[str, set[str]] = {}
         for p in picked.get(r["id"], ()):
@@ -1768,6 +1771,8 @@ def prefix_archive(q: str | None = None, pi: str | None = None, facs: tuple[str,
                     "is_current_prefix": cur is not None and _group_key(cur) == prefix,
                     "used": any(v["used"] for v in vs if _group_key(v) == prefix),
                     "rule_used": any(v["used"] for v in vs),
+                    # 规则下现在还有号（含已转到别的 PI 的号）：有号不能删，号全删掉后可删（登记一并解除）
+                    "rule_live": rule_live,
                     "pis": sorted(claimed),
                     "selected_pis": sorted(will.get(prefix, set()) - claimed),
                     "bindings": {"pi": sorted(picked.get(r["id"], set()))},
@@ -2268,32 +2273,100 @@ def update(cu: CurrentUser, rule_id: int, name: str | None, s: SpecIn, category=
         return {"action": action, "rule": view(get_rule(r["id"]))}
 
 
+#: 登记了规则的四张登记表（第一 / 第二 SN 的 PI 默认规则与单据规则）及留痕用的名称
+_REG_TABLES = (
+    ("sn_pi_rule", "PI 默认规则"),
+    ("sn_bill_rule", "单据规则"),
+    ("sn_pi_rule2", "第二 SN PI 默认规则"),
+    ("sn_bill_rule2", "第二 SN 单据规则"),
+)
+
+
+def _rule_prefixes(r: dict, vs: list[dict]) -> set[str]:
+    """规则用过的全部前缀：规则前缀（带识别码的为前缀层文本）与各版本的完整前缀（含识别码号段、上限自动突破的版本）。"""
+    return {r["prefix"]} | {v["prefix"] for v in vs}
+
+
+def _live_prefix(prefixes: set[str]) -> str | None:
+    """这些前缀里现在还有号（号池第一 SN 或第二 SN，不论号已转到哪张 PI）的第一个；都没有号为 None。"""
+    memo: dict[str, bool] = {}
+    return next((p for p in sorted(prefixes) if _live(p, memo)), None)
+
+
+def _rule_pis(rule_id: int, vs: list[dict]) -> set[str]:
+    """跟这条规则有关的 PI：登记了它的（PI 默认规则、单据规则，第一 / 第二 SN）与版本归属的。"""
+    pis = set(db.column(f"SELECT DISTINCT pi_no FROM {REG_ALL} b WHERE rule_id = %s", rule_id))
+    return pis | {v["claimed_pi"] for v in vs if v["claimed_pi"]}
+
+
 def delete(cu: CurrentUser, rule_id: int) -> dict:
-    """只能删从没生成过号、也没指定给任何 PI（PI 绑定、物料行选定、版本归属）的规则（连同全部版本）。"""
-    with db.tx():
+    """删除规则（连同全部版本）：规则下现在没有号就能删——规则用过的各前缀（_rule_prefixes）上号池第一 SN、第二 SN
+    都没有号（不论号已转到哪张 PI），否则 RULE_IN_USE。生成过号、号又全删掉的规则也能删（版本的 used 只管改格式时
+    要不要另出一版，不管删除）；规则下已删号的存档（sn_item_deleted / sn_item_sub_deleted）不动。
+    登记了这条规则的 PI 默认规则、单据规则（第一 / 第二 SN）一并解除（同 unbind_pi：这些 PI / 单据回到没选规则，
+    须重新选规则；登记了别的规则或自定义规则的不动）。普通操作员只能删授权组织的规则，且须对受影响 PI 的全部单据的
+    生产组织都有授权（同 unbind_pi）。前缀最大号、前缀用途登记（sn_prefix_counter / sn_prefix_role）不动。
+    锁：先按事务外看到的登记与版本归属拿这些 PI 的 PI 操作锁（同 unbind_pi，与生成、选规则、删号串行；PI 正忙时报
+    PI_BUSY），事务内先拿规则各前缀的前缀锁、再锁规则行（与生成同序；同前缀别的 PI 用自定义规则生成成功时会归到
+    这条规则下），锁住后按最新已提交的数据再判断一次；其间有新的 PI 登记了这条规则时报稍后重试。"""
+    r = get_rule(rule_id)
+    check_editable(cu, r)
+    vs = _versions_of(r["id"])
+    # 先在锁外判断一次：规则下还有号时直接报，不必去拿各 PI 的操作锁
+    live = _live_prefix(_rule_prefixes(r, vs))
+    if live is not None:
+        raise biz(ErrorCode.RULE_IN_USE, rule_code=r["rule_code"], prefix=live)
+    pis = _rule_pis(r["id"], vs)
+    for p in sorted(pis):
+        _check_pi_scope(cu, p)
+    with locks.with_pi_lock(*pis), db.tx():
+        locks.hold_prefixes(_rule_prefixes(r, vs))
         r = get_rule(rule_id, lock=True)
         check_editable(cu, r)
         vs = db.all("SELECT * FROM sn_rule_version WHERE rule_id = %s FOR UPDATE", r["id"])
-        if any(v["used"] for v in vs):
-            raise biz(ErrorCode.RULE_IN_USE, rule_code=r["rule_code"])
-        pi = db.scalar(f"SELECT pi_no FROM {REG_ALL} b WHERE rule_id = %s LIMIT 1", r["id"]) or next(
-            (v["claimed_pi"] for v in vs if v["claimed_pi"]), None
-        )
-        if pi is not None:
-            raise biz(ErrorCode.RULE_ASSIGNED, rule_code=r["rule_code"], pi=pi)
+        prefixes = _rule_prefixes(r, vs)
+        locks.hold_prefixes(prefixes)
+        # 最新已提交的（本事务的一致性快照可能早于刚提交的生成、选规则）
+        with db.new_tx():
+            live = _live_prefix(prefixes)
+            now_pis = _rule_pis(r["id"], vs)
+        if live is not None:
+            raise biz(ErrorCode.RULE_IN_USE, rule_code=r["rule_code"], prefix=live)
+        if not now_pis <= pis:
+            raise biz(ErrorCode.CONFLICT_RETRY)
+        # 解除登记：按 PI 归拢留痕（PI 的审计记录里看得到这次解除）
+        gone: dict[str, list[str]] = {}
+        for table, label in _REG_TABLES:
+            rows = db.all(f"SELECT * FROM {table} WHERE rule_id = %s FOR UPDATE", r["id"])
+            if not rows:
+                continue
+            db.exec(f"DELETE FROM {table} WHERE rule_id = %s", r["id"])
+            for b in rows:
+                what = label if "bill_no" not in b else f"{label} 单据 {b['bill_no']}"
+                gone.setdefault(b["pi_no"], []).append(f"{what} {b['prefix']}")
         db.exec("DELETE FROM sn_rule_version WHERE rule_id = %s", r["id"])
         db.exec("DELETE FROM sn_rule WHERE id = %s", r["id"])
         for v in vs:
             _forget(v["id"])
         cur = next((v for v in vs if v["version"] == r["current_version"]), None)
+        claimed = sorted({v["claimed_pi"] for v in vs if v["claimed_pi"]})
         audit.record(
             cu,
             audit.entry(audit.RULE_DELETE).info(
                 f"{r['rule_code']} {r['rule_name']} "
                 f"v{r['current_version']}{' ' + describe(spec_of(cur)) if cur else ''}"
+                + (f"；版本归属 PI {util.cut(','.join(claimed), 300)}（号已全删）" if claimed else "")
+                + (f"；解除登记 PI {util.cut(','.join(sorted(gone)), 300)}" if gone else "")
             ),
         )
-        return {"id": r["id"], "rule_code": r["rule_code"]}
+        for p, xs in sorted(gone.items()):
+            audit.record(
+                cu,
+                audit.entry(audit.RULE_PI_UNBIND)
+                .pi(p)
+                .info(util.cut(f"删除规则 {r['rule_code']} 时解除登记：{'；'.join(xs)}", 1000)),
+            )
+        return {"id": r["id"], "rule_code": r["rule_code"], "unbound_pis": sorted(gone)}
 
 
 # ================================================================== 本 PI 用哪一版

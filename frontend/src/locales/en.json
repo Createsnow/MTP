@@ -1280,8 +1280,9 @@
     "resultRENAMED": "Renamed",
     "resultRECATEGORIZED": "PI changed",
     "resultUNCHANGED": "Nothing changed",
-    "deleteBlocked": "Rules that generated SNs or are assigned to a PI cannot be deleted",
+    "deleteBlocked": "This rule still has SNs (including SNs transferred to other PIs) and cannot be deleted; it can be deleted once all its SNs are deleted",
     "deleteConfirm": "Delete rule {code} and all its versions?",
+    "deleteConfirmBound": "Rule {code} is registered to or was used by PI: {pis} (it has no SNs now). Deleting it also removes those PI / bill registrations of this rule; they must choose a rule again. Delete rule {code} and all its versions?",
     "deleted": "Rule {code} deleted"
   },
   "snImport": {

@@ -91,7 +91,9 @@ def rule_inc_customers_impact(id: int, body: IncCustomersIn, cu: OperatorDep) ->
 
 
 @router.delete(
-    "/{id:int}", summary="删除：只能删从没生成过号、也没指定给任何 PI 的规则；普通操作员只能删授权组织的规则"
+    "/{id:int}",
+    summary="删除：规则下现在没有号（号全删掉的也算）即可删，登记了它的 PI / 单据一并解除登记；"
+    "普通操作员只能删授权组织的规则",
 )
 def rule_delete(id: int, cu: OperatorDep) -> dict:
     return rules.delete(cu, id)

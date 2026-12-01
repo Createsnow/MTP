@@ -19,7 +19,8 @@ def mk(w, *lines, pi=None, org=None):
 
 
 def test_rule_code_name_and_delete_checks(w, api):
-    """RULE-03、RULE-12：编码不合法、编码重复、名称为空；指定给 PI 的规则不能删，没用过、没指定的可删。"""
+    """RULE-03、RULE-12：编码不合法、编码重复、名称为空；规则下没有号即可删（指定给 PI、还没生成的也能删，
+    登记一并解除）。"""
     base = m(rule_name="x", category_value=uid("PI"), base=10, seq_len=4, with_length=False)
     assert api.post("/api/rules", {**base, "rule_code": "a b", "prefix": P()}, w.admin).code == "RULE_CODE_INVALID"
     assert api.post("/api/rules", {**base, "rule_code": "x" * 65, "prefix": P()}, w.admin).code == "RULE_CODE_INVALID"
@@ -34,8 +35,7 @@ def test_rule_code_name_and_delete_checks(w, api):
     assert r.code == "RULE_NAME_REQUIRED"
     pi = uid("PI")
     ok(w.bind_pi(pi, rid))
-    r = api.delete(f"/api/rules/{rid}", w.admin)
-    assert r.code == "RULE_ASSIGNED" and pi in r.body["message"]
+    assert ok(api.delete(f"/api/rules/{rid}", w.admin))["unbound_pis"] == [pi]
     free = w.rule(P())
     assert ok(api.delete(f"/api/rules/{free}", w.admin))["id"] == free
     assert api.delete(f"/api/rules/{free}", w.admin).code == "RULE_NOT_FOUND"

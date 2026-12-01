@@ -112,7 +112,8 @@ M = {
 "rules.resultRENAMED": ("已改名", "Renamed", "Đã đổi tên"),
 "rules.resultRECATEGORIZED": ("已改 PI", "PI changed", "Đã đổi PI"),
 "rules.resultUNCHANGED": ("没有改动", "Nothing changed", "Không có thay đổi"),
-"rules.deleteBlocked": ("生成过号或已指定给 PI 的规则不能删除", "Rules that generated SNs or are assigned to a PI cannot be deleted", "Không thể xóa quy tắc đã tạo số hoặc đã gán cho PI"),
+"rules.deleteBlocked": ("规则下还有号（含已转到别的 PI 的号），不能删除；号全删掉后可删", "This rule still has SNs (including SNs transferred to other PIs) and cannot be deleted; it can be deleted once all its SNs are deleted", "Quy tắc vẫn còn SN (kể cả SN đã chuyển sang PI khác), không thể xóa; xóa hết SN rồi mới xóa được quy tắc"),
 "rules.deleteConfirm": ("删除规则 {code} 及其全部版本？", "Delete rule {code} and all its versions?", "Xóa quy tắc {code} cùng mọi phiên bản?"),
+"rules.deleteConfirmBound": ("规则 {code} 已登记给或用于 PI：{pis}（规则下已没有号）。删除后这些 PI / 单据对这条规则的登记一并解除，须重新选规则。删除规则 {code} 及其全部版本？", "Rule {code} is registered to or was used by PI: {pis} (it has no SNs now). Deleting it also removes those PI / bill registrations of this rule; they must choose a rule again. Delete rule {code} and all its versions?", "Quy tắc {code} đã gán cho hoặc từng dùng cho PI: {pis} (hiện không còn SN). Khi xóa, đăng ký quy tắc này của các PI / chứng từ đó cũng bị gỡ, cần chọn lại quy tắc. Xóa quy tắc {code} cùng mọi phiên bản?"),
 "rules.deleted": ("规则 {code} 已删除", "Rule {code} deleted", "Đã xóa quy tắc {code}"),
 }

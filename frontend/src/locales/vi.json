@@ -1280,8 +1280,9 @@
     "resultRENAMED": "Đã đổi tên",
     "resultRECATEGORIZED": "Đã đổi PI",
     "resultUNCHANGED": "Không có thay đổi",
-    "deleteBlocked": "Không thể xóa quy tắc đã tạo số hoặc đã gán cho PI",
+    "deleteBlocked": "Quy tắc vẫn còn SN (kể cả SN đã chuyển sang PI khác), không thể xóa; xóa hết SN rồi mới xóa được quy tắc",
     "deleteConfirm": "Xóa quy tắc {code} cùng mọi phiên bản?",
+    "deleteConfirmBound": "Quy tắc {code} đã gán cho hoặc từng dùng cho PI: {pis} (hiện không còn SN). Khi xóa, đăng ký quy tắc này của các PI / chứng từ đó cũng bị gỡ, cần chọn lại quy tắc. Xóa quy tắc {code} cùng mọi phiên bản?",
     "deleted": "Đã xóa quy tắc {code}"
   },
   "snImport": {

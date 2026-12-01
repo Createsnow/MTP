@@ -1280,8 +1280,9 @@
     "resultRENAMED": "已改名",
     "resultRECATEGORIZED": "已改 PI",
     "resultUNCHANGED": "没有改动",
-    "deleteBlocked": "生成过号或已指定给 PI 的规则不能删除",
+    "deleteBlocked": "规则下还有号（含已转到别的 PI 的号），不能删除；号全删掉后可删",
     "deleteConfirm": "删除规则 {code} 及其全部版本？",
+    "deleteConfirmBound": "规则 {code} 已登记给或用于 PI：{pis}（规则下已没有号）。删除后这些 PI / 单据对这条规则的登记一并解除，须重新选规则。删除规则 {code} 及其全部版本？",
     "deleted": "规则 {code} 已删除"
   },
   "snImport": {

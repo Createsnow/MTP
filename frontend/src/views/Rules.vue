@@ -579,12 +579,17 @@ async function save() {
 
 /** 修改、删除：系统管理员不限；普通操作员只能改授权组织的规则，全局规则只能选用（后端同样校验）。 */
 const editable = (row: any) => store.isAdmin || (!!row.rule.factory_code && store.canWrite(row.rule.factory_code));
-/** 只能删从没生成过号、也没有 PI 使用（选定或已归属）的规则（后端同样校验）。 */
-const deletable = (row: any) => !row.rule_used && !row.pis.length && !row.bindings.pi.length;
+/** 规则下现在没有号（含已转到别的 PI 的号）就能删：生成过号、号又全删掉的也能删（后端同样校验）。 */
+const deletable = (row: any) => !row.rule_live;
 
 async function remove(row: any) {
   const r = row.rule;
-  await ElMessageBox.confirm(t("rules.deleteConfirm", { code: r.rule_code }), t("common.delete"), {
+  // 登记了这条规则或版本归属的 PI：删除时登记一并解除，这些 PI 须重新选规则
+  const pis = [...new Set([...(row.pis || []), ...(row.bindings?.pi || [])])].sort();
+  const msg = pis.length
+    ? t("rules.deleteConfirmBound", { code: r.rule_code, pis: pis.join("、") })
+    : t("rules.deleteConfirm", { code: r.rule_code });
+  await ElMessageBox.confirm(msg, t("common.delete"), {
     type: "warning", confirmButtonText: t("common.delete"), cancelButtonText: t("common.cancel"), confirmButtonClass: "el-button--danger",
   });
   await api.deleteRule(r.id);
