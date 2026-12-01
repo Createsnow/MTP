@@ -1339,3 +1339,57 @@ def test_transferred_imported_sns_belong_to_target(w, api, sql):
     assert _line(api, w, pi, bill, 1)["quota"] == 3
     t = _line(api, w, to_pi, to_bill, 2)
     assert (t["generated_qty"], t["quota"]) == (0, 5)
+
+
+def test_material_map_moves_import_quota(w, api, sql):
+    """物料确认对应（MAP）：导入的号占的额度与生成的号的本单生成数一样并入新行（导入记录的导入时行号改为新行）。
+    否则额度留在旧行：新行可生成多出导入的枚数（超出订单数量），旧行可生成少了这么多。之后删导入的号，额度退回新行。"""
+    from conftest import BILLS
+
+    org, pi, bill = mk(w, ("M1", 5))
+    a, b = uid("I"), uid("I")
+    ok(run(api, xlsx(rec(pi, bill, a, org), rec(pi, bill, b, org, serial="000002")), w.admin))
+    ok(w.bind_pi(pi, w.rule("Q" + uid("").replace("-", ""), with_length=False, pi=pi)))
+    w.generate(pi, bills=[bill])
+    x = _line(api, w, pi, bill, 1)
+    assert (x["generated_qty"], x["own_generated_qty"], x["quota"]) == (5, 5, 0)
+    BILLS[bill]["TreeEntity"][0]["MaterialId"] = {"Number": "M9", "Name": "x"}
+    BILLS[bill]["TreeEntity"].append(
+        {"Seq": 3, "MaterialId": {"Number": "M9", "Name": "x"}, "Qty": 5.0, "Flength": "100", "FTERM": "1"}
+    )
+    w.touch(bill)
+    w.compare()
+    al = [
+        x for x in ok(api.get(f"/api/orders/alerts?bill_no={bill}", w.admin))["items"] if x["alert_type"] == "MATERIAL"
+    ]
+    ok(api.post(f"/api/orders/alerts/{al[0]['id']}/handle", m(action="MAP", target_seq=3), w.admin))
+    old, new = _line(api, w, pi, bill, 1), _line(api, w, pi, bill, 3)
+    assert (old["generated_qty"], old["own_generated_qty"], old["quota"]) == (0, 0, 5)
+    assert (new["generated_qty"], new["own_generated_qty"], new["quota"], new["imported_qty"]) == (5, 5, 0, 2)
+    assert ok(api.get(f"/api/generate/context?pi={pi}", w.admin))["summary"]["quota"] == 5
+    assert {x["bill_seq"] for x in sql.all("SELECT bill_seq FROM sn_import_item WHERE sn IN (%s, %s)", a, b)} == {3}
+    ok(api.post("/api/generate/delete", m(pi_no=pi, start_sn=a), w.admin))
+    new = _line(api, w, pi, bill, 3)
+    assert (new["generated_qty"], new["quota"], new["imported_qty"]) == (4, 1, 1), "删后额度退回新行"
+
+
+def test_imported_sns_transferred_to_other_pi_count_as_transferred_in(w, api, sql):
+    """导入的号转单到别的 PI：目标 PI 的「转入」与生成的号一样计入（生成页列表与详情头部、分配页），
+    已生成仍按导入的 PI 计（同生成的号按流水归属 PI）；来源 PI 不算转入。"""
+    org, pi, bill = mk(w, ("M1", 3))
+    ok(run(api, xlsx(rec(pi, bill, uid("TA"), org)), w.admin))
+    w.allocate(pi)
+    _, _, to_bill = mk(w, ("M1", 5), org=org)
+    to_pi = sql.scalar("SELECT pi FROM sn_prd_mo WHERE bill_no = %s LIMIT 1", to_bill)
+    ok(api.post("/api/transfers", bill_body(pi, bill, to_bill, org, to_pi=to_pi), w.admin))
+    for p, gen, tin in ((pi, 1, 0), (to_pi, 0, 1)):
+        s = ok(api.get(f"/api/generate/context?pi={p}", w.admin))["summary"]
+        assert (s["generated_qty"], s["transferred_in"]) == (gen, tin), (p, s)
+        row = ok(api.get(f"/api/generate/pis?q={p}", w.admin))["items"][0]
+        assert (row["generated_qty"], row["transferred_in"]) == (gen, tin), (p, row)
+        assert ok(api.get(f"/api/allocation/context?pi={p}", w.admin))["summary"]["transferred_in"] == tin
+    # 同 PI 内转单不算转入
+    _, _, same = mk(w, ("M1", 5), org=org)
+    sql.exec("UPDATE sn_prd_mo SET pi = %s WHERE bill_no = %s", to_pi, same)
+    ok(api.post("/api/transfers", bill_body(to_pi, to_bill, same, org, to_pi=to_pi), w.admin))
+    assert ok(api.get(f"/api/generate/context?pi={to_pi}", w.admin))["summary"]["transferred_in"] == 1

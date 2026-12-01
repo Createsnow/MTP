@@ -28,8 +28,10 @@
 号换了物料行时已生成数、已分配数随号移动，额度不变。
 
 SN 导入的号（origin = IMPORT）与生成的号同一套转移规则（同物料编码、同附件项次、米数相符），区别只在挂靠的记法：
-号池里导入的号的单据序号始终为 0（导入功能自成一套，不进生成页的物料行，已生成数、已分配数都不计），
+号池里导入的号的单据序号始终为 0，不记在物料行计数 sn_line_count（生成页按导入记录现算：已生成、已分配按当前行号，
+额度按导入时的单据与行号，转移不退额度，见 generate.import_own），
 所在物料行记在导入记录 sn_import_item.cur_bill_seq（见 _line_of），转移时随号改到目标行；没有导入记录的不能转。
+物料确认对应（map_material）时导入时行号也并入新行（同生成的号的本单生成数）。
 目标物料行导入过号的，米数以导入的为准（只有一种值时，同生成页），对不上不能转；其余行照旧（见 _use_import_lengths）。
 """
 
@@ -1257,6 +1259,15 @@ def map_material(cu: CurrentUser, alert: dict, target_seq: int | None, note: str
         for i in range(0, len(imp_ids), 1000):
             part = imp_ids[i : i + 1000]
             db.exec(f"UPDATE sn_import_item SET cur_bill_seq = %s WHERE id IN ({marks(len(part))})", target_seq, *part)
+        # 导入的号占的额度（按导入记录的单据、导入时行号，见 generate.import_own）与下面生成的号的本单生成数一样
+        # 并入新行：导入到旧行、没删除的导入记录（含已转到别的单据的）的导入时行号改为新行。否则额度仍记在旧行上，
+        # 新行可生成多出导入的枚数（超出订单数量），旧行（物料已变）可生成少了这么多；米数、产品单位同样随之到新行
+        db.exec(
+            "UPDATE sn_import_item SET bill_seq = %s WHERE bill_no = %s AND bill_seq = %s AND deleted_at IS NULL",
+            target_seq,
+            bill,
+            old,
+        )
         oc = db.one("SELECT * FROM sn_line_count WHERE bill_no = %s AND seq = %s FOR UPDATE", bill, old)
         if oc is not None:
             db.exec(

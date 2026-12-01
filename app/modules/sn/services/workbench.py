@@ -120,6 +120,22 @@ def item_stats(pis: list[str], facs: tuple[str, ...] | None = None, gen_only: bo
         out[r["pi_no"]] = {
             k: int(r[k] or 0) for k in ("pending", "allocated", "transferred_in", "unbatched", "suspended")
         }
+    if not gen_only:
+        # 转入（与生成的号同一口径：现在挂在本 PI、流水归属别的 PI 的号）：SN 导入的号号池里流水归属 PI 为空串，
+        # 按导入记录的 PI（即流水归属 PI，推送的 serialPi）比，转单 / 转组织到别的 PI 的导入号同样算目标 PI 的转入。
+        # 只取号池里流水归属 PI 为空串的号（ix_item_claim 索引内过滤），再按主键连导入记录
+        isql2, iargs2 = factories.item_scope_sql(facs, "i.")
+        for r in db.all(
+            "SELECT i.pi_no, COUNT(*) n FROM sn_item i JOIN sn_import_item s ON s.id = i.seq_dec "
+            f"WHERE i.pi_no IN ({ph}) AND i.seq_pi_no = '' AND i.origin = 'IMPORT' AND s.pi_no <> i.pi_no{isql2} "
+            "GROUP BY i.pi_no",
+            *pis,
+            *iargs2,
+        ):
+            d = out.setdefault(
+                r["pi_no"], {k: 0 for k in ("pending", "allocated", "transferred_in", "unbatched", "suspended")}
+            )
+            d["transferred_in"] += int(r["n"])
     for r in db.all(
         "SELECT pi_no, COUNT(*) n FROM sn_delivery_batch WHERE batch_type <> 'TRANSFER_OUT' AND pi_no IN (" + ph + ") "
         "AND (result = 'FAILED' OR (result = 'UNCONFIRMED' AND push_state = 'EXHAUSTED'))" + fsql + " GROUP BY pi_no",
