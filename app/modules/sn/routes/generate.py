@@ -137,9 +137,13 @@ def gen_delete(body: DeleteIn, cu: OperatorDep) -> dict:
     return deletion.delete(cu, body.pi_no, body.bills, lines, body.start_sn, body.end_sn, body.reason)
 
 
-@router.get("/deleted", summary="删号记录（新的在前）：删除单号、枚数、起止号、单据、原因、操作人与时间")
+@router.get(
+    "/deleted",
+    summary="删号记录（新的在前）：删除单号、枚数、起止号、单据、原因、操作人与时间；"
+    "管理员、普通操作员只看授权组织的号（待分配的按所在单据的组织）",
+)
 def gen_deleted(cu: OperatorDep, pi: str | None = None) -> list:
-    return deletion.deleted(pi)
+    return deletion.deleted(pi, facs=cu.read_factories(None))
 
 
 @router.post(

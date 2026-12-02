@@ -73,6 +73,9 @@ from app.platform import audit, locks
 #: 单个文件上限
 MAX_MB = 20
 MAX_BYTES = MAX_MB * 1024 * 1024
+#: xlsx（zip）解压后的总大小上限：5 万行 × 15 列的正常文件解压后不到 100 MB；防止很小的压缩包解压出几个 GB
+#: 的表格 XML（逐行读的 CPU 时间、整段占着工作线程）
+MAX_INFLATED_BYTES = 256 * 1024 * 1024
 #: 单次最多导入的数据行
 MAX_ROWS = 50_000
 #: 检查结果里最多列出的问题行（合计照常给全）
@@ -374,6 +377,18 @@ def _cell(cells: list, i: int) -> str:
     return _text(cells[i]) if i < len(cells) else ""
 
 
+def _check_inflated(content: bytes) -> None:
+    """按 zip 目录里登记的解压后大小合计挡住异常文件（不解压）；不是 zip 的交给 load_workbook 报格式不对。
+    登记的大小即使造小了也挡得住：zipfile 解压每个成员最多只输出登记的大小。"""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as z:
+            total = sum(i.file_size for i in z.infolist())
+    except (zipfile.BadZipFile, ValueError, OSError):
+        return
+    if total > MAX_INFLATED_BYTES:
+        raise biz(ErrorCode.IMPORT_FILE_INVALID)
+
+
 def parse(content: bytes) -> list[Row]:
     """读 xlsx 第一张表：首个非空行为表头（按列名认列，见 _check_header），之后按认出的列读数据；返回数据行。
     表头没有的选填列按空处理；认不出的列不读；认得的列都为空的行跳过（只在其他列有内容的行也跳过）。"""
@@ -381,6 +396,7 @@ def parse(content: bytes) -> list[Row]:
         raise biz(ErrorCode.IMPORT_EMPTY)
     if len(content) > MAX_BYTES:
         raise biz(ErrorCode.IMPORT_FILE_TOO_LARGE, max=MAX_MB)
+    _check_inflated(content)
     try:
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
     except (zipfile.BadZipFile, KeyError, ValueError, OSError, TypeError):

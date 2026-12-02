@@ -516,3 +516,20 @@ def test_preview_before_tail_delete_shifts_down(w, api, sql):
     j = ok(api.post("/api/generate/run", m(token=pv["token"]), w.admin))
     assert (j["status"], j["shifted"], j["start_seq_dec"], j["end_seq_dec"]) == ("SUCCESS", True, 7, 8)
     assert (gaps(w, pi), prefix_last(sql, pi)) == ([], 8)
+
+
+def test_deleted_records_scoped_to_authorized_orgs(w, api):
+    """删号记录按授权范围：普通操作员只看到授权组织的号（待分配的按所在单据的组织），别的组织的删除单不列出。"""
+    org_a, pi, bill_a = mk(w, ("M1", 2))
+    org_b = w.org(uid("O")[:10])
+    bill_b = uid("MO")
+    w.order(bill_b, org_b, "C1", pi, ("M1", 3))
+    ok(w.bind_pi(pi, w.rule(P(), with_length=False)))
+    w.generate(pi)
+    w.allocate(pi, bills=[bill_b])
+    ra = ok(w.delete(pi, bills=[bill_a]))
+    rb = ok(w.delete(pi, bills=[bill_b]))
+    url = f"/api/generate/deleted?pi={pi}"
+    assert {x["del_no"] for x in ok(api.get(url, w.admin)).body} == {ra["del_no"], rb["del_no"]}
+    op = w.user(uid("OP")[:20], "operator", None, [org_a])
+    assert [(x["del_no"], x["bills"]) for x in ok(api.get(url, op)).body] == [(ra["del_no"], [bill_a])]

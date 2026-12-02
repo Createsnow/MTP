@@ -1414,3 +1414,24 @@ def test_import_32_serial_uses_standard_charset(w, api, sql):
     ok(run(api, xlsx(*rows), w.admin))
     got = [x["serial_text"] for x in sql.all("SELECT serial_text FROM sn_import_item WHERE pi_no = %s ORDER BY id", pi)]
     assert got == ["00DJ", "00M0", "00DJ"]
+
+
+def test_rejects_file_that_inflates_too_large(w, api, monkeypatch):
+    """压缩包很小、解压后超过上限的文件（压缩炸弹）不解压，按文件不合法拒绝；正常大小的文件照常检查。"""
+    import zipfile
+
+    from app.modules.sn.services import sn_import
+
+    org, pi, bill = mk(w, ("M1", 1))
+    normal = xlsx(rec(pi, bill, uid("SZ"), org))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z, zipfile.ZipFile(io.BytesIO(normal)) as src:
+        for info in src.infolist():
+            z.writestr(info.filename, src.read(info.filename))
+        z.writestr("xl/media/pad.bin", b"\0" * (2 * 1024 * 1024))
+    bomb = buf.getvalue()
+    assert len(bomb) < 64 * 1024, "压缩后很小"
+    monkeypatch.setattr(sn_import, "MAX_INFLATED_BYTES", 1024 * 1024)
+    assert check(api, bomb, w.admin).code == "IMPORT_FILE_INVALID"
+    r = ok(check(api, normal, w.admin))
+    assert (r["total"], r["ok"]) == (1, 1), str(r)

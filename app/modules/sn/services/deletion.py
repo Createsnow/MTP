@@ -37,6 +37,7 @@ from app.core.errors import ErrorCode, biz
 from app.core.security import CurrentUser
 from app.db.session import db, marks
 from app.modules.order.services import changes, orders
+from app.modules.org.services import factories
 from app.modules.sn.services import bill_stats, delivery, generate, registry, rules
 from app.platform import audit, locks
 
@@ -560,14 +561,19 @@ def _execute(
     }
 
 
-def deleted(pi_in: str | None, limit: int = 200) -> list[dict]:
-    """删号记录（新的在前）：每次删除一行，删除单号、枚数、起止号、原因、操作人与时间。"""
+def deleted(pi_in: str | None, limit: int = 200, facs: tuple[str, ...] | None = None) -> list[dict]:
+    """删号记录（新的在前）：每次删除一行，删除单号、枚数、起止号、原因、操作人与时间。
+    facs = 授权范围（None = 全部，系统管理员）：只算范围内的号（删除时号上的组织；待分配的按所在单据的组织，
+    与 SN 查询同一口径），范围内一枚都没有的删除单不列出。"""
     pi = util.trim(pi_in)
+    fsql, fargs = factories.item_scope_sql(facs)
     rows = db.all(
         f"SELECT del_no, {util.sn_min()} start_sn, {util.sn_max()} end_sn, COUNT(*) qty, MIN(deleted_by) deleted_by, "
         "MIN(deleted_at) deleted_at, MIN(reason) reason, GROUP_CONCAT(DISTINCT bill_no ORDER BY bill_no) bills "
-        "FROM sn_item_deleted WHERE pi_no = %s GROUP BY del_no ORDER BY MIN(deleted_at) DESC, del_no DESC LIMIT %s",
+        f"FROM sn_item_deleted WHERE pi_no = %s{fsql} "
+        "GROUP BY del_no ORDER BY MIN(deleted_at) DESC, del_no DESC LIMIT %s",
         pi,
+        *fargs,
         min(max(limit, 1), 500),
     )
     return [
