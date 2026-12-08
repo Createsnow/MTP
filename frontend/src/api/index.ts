@@ -183,6 +183,11 @@ export const api = {
   registerCreate: (data: Q) => post("/report/register", data),
   registerUpdate: (id: number, data: Q) => put(`/report/register/${id}`, data),
   registerDelete: (id: number) => post(`/report/register/${id}/delete`),
+  /** 数据列（内置列 + 新增列，按页面顺序）；新增、修改、删除列只有系统管理员、管理员 */
+  registerColumns: () => get("/report/register/columns"),
+  registerColCreate: (data: Q) => post("/report/register/columns", data),
+  registerColUpdate: (id: number, data: Q) => put(`/report/register/columns/${id}`, data),
+  registerColDelete: (id: number) => post(`/report/register/columns/${id}/delete`),
   /** xlsx 直接作请求体（与 SN 导入相同） */
   registerImport: (file: Blob, file_name: string) =>
     http.post<any, any>("/report/register/import", file, {

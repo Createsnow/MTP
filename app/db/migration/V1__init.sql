@@ -957,10 +957,12 @@ CREATE TABLE sn_audit_archive (
 
 -- 报表中心 · 登记表（模块 report，2026-12-08）：各工厂手工登记的电子档订单，所有生产组织、所有页面账户都可查看和维护，
 -- 不按授权组织过滤，与号池、MES 接口无关。文字列原样保存；交期、发品质、品质OK、跟单是日期时存 yyyy-MM-dd，
--- 也可写「取消」「待定」等文字。每行记创建人 / 时间与最后修改人 / 时间（时间按 UTC），ver 用于防止两人同时修改互相覆盖
+-- 也可写「取消」「待定」等文字。每行记创建人 / 时间与最后修改人 / 时间（时间按 UTC），ver 用于防止两人同时修改互相覆盖。
+-- 2026-12-08 补充：年度 year_no（可空，可排序）；页面新增的列（rpt_register_col）的值存 ext（JSON，键为 c<列 id>）
 CREATE TABLE rpt_register (
   id            BIGINT        NOT NULL AUTO_INCREMENT,
   order_text    VARCHAR(500)  NOT NULL COMMENT '订单（客户 PO、PI、合同号等，原样）',
+  year_no       SMALLINT      NULL COMMENT '年度（如 2026，可空）',
   label_text    VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '打标贴日期（周次、SN / 标签号段等，原样）',
   line_text     VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '线别 / 楼层',
   description   VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '描述',
@@ -969,6 +971,7 @@ CREATE TABLE rpt_register (
   qc_ok_text    VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '品质OK（品质检 OK 未发跟单）',
   follow_text   VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '跟单（发跟单日期）',
   remark        VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '备注（负责人等）',
+  ext           JSON          NULL COMMENT '新增列的值：{"c<列 id>": "文字"}，只存非空值',
   ver           INT           NOT NULL DEFAULT 1 COMMENT '修改版本：每改一次加 1，保存时须与读到的一致',
   created_by    VARCHAR(32)   NOT NULL COMMENT '创建人工号',
   created_name  VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '创建人姓名',
@@ -978,5 +981,24 @@ CREATE TABLE rpt_register (
   updated_at    DATETIME      NULL,
   PRIMARY KEY (id),
   KEY ix_rpt_register_created (created_at),
-  KEY ix_rpt_register_updated (updated_at)
+  KEY ix_rpt_register_updated (updated_at),
+  KEY ix_rpt_register_year (year_no)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登记表';
+
+-- 报表中心 · 登记表的新增列（模块 report，2026-12-08）：页面「列设置」里新增的文字列，插在指定列之后。
+-- 列顺序是一条链：每列记它紧跟在哪一列后面（after_key = 内置列的字段名或 c<id>），一列后面最多跟一列新增列；
+-- 插入、移动、删除时把原来跟在后面的列接上（在命名锁内改，见 services/register.py）。值存 rpt_register.ext
+CREATE TABLE rpt_register_col (
+  id            BIGINT        NOT NULL AUTO_INCREMENT,
+  label         VARCHAR(32)   NOT NULL COMMENT '列名（导入时按它认列，不与内置列名重复）',
+  after_key     VARCHAR(32)   NOT NULL COMMENT '紧跟在哪一列后面：内置列字段名（如 order_text）或 c<id>',
+  ver           INT           NOT NULL DEFAULT 1,
+  created_by    VARCHAR(32)   NOT NULL,
+  created_name  VARCHAR(64)   NOT NULL DEFAULT '',
+  created_at    DATETIME      NOT NULL,
+  updated_by    VARCHAR(32)   NULL,
+  updated_name  VARCHAR(64)   NULL,
+  updated_at    DATETIME      NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_rpt_register_col_label (label)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登记表新增列';

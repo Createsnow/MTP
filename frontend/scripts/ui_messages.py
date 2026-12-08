@@ -248,6 +248,9 @@ M = {
 "actions.REPORT_REGISTER_UPDATE": ("登记表修改", "Register: edit", "Sổ đăng ký: sửa"),
 "actions.REPORT_REGISTER_DELETE": ("登记表删除", "Register: delete", "Sổ đăng ký: xóa"),
 "actions.REPORT_REGISTER_IMPORT": ("登记表导入", "Register: import", "Sổ đăng ký: nhập"),
+"actions.REPORT_REGISTER_COL_CREATE": ("登记表新增列", "Register: add column", "Sổ đăng ký: thêm cột"),
+"actions.REPORT_REGISTER_COL_UPDATE": ("登记表修改列", "Register: edit column", "Sổ đăng ký: sửa cột"),
+"actions.REPORT_REGISTER_COL_DELETE": ("登记表删除列", "Register: delete column", "Sổ đăng ký: xóa cột"),
 "actions.OTHER": ("其他", "Other", "Khác"),
 # ---------------- login / password ----------------
 "login.title": ("登录", "Sign in", "Đăng nhập"),

@@ -6,14 +6,22 @@
 - 新增、修改、删除、导入各留一条操作痕迹（删除的痕迹里记被删行的内容）。
 - 导入：xlsx 第一张表，按列名认列（与原手工登记表、本页导出的列相同，顺序不限，其他列不读）；
   「订单」为空的行跳过；日期单元格写成 yyyy-MM-dd。导入的行一律追加，创建人为导入人。
+- 年度（year_no，2026-12-08）：可空的整数列，排在「订单」之后；新增时页面默认填当年，导入认「年度 / 年份」列。
+- 新增列（2026-12-08）：页面「列设置」里新增的文字列（表 rpt_register_col），插在指定列之后，值存 rpt_register.ext；
+  只有系统管理员、管理员可以新增、修改（改名 / 移动）、删除列，删除列同时清除所有行在该列的值（留操作痕迹）。
+  列顺序是一条链（每列记紧跟在哪一列后面），插入、移动、删除在命名锁内把前后接上。导入、导出都带新增列（按列名认列）。
+- 排序（2026-12-08）：列表与导出按 sort（序号、订单、年度、线别/楼层、交期、发品质、品质OK、跟单、创建时间、修改时间、
+  任一新增列）+ dir（asc / desc）排序，空值一律排在最后，同值按序号倒序；不传为序号倒序（新登记的在前）。
 """
 
 from __future__ import annotations
 
 import io
+import json
 import re
 import zipfile
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
@@ -23,7 +31,7 @@ from app.core import utils as util
 from app.core.errors import ErrorCode, biz
 from app.core.security import CurrentUser
 from app.db.session import db
-from app.platform import audit, files
+from app.platform import audit, files, locks
 
 #: 文字列：字段 → (中文列名, 最大长度)。顺序即页面、导出的列顺序
 FIELDS: dict[str, tuple[str, int]] = {
@@ -39,9 +47,18 @@ FIELDS: dict[str, tuple[str, int]] = {
 }
 #: 日期列：导入时日期单元格（含 Excel 日期序号）写成 yyyy-MM-dd
 DATE_FIELDS = ("due_text", "qc_sent_text", "qc_ok_text", "follow_text")
+#: 年度：可空整数（排在订单之后）
+YEAR_KEY = "year_no"
+YEAR_LABEL = "年度"
+YEAR_MIN, YEAR_MAX = 1900, 2100
+#: 内置的数据列（不含序号与创建 / 修改人、时间）：显示、导出的默认顺序；新增列插在它们之间
+BUILTIN_ORDER = ("order_text", YEAR_KEY, *(k for k in FIELDS if k != "order_text"))
+BUILTIN_LABELS: dict[str, str] = {k: (YEAR_LABEL if k == YEAR_KEY else FIELDS[k][0]) for k in BUILTIN_ORDER}
 ROW_FIELDS = (
     "id",
-    *FIELDS,
+    "order_text",
+    YEAR_KEY,
+    *(k for k in FIELDS if k != "order_text"),
     "ver",
     "created_by",
     "created_name",
@@ -66,6 +83,30 @@ _HEADER_ALIASES: dict[str, str] = {
     "跟单": "follow_text",
     "备注": "remark",
     "负责人": "remark",
+    "年度": YEAR_KEY,
+    "年份": YEAR_KEY,
+}
+#: 导出里内置的其他列名（新增列不能与它们重名）
+_SYSTEM_HEADERS = ("序号", "创建人", "创建时间", "修改人", "修改时间")
+
+#: 新增列：键 c<id>；最多 MAX_COLS 列；列名最长 LABEL_MAX 字；值最长 EXT_MAX 字
+COL_KEY = re.compile(r"^c([1-9]\d{0,17})$")
+MAX_COLS = 20
+LABEL_MAX = 32
+EXT_MAX = 500
+
+#: 可排序的内置列 → 排序方式：text 文字（空串排最后）、null 可空（空排最后）、time 创建时间、id 序号
+SORTABLE: dict[str, str] = {
+    "id": "id",
+    "order_text": "text",
+    YEAR_KEY: "null",
+    "line_text": "text",
+    "due_text": "text",
+    "qc_sent_text": "text",
+    "qc_ok_text": "text",
+    "follow_text": "text",
+    "created_at": "time",
+    "updated_at": "null",
 }
 _NOTE_HEADER = re.compile(r"^[（(]注")
 
@@ -93,6 +134,9 @@ class Filter:
     date_to: date | None = None
     #: 日期筛选按账户的显示时区（分钟），换算成 UTC 区间
     tz_offset_min: int = util.DEFAULT_TZ_OFFSET_MIN
+    #: 排序列（SORTABLE 的键或新增列 c<id>），不传为序号；dir 为 asc / desc，不传为 desc
+    sort: str | None = None
+    dir: str | None = None
 
 
 def tz_offset(cu: CurrentUser) -> int:
@@ -131,25 +175,68 @@ def _where(f: Filter) -> tuple[str, list]:
     return sql, args
 
 
+def _ext_path(key: str) -> str:
+    return f'$."{key}"'
+
+
+def _order(f: Filter) -> tuple[str, list, bool]:
+    """ORDER BY 子句、参数，以及是否为默认顺序（序号倒序，导出可按序号翻页）。空值一律排最后，同值按序号倒序。"""
+    key = util.trim(f.sort) or "id"
+    d = (util.trim(f.dir) or "desc").lower()
+    if d not in ("asc", "desc"):
+        raise biz(ErrorCode.REPORT_REGISTER_SORT, sort=f"{key} {d}")
+    d = d.upper()
+    kind = SORTABLE.get(key)
+    if kind == "id":
+        return f" ORDER BY id {d}", [], d == "DESC"
+    if kind == "text":
+        return f" ORDER BY ({key} = '') ASC, {key} {d}, id DESC", [], False
+    if kind == "null":
+        return f" ORDER BY ({key} IS NULL) ASC, {key} {d}, id DESC", [], False
+    if kind == "time":
+        return f" ORDER BY {key} {d}, id {d}", [], False
+    if COL_KEY.match(key):
+        # 列已删除时全为空，等同按序号倒序；按文字排序规则（与内置文字列相同），不区分大小写
+        expr = "JSON_UNQUOTE(JSON_EXTRACT(ext, %s)) COLLATE utf8mb4_0900_ai_ci"
+        p = _ext_path(key)
+        return f" ORDER BY ({expr} IS NULL) ASC, {expr} {d}, id DESC", [p, p], False
+    raise biz(ErrorCode.REPORT_REGISTER_SORT, sort=key)
+
+
+def _ext(r: dict) -> dict[str, str]:
+    v = r.get("ext")
+    if not v:
+        return {}
+    if isinstance(v, (bytes, str)):
+        v = json.loads(v)
+    return {k: str(x) for k, x in v.items()} if isinstance(v, dict) else {}
+
+
 def _json(r: dict) -> dict:
-    return util.jrow(r, ROW_FIELDS)
+    out = util.jrow(r, ROW_FIELDS)
+    out["ext"] = _ext(r)
+    return out
 
 
 def list_rows(f: Filter, page: util.Page) -> dict:
-    """新登记的在前（id 倒序）。"""
+    """默认新登记的在前（id 倒序）；可按 sort / dir 排序。"""
     sql, args = _where(f)
+    osql, oargs, _ = _order(f)
     total = int(db.scalar(f"SELECT COUNT(*) FROM rpt_register{sql}", *args) or 0)
-    rows = db.all(f"SELECT * FROM rpt_register{sql} ORDER BY id DESC LIMIT %s, %s", *args, page.offset, page.size)
+    rows = db.all(f"SELECT * FROM rpt_register{sql}{osql} LIMIT %s, %s", *args, *oargs, page.offset, page.size)
     return util.page_result([_json(r) for r in rows], total, page)
 
 
 def export_check(f: Filter) -> dict:
     sql, args = _where(f)
+    _order(f)
     n = int(db.scalar(f"SELECT COUNT(*) FROM rpt_register{sql}", *args) or 0)
     return {"limit": EXPORT_MAX, "truncated": n > EXPORT_MAX, "rows": min(n, EXPORT_MAX)}
 
 
-EXPORT_HEADERS = ["序号", *(v[0] for v in FIELDS.values()), "创建人", "创建时间", "修改人", "修改时间"]
+def export_headers(cols: list[dict]) -> list[str]:
+    """序号、数据列（内置列与新增列按页面顺序）、创建人 / 时间、修改人 / 时间。"""
+    return ["序号", *(c["label"] for c in cols), "创建人", "创建时间", "修改人", "修改时间"]
 
 
 def _when(v: datetime | None, off: int) -> str | None:
@@ -160,21 +247,44 @@ def _who(no: str | None, name: str | None) -> str:
     return " ".join(x for x in (no, name) if x)
 
 
-def _export_rows(f: Filter) -> Iterator[list]:
+def _cell(r: dict, ext: dict[str, str], key: str) -> object:
+    if key in FIELDS or key == YEAR_KEY:
+        return r[key]
+    return ext.get(key, "")
+
+
+def _pages(f: Filter) -> Iterator[list[dict]]:
+    """按页面的排序分页读：默认顺序按序号翻页，其他排序按偏移翻页（每页 2000 行）。"""
     sql, args = _where(f)
-    last, left = 2**63 - 1, EXPORT_MAX
-    while left > 0:
-        page = db.all(f"SELECT * FROM rpt_register{sql} AND id < %s ORDER BY id DESC LIMIT 2000", *args, last)
+    osql, oargs, by_id = _order(f)
+    if by_id:
+        last = 2**63 - 1
+        while True:
+            page = db.all(f"SELECT * FROM rpt_register{sql} AND id < %s ORDER BY id DESC LIMIT 2000", *args, last)
+            if not page:
+                return
+            last = page[-1]["id"]
+            yield page
+    offset = 0
+    while True:
+        page = db.all(f"SELECT * FROM rpt_register{sql}{osql} LIMIT %s, 2000", *args, *oargs, offset)
         if not page:
             return
+        offset += len(page)
+        yield page
+
+
+def _export_rows(f: Filter, cols: list[dict]) -> Iterator[list]:
+    left = EXPORT_MAX
+    for page in _pages(f):
         for r in page:
             if left <= 0:
                 return
             left -= 1
-            last = r["id"]
+            ext = _ext(r)
             yield [
                 r["id"],
-                *(r[k] for k in FIELDS),
+                *(_cell(r, ext, c["key"]) for c in cols),
                 _who(r["created_by"], r["created_name"]),
                 _when(r["created_at"], f.tz_offset_min),
                 _who(r["updated_by"], r["updated_name"]),
@@ -183,15 +293,266 @@ def _export_rows(f: Filter) -> Iterator[list]:
 
 
 def export(f: Filter) -> Iterator[bytes]:
-    """导出（列与导入认的列名相同，导出的文件可再导入；时间按账户时区）。最多 20 万行。"""
-    return files.xlsx_bytes("登记表", EXPORT_HEADERS, _export_rows(f))
+    """导出（列与导入认的列名相同，导出的文件可再导入；列顺序、行顺序与页面相同；时间按账户时区）。最多 20 万行。"""
+    _order(f)
+    cols = layout()
+    return files.xlsx_bytes("登记表", export_headers(cols), _export_rows(f, cols))
+
+
+# ================================================================== 列（内置列 + 新增列）
+
+
+def _col_rows() -> list[dict]:
+    return db.all("SELECT * FROM rpt_register_col ORDER BY id")
+
+
+def _col_json(r: dict) -> dict:
+    return {
+        "key": f"c{r['id']}",
+        "id": r["id"],
+        "label": r["label"],
+        "builtin": False,
+        "sortable": True,
+        "after_key": r["after_key"],
+        "ver": r["ver"],
+    }
+
+
+def layout(rows: list[dict] | None = None) -> list[dict]:
+    """数据列的显示顺序：内置列按 BUILTIN_ORDER，每列后面接上跟在它后面的新增列（链）。
+    链断了的新增列（不应出现）排到最后，不丢。"""
+    rows = _col_rows() if rows is None else rows
+    child: dict[str, dict] = {}
+    for r in rows:
+        child.setdefault(r["after_key"], r)
+    out: list[dict] = []
+    seen: set[int] = set()
+
+    def walk(key: str) -> None:
+        r = child.get(key)
+        while r is not None and r["id"] not in seen:
+            seen.add(r["id"])
+            out.append(_col_json(r))
+            r = child.get(f"c{r['id']}")
+
+    for k in BUILTIN_ORDER:
+        out.append({"key": k, "label": BUILTIN_LABELS[k], "builtin": True, "sortable": k in SORTABLE})
+        walk(k)
+    for r in rows:
+        if r["id"] not in seen:
+            seen.add(r["id"])
+            out.append(_col_json(r))
+            walk(f"c{r['id']}")
+    return out
+
+
+def columns() -> dict:
+    """数据列（按显示顺序）与新增列的上限；序号、创建 / 修改人与时间固定在两头，不在这里。"""
+    return {"items": layout(), "max": MAX_COLS, "label_max": LABEL_MAX}
+
+
+def _custom(cols: list[dict]) -> list[dict]:
+    return [c for c in cols if not c["builtin"]]
+
+
+@contextmanager
+def _col_lock() -> Iterator[None]:
+    """新增、移动、删除列串行（同一时刻只改一处链），最多等 10 秒。"""
+    h = locks.try_acquire("rpt_col", ["register"], 10)
+    if h is None:
+        raise biz(ErrorCode.CONFLICT_RETRY)
+    try:
+        yield
+    finally:
+        h.release()
+
+
+def _norm(label: str) -> str:
+    return _header_key(label).casefold()
+
+
+def _label(v: object) -> str:
+    s = util.trim(v if isinstance(v, str) else None)
+    if not s or len(s) > LABEL_MAX or "*" in s or "＊" in s or _NOTE_HEADER.match(_header_key(s)):
+        raise biz(ErrorCode.REPORT_REGISTER_COL_LABEL, max=LABEL_MAX)
+    return s
+
+
+def _check_label(label: str, rows: list[dict], self_id: int | None) -> None:
+    """不与内置列名（含导入认的别名）、导出的固定列名、其他新增列重名（比较时去掉空白、不分大小写）。"""
+    k = _norm(label)
+    taken = {_norm(x) for x in (*_HEADER_ALIASES, *_SYSTEM_HEADERS, *BUILTIN_LABELS.values())}
+    taken |= {_norm(r["label"]) for r in rows if r["id"] != self_id}
+    if not k or k in taken:
+        raise biz(ErrorCode.REPORT_REGISTER_COL_DUPLICATE, label=label)
+
+
+def _check_after(after: str, rows: list[dict], self_id: int | None) -> None:
+    ok = after in BUILTIN_ORDER or any(f"c{r['id']}" == after and r["id"] != self_id for r in rows)
+    if not ok:
+        raise biz(ErrorCode.REPORT_REGISTER_COL_AFTER)
+
+
+def _col_pos(after: str, rows: list[dict]) -> str:
+    """痕迹里写的位置：「在 X 之后」。"""
+    if after in BUILTIN_LABELS:
+        return BUILTIN_LABELS[after]
+    return next((r["label"] for r in rows if f"c{r['id']}" == after), after)
+
+
+def create_col(cu: CurrentUser, body: dict) -> dict:
+    """新增一列，插在 after_key 之后：原来紧跟在 after_key 后面的新增列改为跟在新列后面。"""
+    label = _label(body.get("label"))
+    after = util.trim(body.get("after_key") if isinstance(body.get("after_key"), str) else None)
+    with _col_lock(), db.tx():
+        rows = _col_rows()
+        if len(rows) >= MAX_COLS:
+            raise biz(ErrorCode.REPORT_REGISTER_COL_TOO_MANY, max=MAX_COLS)
+        _check_label(label, rows, None)
+        _check_after(after, rows, None)
+        new_id = db.insert(
+            "INSERT INTO rpt_register_col(label, after_key, ver, created_by, created_name, created_at) "
+            "VALUES (%s, %s, 1, %s, %s, %s)",
+            label,
+            after,
+            cu.emp_no,
+            util.cut(cu.name or "", 64),
+            util.now(),
+        )
+        db.exec(
+            "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 WHERE after_key = %s AND id <> %s",
+            f"c{new_id}",
+            after,
+            new_id,
+        )
+        audit.record(
+            cu,
+            audit.entry(audit.REPORT_REGISTER_COL_CREATE)
+            .request(f"c{new_id}")
+            .info(f"新增列「{label}」，插在「{_col_pos(after, rows)}」之后"),
+        )
+    return columns()
+
+
+def update_col(cu: CurrentUser, col_id: int, body: dict) -> dict:
+    """改列名、移动位置（插到 after_key 之后）：带读到的 ver。移动时原来跟在本列后面的列接到本列原来的位置上。"""
+    label = _label(body.get("label"))
+    after = util.trim(body.get("after_key") if isinstance(body.get("after_key"), str) else None)
+    ver = body.get("ver")
+    key = f"c{col_id}"
+    with _col_lock(), db.tx():
+        rows = _col_rows()
+        old = next((r for r in rows if r["id"] == col_id), None)
+        if old is None:
+            raise biz(ErrorCode.REPORT_REGISTER_COL_NOT_FOUND)
+        if ver is None or str(ver) != str(old["ver"]):
+            raise biz(ErrorCode.REPORT_REGISTER_COL_CHANGED)
+        _check_label(label, rows, col_id)
+        _check_after(after, rows, col_id)
+        changed = []
+        if label != old["label"]:
+            changed.append(f"列名：{old['label']} → {label}")
+        if after != old["after_key"]:
+            changed.append(f"位置：在「{_col_pos(old['after_key'], rows)}」之后 → 在「{_col_pos(after, rows)}」之后")
+            # 先摘下：跟在本列后面的列接到本列原来的前一列；再插入：新位置后面原来的列接到本列后面
+            db.exec(
+                "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 WHERE after_key = %s",
+                old["after_key"],
+                key,
+            )
+            db.exec(
+                "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 WHERE after_key = %s AND id <> %s",
+                key,
+                after,
+                col_id,
+            )
+        if changed:
+            db.exec(
+                "UPDATE rpt_register_col SET label = %s, after_key = %s, ver = ver + 1, updated_by = %s, "
+                "updated_name = %s, updated_at = %s WHERE id = %s",
+                label,
+                after,
+                cu.emp_no,
+                util.cut(cu.name or "", 64),
+                util.now(),
+                col_id,
+            )
+            audit.record(cu, audit.entry(audit.REPORT_REGISTER_COL_UPDATE).request(key).info("；".join(changed)))
+    return columns()
+
+
+def delete_col(cu: CurrentUser, col_id: int) -> dict:
+    """删除一列：所有行在该列的值一并清除（不能恢复，痕迹里记清除了多少行）；跟在后面的列接上。"""
+    key = f"c{col_id}"
+    with _col_lock(), db.tx():
+        rows = _col_rows()
+        old = next((r for r in rows if r["id"] == col_id), None)
+        if old is None:
+            raise biz(ErrorCode.REPORT_REGISTER_COL_NOT_FOUND)
+        p = _ext_path(key)
+        n = db.exec(
+            "UPDATE rpt_register SET ext = NULLIF(JSON_REMOVE(ext, %s), JSON_OBJECT()) "
+            "WHERE ext IS NOT NULL AND JSON_CONTAINS_PATH(ext, 'one', %s)",
+            p,
+            p,
+        )
+        db.exec(
+            "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 WHERE after_key = %s",
+            old["after_key"],
+            key,
+        )
+        db.exec("DELETE FROM rpt_register_col WHERE id = %s", col_id)
+        audit.record(
+            cu,
+            audit.entry(audit.REPORT_REGISTER_COL_DELETE)
+            .request(key)
+            .count(n)
+            .info(f"删除列「{old['label']}」（在「{_col_pos(old['after_key'], rows)}」之后），清除 {n} 行的值"),
+        )
+    return columns()
 
 
 # ================================================================== 增、改、删
 
 
-def _values(body: dict) -> dict[str, str]:
-    """各文字列去首尾空白；订单必填；超长拒绝。"""
+def parse_year(v: object) -> int | None:
+    """年度：空为 None；整数（或「2026」「2026年」、日期取其年）须在 YEAR_MIN～YEAR_MAX；其他返回 ValueError。"""
+    if v is None or isinstance(v, bool):
+        if v is None:
+            return None
+        raise ValueError(v)
+    if isinstance(v, (datetime, date)):
+        y = v.year
+    elif isinstance(v, (int, float)):
+        if not float(v).is_integer():
+            raise ValueError(v)
+        y = int(v)
+    else:
+        t = re.sub(r"\s+", "", str(v))
+        if not t:
+            return None
+        t = t.removesuffix("年").removesuffix("年度")
+        if not re.fullmatch(r"\d{4}(\.0+)?", t):
+            raise ValueError(v)
+        y = int(float(t))
+    if not YEAR_MIN <= y <= YEAR_MAX:
+        raise ValueError(v)
+    return y
+
+
+@dataclass
+class Values:
+    text: dict[str, str]
+    year: int | None
+    #: 新增列的非空值：c<id> → 文字（只含现有的列）
+    ext: dict[str, str]
+
+    def ext_json(self) -> str | None:
+        return json.dumps(self.ext, ensure_ascii=False, sort_keys=True) if self.ext else None
+
+
+def _values(body: dict, cols: list[dict]) -> Values:
+    """各文字列去首尾空白；订单必填；超长拒绝；年度可空；新增列只收现有的列（已删除的列忽略）。"""
     out: dict[str, str] = {}
     for k, (label, n) in FIELDS.items():
         v = util.trim(body.get(k) if isinstance(body.get(k), str) else None)
@@ -200,7 +561,20 @@ def _values(body: dict) -> dict[str, str]:
         out[k] = v
     if not out["order_text"]:
         raise biz(ErrorCode.REPORT_REGISTER_ORDER_REQUIRED)
-    return out
+    try:
+        year = parse_year(body.get(YEAR_KEY))
+    except ValueError:
+        raise biz(ErrorCode.REPORT_REGISTER_YEAR, min=YEAR_MIN, max=YEAR_MAX) from None
+    raw = body.get("ext") if isinstance(body.get("ext"), dict) else {}
+    ext: dict[str, str] = {}
+    for c in _custom(cols):
+        x = raw.get(c["key"])
+        v = util.trim(x if isinstance(x, str) else None)
+        if len(v) > EXT_MAX:
+            raise biz(ErrorCode.REPORT_REGISTER_TOO_LONG, field=c["label"], max=EXT_MAX)
+        if v:
+            ext[c["key"]] = v
+    return Values(out, year, ext)
 
 
 def _must(row_id: int, lock: bool = False) -> dict:
@@ -210,42 +584,69 @@ def _must(row_id: int, lock: bool = False) -> dict:
     return r
 
 
-def _brief(v: dict) -> str:
+def _pairs(text: dict, year: int | None, ext: dict[str, str], cols: list[dict]) -> list[tuple[str, str]]:
+    """(列名, 值) 按页面列顺序。"""
+    out = []
+    for c in cols:
+        k = c["key"]
+        if k == YEAR_KEY:
+            v = "" if year is None else str(year)
+        elif k in FIELDS:
+            v = text.get(k) or ""
+        else:
+            v = ext.get(k, "")
+        out.append((c["label"], v))
+    return out
+
+
+def _brief(text: dict, year: int | None, ext: dict[str, str], cols: list[dict]) -> str:
     """痕迹里记的行内容（不超过 2000 字，由 audit.info 截断）。"""
-    return "；".join(f"{label}={v.get(k) or ''}" for k, (label, _n) in FIELDS.items() if v.get(k))
+    return "；".join(f"{label}={v}" for label, v in _pairs(text, year, ext, cols) if v)
+
+
+INSERT_SQL = (
+    "INSERT INTO rpt_register(order_text, year_no, label_text, line_text, description, due_text, qc_sent_text, "
+    "qc_ok_text, follow_text, remark, ext, ver, created_by, created_name, created_at) "
+    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s,%s,%s)"
+)
+_TEXT_AFTER_YEAR = tuple(k for k in FIELDS if k != "order_text")
+
+
+def _insert_args(v: Values) -> tuple:
+    return (v.text["order_text"], v.year, *(v.text[k] for k in _TEXT_AFTER_YEAR), v.ext_json())
 
 
 def create(cu: CurrentUser, body: dict) -> dict:
-    v = _values(body)
+    cols = layout()
+    v = _values(body, cols)
     now = util.now()
     with db.tx():
-        new_id = db.insert(
-            "INSERT INTO rpt_register(order_text, label_text, line_text, description, due_text, qc_sent_text, "
-            "qc_ok_text, follow_text, remark, ver, created_by, created_name, created_at) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s,%s,%s)",
-            *(v[k] for k in FIELDS),
-            cu.emp_no,
-            util.cut(cu.name or "", 64),
-            now,
+        new_id = db.insert(INSERT_SQL, *_insert_args(v), cu.emp_no, util.cut(cu.name or "", 64), now)
+        audit.record(
+            cu,
+            audit.entry(audit.REPORT_REGISTER_CREATE).request(str(new_id)).info(_brief(v.text, v.year, v.ext, cols)),
         )
-        audit.record(cu, audit.entry(audit.REPORT_REGISTER_CREATE).request(str(new_id)).info(_brief(v)))
     return _json(_must(new_id))
 
 
 def update(cu: CurrentUser, row_id: int, body: dict) -> dict:
-    v = _values(body)
     ver = body.get("ver")
     with db.tx():
         old = _must(row_id, lock=True)
+        cols = layout()
+        v = _values(body, cols)
         if ver is None or int(ver) != int(old["ver"]):
             raise biz(ErrorCode.REPORT_REGISTER_CHANGED)
-        changed = [FIELDS[k][0] for k in FIELDS if (old[k] or "") != v[k]]
-        if changed:
+        old_ext = _ext(old)
+        before = dict(_pairs({k: old[k] for k in FIELDS}, old[YEAR_KEY], old_ext, cols))
+        after = _pairs(v.text, v.year, v.ext, cols)
+        diff = [(label, before.get(label, ""), x) for label, x in after if before.get(label, "") != x]
+        if diff:
             db.exec(
-                "UPDATE rpt_register SET order_text = %s, label_text = %s, line_text = %s, description = %s, "
-                "due_text = %s, qc_sent_text = %s, qc_ok_text = %s, follow_text = %s, remark = %s, ver = ver + 1, "
-                "updated_by = %s, updated_name = %s, updated_at = %s WHERE id = %s",
-                *(v[k] for k in FIELDS),
+                "UPDATE rpt_register SET order_text = %s, year_no = %s, label_text = %s, line_text = %s, "
+                "description = %s, due_text = %s, qc_sent_text = %s, qc_ok_text = %s, follow_text = %s, remark = %s, "
+                "ext = %s, ver = ver + 1, updated_by = %s, updated_name = %s, updated_at = %s WHERE id = %s",
+                *_insert_args(v),
                 cu.emp_no,
                 util.cut(cu.name or "", 64),
                 util.now(),
@@ -257,9 +658,9 @@ def update(cu: CurrentUser, row_id: int, body: dict) -> dict:
                 .request(str(row_id))
                 .info(
                     "改了："
-                    + "、".join(changed)
+                    + "、".join(d[0] for d in diff)
                     + "。"
-                    + "；".join(f"{FIELDS[k][0]}：{old[k] or ''} → {v[k]}" for k in FIELDS if (old[k] or "") != v[k])
+                    + "；".join(f"{label}：{a} → {b}" for label, a, b in diff)
                 ),
             )
     return _json(_must(row_id))
@@ -268,12 +669,16 @@ def update(cu: CurrentUser, row_id: int, body: dict) -> dict:
 def delete(cu: CurrentUser, row_id: int) -> dict:
     with db.tx():
         old = _must(row_id, lock=True)
+        cols = layout()
         db.exec("DELETE FROM rpt_register WHERE id = %s", row_id)
         audit.record(
             cu,
             audit.entry(audit.REPORT_REGISTER_DELETE)
             .request(str(row_id))
-            .info(_brief(old) + f"；创建 {_who(old['created_by'], old['created_name'])} {util.jv(old['created_at'])}"),
+            .info(
+                _brief({k: old[k] for k in FIELDS}, old[YEAR_KEY], _ext(old), cols)
+                + f"；创建 {_who(old['created_by'], old['created_name'])} {util.jv(old['created_at'])}"
+            ),
         )
     return {"id": row_id, "deleted": True}
 
@@ -296,14 +701,16 @@ def _header_key(v: object) -> str:
     return re.sub(r"[\s*＊]", "", str(v)) if v is not None else ""
 
 
-def _header(cells: list) -> dict[str, int] | None:
-    """表头行：认出的列（字段 → 列下标）；没有「订单」列返回 None（不是表头行）。"""
+def _header(cells: list, custom: dict[str, str] | None = None) -> dict[str, int] | None:
+    """表头行：认出的列（字段 → 列下标）；没有「订单」列返回 None（不是表头行）。
+    custom：新增列，规范化的列名（_norm）→ c<id>。"""
     at: dict[str, int] = {}
+    custom = custom or {}
     for i, v in enumerate(cells):
         key = _header_key(v)
         if not key:
             continue
-        field = _HEADER_ALIASES.get(key) or _HEADER_ALIASES.get(key.upper())
+        field = _HEADER_ALIASES.get(key) or _HEADER_ALIASES.get(key.upper()) or custom.get(key.casefold())
         if field is None and _NOTE_HEADER.match(key):
             field = "remark"
         if field is not None and field not in at:
@@ -328,8 +735,12 @@ def cell_text(v: object, as_date: bool) -> str:
     return str(v).strip()
 
 
-def read_rows(content: bytes) -> list[dict[str, str]]:
-    """读第一张表：前 HEADER_SCAN_ROWS 行里找带「订单」的表头行，其后逐行读；订单为空的行跳过。"""
+def read_rows(content: bytes, cols: list[dict] | None = None) -> list[Values]:
+    """读第一张表：前 HEADER_SCAN_ROWS 行里找带「订单」的表头行，其后逐行读；订单为空的行跳过。
+    cols：当前的列（layout()），新增列按列名认。"""
+    custom_cols = _custom(cols or [])
+    custom = {_norm(c["label"]): c["key"] for c in custom_cols}
+    labels = {c["key"]: c["label"] for c in custom_cols}
     if not content:
         raise biz(ErrorCode.IMPORT_EMPTY)
     if len(content) > MAX_BYTES:
@@ -345,21 +756,43 @@ def read_rows(content: bytes) -> list[dict[str, str]]:
             raise biz(ErrorCode.IMPORT_EMPTY)
         ws.reset_dimensions()
         at: dict[str, int] | None = None
-        out: list[dict[str, str]] = []
+        out: list[Values] = []
         for no, values in enumerate(ws.iter_rows(values_only=True), start=1):
             cells = list(values or ())
             if at is None:
-                at = _header(cells)
+                at = _header(cells, custom)
                 if at is None and no >= HEADER_SCAN_ROWS:
                     raise biz(ErrorCode.REPORT_REGISTER_HEADER)
                 continue
-            row = {k: cell_text(cells[i] if i < len(cells) else None, k in DATE_FIELDS) for k, i in at.items()}
+            if at:
+                cells += [None] * (max(at.values()) + 1 - len(cells))
+            row = {k: cell_text(cells[i], k in DATE_FIELDS) for k, i in at.items() if k != YEAR_KEY}
             if not row.get("order_text"):
                 continue
             for k, (label, n) in FIELDS.items():
                 if len(row.get(k, "")) > n:
                     raise biz(ErrorCode.REPORT_REGISTER_IMPORT_TOO_LONG, row=no, field=label, max=n)
-            out.append(row)
+            year = None
+            if YEAR_KEY in at:
+                raw = cells[at[YEAR_KEY]]
+                try:
+                    year = parse_year(raw)
+                except ValueError:
+                    raise biz(
+                        ErrorCode.REPORT_REGISTER_IMPORT_YEAR,
+                        row=no,
+                        value=util.cut(cell_text(raw, False), 20),
+                        min=YEAR_MIN,
+                        max=YEAR_MAX,
+                    ) from None
+            ext: dict[str, str] = {}
+            for k, label in labels.items():
+                v = row.pop(k, "")
+                if len(v) > EXT_MAX:
+                    raise biz(ErrorCode.REPORT_REGISTER_IMPORT_TOO_LONG, row=no, field=label, max=EXT_MAX)
+                if v:
+                    ext[k] = v
+            out.append(Values({k: row.get(k, "") for k in FIELDS}, year, ext))
             if len(out) > MAX_ROWS:
                 raise biz(ErrorCode.IMPORT_TOO_MANY, max=MAX_ROWS, rows=f"{MAX_ROWS}+")
         if at is None:
@@ -373,16 +806,11 @@ def read_rows(content: bytes) -> list[dict[str, str]]:
 
 def import_rows(cu: CurrentUser, content: bytes, file_name: str | None) -> dict:
     """整个文件一个事务：全部导入或一行也不导入。按文件里的顺序追加（先读到的 id 小）。"""
-    rows = read_rows(content)
+    rows = read_rows(content, layout())
     now = util.now()
     name = util.cut(cu.name or "", 64)
     with db.tx():
-        db.exec_many(
-            "INSERT INTO rpt_register(order_text, label_text, line_text, description, due_text, qc_sent_text, "
-            "qc_ok_text, follow_text, remark, ver, created_by, created_name, created_at) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s,%s,%s)",
-            [(*(r.get(k, "") for k in FIELDS), cu.emp_no, name, now) for r in rows],
-        )
+        db.exec_many(INSERT_SQL, [(*_insert_args(r), cu.emp_no, name, now) for r in rows])
         audit.record(
             cu,
             audit.entry(audit.REPORT_REGISTER_IMPORT)

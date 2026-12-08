@@ -62,6 +62,11 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/register/import", "register_import"),
             ("/api/report/register/{row_id}", "register_update"),
             ("/api/report/register/{row_id}/delete", "register_delete"),
+            # 登记表新增列、年度、排序（2026-12-08）：列设置
+            ("/api/report/register/columns", "register_columns"),
+            ("/api/report/register/columns", "register_col_create"),
+            ("/api/report/register/columns/{col_id}", "register_col_update"),
+            ("/api/report/register/columns/{col_id}/delete", "register_col_delete"),
         )
     ),
     *(

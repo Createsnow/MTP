@@ -1,6 +1,7 @@
 <template>
   <div class="page page--fill">
     <PageHead :title="t('register.title')" :desc="t('register.desc')">
+      <el-button @click="openCols"><el-icon><Setting /></el-icon><span>{{ t("register.columns") }}</span></el-button>
       <el-button @click="openImport"><el-icon><Upload /></el-icon><span>{{ t("register.import") }}</span></el-button>
       <el-button :loading="exporting" @click="exportFile"><el-icon><Download /></el-icon><span>{{ t("common.export") }}</span></el-button>
       <el-button type="primary" @click="openEdit(null)"><el-icon><Plus /></el-icon><span>{{ t("register.add") }}</span></el-button>
@@ -17,27 +18,24 @@
         <el-button @click="reset">{{ t("common.reset") }}</el-button>
       </div>
       <div class="fill-body">
-        <el-table v-loading="state.loading" :data="items" size="small" height="100%" border :empty-text="t('common.empty')" row-key="id" @row-dblclick="openEdit">
-          <el-table-column prop="id" :label="t('register.no')" width="70" align="right" fixed="left" />
-          <el-table-column prop="order_text" :label="t('register.order')" min-width="260" show-overflow-tooltip fixed="left" />
-          <el-table-column prop="label_text" :label="t('register.label')" min-width="220" show-overflow-tooltip />
-          <el-table-column prop="line_text" :label="t('register.line')" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="description" :label="t('register.description')" min-width="160" show-overflow-tooltip />
-          <el-table-column prop="due_text" :label="t('register.due')" width="104" />
-          <el-table-column prop="qc_sent_text" :label="t('register.qcSent')" width="104" />
-          <el-table-column prop="qc_ok_text" :label="t('register.qcOk')" width="104" />
-          <el-table-column prop="follow_text" :label="t('register.follow')" width="104" />
-          <el-table-column prop="remark" :label="t('register.remark')" min-width="120" show-overflow-tooltip />
+        <el-table v-loading="state.loading" :data="items" size="small" height="100%" border :empty-text="t('common.empty')" row-key="id"
+          :default-sort="sortDefault" @row-dblclick="openEdit" @sort-change="onSort">
+          <el-table-column prop="id" :label="t('register.no')" width="80" align="right" fixed="left" sortable="custom" />
+          <!-- 数据列：内置列与新增列按「列设置」的顺序 -->
+          <el-table-column v-for="c in cols" :key="c.key" :prop="c.key" :label="colLabel(c)" v-bind="colProps(c)"
+            :sortable="c.sortable ? 'custom' : false" show-overflow-tooltip>
+            <template #default="{ row }">{{ cellOf(row, c.key) }}</template>
+          </el-table-column>
           <el-table-column :label="t('register.createdBy')" width="120" show-overflow-tooltip>
             <template #default="{ row }">{{ who(row.created_by, row.created_name) }}</template>
           </el-table-column>
-          <el-table-column :label="t('register.createdAt')" width="160">
+          <el-table-column prop="created_at" :label="t('register.createdAt')" width="160" sortable="custom">
             <template #default="{ row }"><span class="num">{{ fmt(row.created_at) }}</span></template>
           </el-table-column>
           <el-table-column :label="t('register.updatedBy')" width="120" show-overflow-tooltip>
             <template #default="{ row }">{{ row.updated_by ? who(row.updated_by, row.updated_name) : "—" }}</template>
           </el-table-column>
-          <el-table-column :label="t('register.updatedAt')" width="160">
+          <el-table-column prop="updated_at" :label="t('register.updatedAt')" width="160" sortable="custom">
             <template #default="{ row }"><span class="num">{{ row.updated_at ? fmt(row.updated_at) : "—" }}</span></template>
           </el-table-column>
           <el-table-column :label="t('common.actions')" width="110" fixed="right">
@@ -49,7 +47,7 @@
         </el-table>
       </div>
       <div class="foot">
-        <span />
+        <span class="muted tip">{{ t("register.sortTip") }}</span>
         <el-pagination layout="total, sizes, prev, pager, next" :total="state.total" :page-size="state.pageSize"
           :current-page="state.page" :page-sizes="[20, 50, 100, 200]" @current-change="load" @size-change="onSize" />
       </div>
@@ -61,7 +59,10 @@
         <el-form-item :label="t('register.order')" required class="span2">
           <el-input v-model="form.order_text" type="textarea" :autosize="{ minRows: 1, maxRows: 3 }" maxlength="500" />
         </el-form-item>
-        <el-form-item :label="t('register.label')" class="span2">
+        <el-form-item :label="t('register.year')">
+          <el-date-picker v-model="year" type="year" value-format="YYYY" :placeholder="t('register.yearPick')" class="w-full" />
+        </el-form-item>
+        <el-form-item :label="t('register.label')">
           <el-input v-model="form.label_text" maxlength="500" />
         </el-form-item>
         <el-form-item :label="t('register.line')">
@@ -80,6 +81,12 @@
         <el-form-item :label="t('register.remark')" class="span2">
           <el-input v-model="form.remark" maxlength="500" />
         </el-form-item>
+        <template v-if="customCols.length">
+          <div class="span2 sub-title">{{ t("register.customFields") }}</div>
+          <el-form-item v-for="c in customCols" :key="c.key" :label="c.label">
+            <el-input v-model="ext[c.key]" maxlength="500" />
+          </el-form-item>
+        </template>
       </el-form>
       <div v-if="dlg.row" class="muted trace">
         {{ t("register.createdBy") }} {{ who(dlg.row.created_by, dlg.row.created_name) }} · {{ fmt(dlg.row.created_at) }}
@@ -88,6 +95,57 @@
       <template #footer>
         <el-button @click="dlg.visible = false">{{ t("common.cancel") }}</el-button>
         <el-button type="primary" :loading="dlg.saving" :disabled="!form.order_text.trim()" @click="save">{{ t("common.save") }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 列设置 -->
+    <el-dialog v-model="colDlg.visible" :title="t('register.colsTitle')" width="720px" destroy-on-close>
+      <p class="muted help top">{{ t("register.colsHelp", { max: colMax }) }}</p>
+      <div class="cols-bar">
+        <span v-if="!canManageCols" class="muted">{{ t("register.colsReadonly") }}</span>
+        <span v-else />
+        <el-button v-if="canManageCols" type="primary" size="small" :disabled="customCols.length >= colMax" @click="openCol(null, lastKey)">
+          <el-icon><Plus /></el-icon><span>{{ t("register.colAdd") }}</span>
+        </el-button>
+      </div>
+      <el-table :data="cols" size="small" border max-height="420" row-key="key">
+        <el-table-column type="index" :label="t('register.colOrder')" width="64" align="right" />
+        <el-table-column :label="t('register.colLabel')" min-width="200">
+          <template #default="{ row }">{{ colLabel(row) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('register.colKind')" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.builtin ? 'info' : 'success'" size="small" disable-transitions>{{ row.builtin ? t("register.colBuiltin") : t("register.colCustom") }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="canManageCols" :label="t('common.actions')" width="220">
+          <template #default="{ row }">
+            <el-button link type="primary" :disabled="customCols.length >= colMax" @click="openCol(null, row.key)">{{ t("register.colAddAfter") }}</el-button>
+            <template v-if="!row.builtin">
+              <el-button link type="primary" @click="openCol(row)">{{ t("common.edit") }}</el-button>
+              <el-button link type="danger" @click="removeCol(row)">{{ t("common.delete") }}</el-button>
+            </template>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
+
+    <!-- 新增 / 修改列 -->
+    <el-dialog v-model="colForm.visible" :title="colForm.col ? t('register.colEditTitle') : t('register.colCreateTitle')" width="440px"
+      :close-on-click-modal="false" append-to-body destroy-on-close>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item :label="t('register.colLabel')" required>
+          <el-input v-model="colForm.label" :maxlength="colLabelMax" show-word-limit />
+        </el-form-item>
+        <el-form-item :label="t('register.colAfter')" required>
+          <el-select v-model="colForm.after" filterable class="w-full">
+            <el-option v-for="c in afterOptions" :key="c.key" :label="colLabel(c)" :value="c.key" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="colForm.visible = false">{{ t("common.cancel") }}</el-button>
+        <el-button type="primary" :loading="colForm.saving" :disabled="!colForm.label.trim() || !colForm.after" @click="saveCol">{{ t("common.save") }}</el-button>
       </template>
     </el-dialog>
 
@@ -108,7 +166,7 @@
 
 <script setup lang="ts">
 /** 登记表（报表管理）：所有账户都可查看、新增、修改、删除、导入、导出，不按授权组织过滤；每行记创建 / 最后修改的人和时间。 */
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox, type UploadFile, type UploadInstance } from "element-plus";
 import { api, urls } from "@/api";
@@ -116,11 +174,14 @@ import { usePaged } from "@/composables/usePaged";
 import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import { downloadWithToken } from "@/utils/download";
+import { useAuthStore } from "@/stores/auth";
 import PageHead from "@/components/PageHead.vue";
 
 type Row = {
-  id: number; order_text: string; label_text: string; line_text: string; description: string;
+  id: number; order_text: string; year_no: number | null; label_text: string; line_text: string; description: string;
   due_text: string; qc_sent_text: string; qc_ok_text: string; follow_text: string; remark: string; ver: number;
+  /** 新增列的值：c<列 id> → 文字 */
+  ext: Record<string, string>;
   created_by: string; created_name: string; created_at: string; updated_by: string | null; updated_name: string | null; updated_at: string | null;
 };
 const TEXT_KEYS = ["order_text", "label_text", "line_text", "description", "due_text", "qc_sent_text", "qc_ok_text", "follow_text", "remark"] as const;
@@ -129,21 +190,45 @@ const DATE_KEYS = ["due_text", "qc_sent_text", "qc_ok_text", "follow_text"] as c
 const DATE_LABELS: Record<(typeof DATE_KEYS)[number], string> = {
   due_text: "register.due", qc_sent_text: "register.qcSent", qc_ok_text: "register.qcOk", follow_text: "register.follow",
 };
+/** 数据列：内置列（key 为字段名）或「列设置」里新增的列（key 为 c<id>），按后端给的顺序 */
+type Col = { key: string; label: string; builtin: boolean; sortable: boolean; id?: number; after_key?: string; ver?: number };
+const BUILTIN_I18N: Record<string, string> = {
+  order_text: "register.order", year_no: "register.year", label_text: "register.label", line_text: "register.line",
+  description: "register.description", due_text: "register.due", qc_sent_text: "register.qcSent",
+  qc_ok_text: "register.qcOk", follow_text: "register.follow", remark: "register.remark",
+};
+/** 内置列的宽度（与原来相同）；新增列 min-width 140 */
+const BUILTIN_PROPS: Record<string, Record<string, unknown>> = {
+  order_text: { minWidth: 260, fixed: "left" }, year_no: { width: 90, align: "right" }, label_text: { minWidth: 220 },
+  line_text: { minWidth: 150 }, description: { minWidth: 160 }, due_text: { width: 112 }, qc_sent_text: { width: 112 },
+  qc_ok_text: { width: 112 }, follow_text: { width: 112 }, remark: { minWidth: 120 },
+};
 
 const { t } = useI18n();
 const { fmt, tz } = useTime();
+const auth = useAuthStore();
 const f = reactive({ keyword: "", line: "", operator: "" });
 const range = ref<[string, string] | null>(null);
 const exporting = ref(false);
+/** 排序：后端排序（跨页），prop 为空 = 默认序号倒序；导出按同样的顺序 */
+const sort = reactive<{ prop: string; dir: "asc" | "desc" }>({ prop: "", dir: "desc" });
+const sortDefault = { prop: "id", order: "descending" as const };
 
 const params = () => ({
   keyword: f.keyword.trim(), line: f.line.trim(), operator: f.operator.trim(),
   from: range.value?.[0], to: range.value?.[1],
+  sort: sort.prop || undefined, dir: sort.prop ? sort.dir : undefined,
 });
 const { items, state, load, onSize } = usePaged<Row>((q) => api.registerList({ ...params(), ...q }), 50);
 
 const who = (no?: string | null, name?: string | null) => [no, name].filter(Boolean).join(" ");
 const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v || "");
+
+function onSort({ prop, order }: { prop: string; order: "ascending" | "descending" | null }) {
+  sort.prop = order ? prop : "";
+  sort.dir = order === "ascending" ? "asc" : "desc";
+  load(1);
+}
 
 function reset() {
   Object.assign(f, { keyword: "", line: "", operator: "" });
@@ -151,21 +236,59 @@ function reset() {
   load(1);
 }
 
+// ---------------- 列（内置列 + 新增列）
+const cols = ref<Col[]>([]);
+const colMax = ref(20);
+const colLabelMax = ref(32);
+const customCols = computed(() => cols.value.filter((c) => !c.builtin));
+const lastKey = computed(() => cols.value[cols.value.length - 1]?.key || "remark");
+const canManageCols = computed(() => auth.isAdmin || auth.isManager);
+const colLabel = (c: Col) => (c.builtin && BUILTIN_I18N[c.key] ? t(BUILTIN_I18N[c.key]) : c.label);
+const colProps = (c: Col) => BUILTIN_PROPS[c.key] || { minWidth: 140 };
+function cellOf(row: Row, key: string): string {
+  if (key === "year_no") return row.year_no == null ? "" : String(row.year_no);
+  if (key in BUILTIN_I18N) return ((row as unknown as Record<string, string>)[key]) ?? "";
+  return row.ext?.[key] ?? "";
+}
+
+function applyCols(r: { items: Col[]; max: number; label_max: number }) {
+  cols.value = r.items;
+  colMax.value = r.max;
+  colLabelMax.value = r.label_max;
+  // 正按某个新增列排序、该列已被删除：回到默认顺序
+  if (sort.prop.startsWith("c") && !r.items.some((c) => c.key === sort.prop)) sort.prop = "";
+}
+
+async function loadCols() {
+  applyCols(await api.registerColumns());
+}
+
 // ---------------- 新增 / 修改
 const blank = (): Record<TextKey, string> => Object.fromEntries(TEXT_KEYS.map((k) => [k, ""])) as Record<TextKey, string>;
 const form = reactive(blank());
+/** 年度（yyyy 文字，空 = 不填）；新增时默认当年 */
+const year = ref<string>("");
+/** 新增列的值 */
+const ext = reactive<Record<string, string>>({});
 const dlg = reactive<{ visible: boolean; saving: boolean; row: Row | null }>({ visible: false, saving: false, row: null });
 
 function openEdit(row: Row | null) {
   dlg.row = row;
   Object.assign(form, blank(), row ? Object.fromEntries(TEXT_KEYS.map((k) => [k, row[k] ?? ""])) : {});
+  year.value = row ? (row.year_no == null ? "" : String(row.year_no)) : String(new Date().getFullYear());
+  for (const k of Object.keys(ext)) delete ext[k];
+  for (const c of customCols.value) ext[c.key] = row?.ext?.[c.key] ?? "";
   dlg.visible = true;
 }
 
 async function save() {
   dlg.saving = true;
   try {
-    const body = Object.fromEntries(TEXT_KEYS.map((k) => [k, form[k].trim()]));
+    const body = {
+      ...Object.fromEntries(TEXT_KEYS.map((k) => [k, form[k].trim()])),
+      year_no: year.value || null,
+      ext: Object.fromEntries(customCols.value.map((c) => [c.key, (ext[c.key] || "").trim()])),
+    };
     if (dlg.row) await api.registerUpdate(dlg.row.id, { ...body, ver: dlg.row.ver });
     else await api.registerCreate(body);
     ElMessage.success(t("common.saved"));
@@ -193,6 +316,68 @@ async function remove(row: Row) {
   }
   ElMessage.success(t("register.deleted"));
   load(items.value.length === 1 && state.page > 1 ? state.page - 1 : state.page);
+}
+
+// ---------------- 列设置（系统管理员、管理员）
+const colDlg = reactive({ visible: false });
+const colForm = reactive<{ visible: boolean; saving: boolean; col: Col | null; label: string; after: string }>({
+  visible: false, saving: false, col: null, label: "", after: "",
+});
+/** 插入位置：所有数据列（修改时不含本列） */
+const afterOptions = computed(() => cols.value.filter((c) => c.key !== colForm.col?.key));
+
+async function openCols() {
+  colDlg.visible = true;
+  try {
+    await loadCols();
+  } catch {
+    /* 错误已提示 */
+  }
+}
+
+function openCol(col: Col | null, after?: string) {
+  colForm.col = col;
+  colForm.label = col?.label || "";
+  colForm.after = col?.after_key || after || lastKey.value;
+  colForm.visible = true;
+}
+
+async function afterColChange(r: { items: Col[]; max: number; label_max: number }) {
+  applyCols(r);
+  await load(state.page);
+}
+
+async function saveCol() {
+  colForm.saving = true;
+  try {
+    const body = { label: colForm.label.trim(), after_key: colForm.after };
+    const r = colForm.col
+      ? await api.registerColUpdate(colForm.col.id!, { ...body, ver: colForm.col.ver })
+      : await api.registerColCreate(body);
+    ElMessage.success(t("common.saved"));
+    colForm.visible = false;
+    await afterColChange(r);
+  } catch {
+    /* 错误已提示；别人先改了（REPORT_REGISTER_COL_CHANGED）时刷新列 */
+    loadCols().catch(() => undefined);
+  } finally {
+    colForm.saving = false;
+  }
+}
+
+async function removeCol(col: Col) {
+  try {
+    await ElMessageBox.confirm(t("register.colDeleteConfirm", { label: col.label }), t("common.delete"), { type: "warning" });
+  } catch {
+    return;
+  }
+  try {
+    const r = await api.registerColDelete(col.id!);
+    ElMessage.success(t("register.colDeleted"));
+    await afterColChange(r);
+  } catch {
+    loadCols().catch(() => undefined);
+  }
 }
 
 // ---------------- 导入 / 导出
@@ -245,8 +430,17 @@ async function exportFile() {
   }
 }
 
-onMounted(() => load(1));
-usePageRefresh(() => load(state.page));
+onMounted(async () => {
+  try {
+    await loadCols();
+  } finally {
+    load(1);
+  }
+});
+usePageRefresh(async () => {
+  await loadCols().catch(() => undefined);
+  await load(state.page);
+});
 </script>
 
 <style scoped>
@@ -261,5 +455,11 @@ usePageRefresh(() => load(state.page));
 .date-cell :deep(.pick .el-input__wrapper) { padding: 0 8px; }
 .date-cell :deep(.pick .el-input__inner) { width: 0; padding: 0; }
 .trace { margin-top: 4px; font-size: 12px; }
+.reg-form .sub-title { margin: 4px 0 8px; font-size: 13px; font-weight: 600; color: var(--el-text-color-regular); }
+.w-full { width: 100%; }
+.reg-form :deep(.el-date-editor.w-full) { width: 100%; }
+.foot .tip { font-size: 12px; }
+.help.top { margin: 0 0 10px; }
+.cols-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 12px; }
 .help { margin: 10px 0 0; font-size: 12px; line-height: 1.6; }
 </style>

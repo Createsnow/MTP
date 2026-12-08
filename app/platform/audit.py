@@ -85,6 +85,9 @@ REPORT_REGISTER_CREATE = "REPORT_REGISTER_CREATE"
 REPORT_REGISTER_UPDATE = "REPORT_REGISTER_UPDATE"
 REPORT_REGISTER_DELETE = "REPORT_REGISTER_DELETE"
 REPORT_REGISTER_IMPORT = "REPORT_REGISTER_IMPORT"
+REPORT_REGISTER_COL_CREATE = "REPORT_REGISTER_COL_CREATE"
+REPORT_REGISTER_COL_UPDATE = "REPORT_REGISTER_COL_UPDATE"
+REPORT_REGISTER_COL_DELETE = "REPORT_REGISTER_COL_DELETE"
 OTHER = "OTHER"
 
 
@@ -266,6 +269,9 @@ _PATH_ACTIONS = (
     (r"/api/delivery/alerts/\d+/handle", SN_ALERT_HANDLE),
     (r"/api/transfers/bill.*", TRANSFER_BILL),
     (r"/api/transfers/org/direct", TRANSFER_DIRECT),
+    (r"/api/report/register/columns/\d+/delete", REPORT_REGISTER_COL_DELETE),
+    (r"/api/report/register/columns/\d+", REPORT_REGISTER_COL_UPDATE),
+    (r"/api/report/register/columns", REPORT_REGISTER_COL_CREATE),
     (r"/api/report/register/import", REPORT_REGISTER_IMPORT),
     (r"/api/report/register/\d+/delete", REPORT_REGISTER_DELETE),
     (r"/api/report/register/\d+", REPORT_REGISTER_UPDATE),

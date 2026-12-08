@@ -133,3 +133,99 @@ def test_keep_only_account_tables(capsys) -> None:
     assert "不能保留 sn_prd_mo" in capsys.readouterr().out
     assert rk.main(["--keep", "sn_factory"]) == 2
     assert "必须包含 sn_user、sn_user_factory" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------- --only-report（只重建 rpt_ 表，2026-12-08）
+
+OLD_REGISTER = """CREATE TABLE rpt_register (
+  id BIGINT NOT NULL AUTO_INCREMENT, order_text VARCHAR(500) NOT NULL, label_text VARCHAR(500) NOT NULL DEFAULT '',
+  line_text VARCHAR(255) NOT NULL DEFAULT '', description VARCHAR(500) NOT NULL DEFAULT '',
+  due_text VARCHAR(64) NOT NULL DEFAULT '', qc_sent_text VARCHAR(64) NOT NULL DEFAULT '',
+  qc_ok_text VARCHAR(64) NOT NULL DEFAULT '', follow_text VARCHAR(64) NOT NULL DEFAULT '',
+  remark VARCHAR(500) NOT NULL DEFAULT '', ver INT NOT NULL DEFAULT 1, created_by VARCHAR(32) NOT NULL,
+  created_name VARCHAR(64) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, updated_by VARCHAR(32) NULL,
+  updated_name VARCHAR(64) NULL, updated_at DATETIME NULL, PRIMARY KEY (id),
+  KEY ix_rpt_register_created (created_at), KEY ix_rpt_register_updated (updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"""
+
+
+@pytest.fixture
+def report_cur():
+    """sn_ 表与 V1 相同且有数据；rpt_register 是加年度、新增列之前的旧结构（有数据），没有 rpt_register_col，
+    另有一张 V1 已没有的 rpt_ 旧表。"""
+    with raw_conn(None) as conn, conn.cursor() as c:
+        c.execute(f"DROP DATABASE IF EXISTS {REBUILD_DB}")
+        c.execute(f"CREATE DATABASE {REBUILD_DB} CHARACTER SET utf8mb4")
+        c.execute(f"USE {REBUILD_DB}")
+        for s in migrations()[0].statements():
+            if not s.startswith("CREATE TABLE rpt_"):
+                c.execute(s)
+        c.execute(OLD_REGISTER)
+        c.execute("CREATE TABLE rpt_old (id INT PRIMARY KEY) ENGINE=InnoDB")
+        c.execute(HISTORY_DDL)
+        c.execute(f"INSERT INTO {HISTORY} VALUES (1,'1','init','SQL','V1__init.sql',12345,'appuser',NOW(),10,1)")
+        c.execute(
+            "INSERT INTO sn_user(emp_no, name, role, factory_code, password_hash, created_at, updated_at) "
+            "VALUES ('admin', 'admin', 'admin', NULL, 'h', %s, %s)",
+            (NOW, NOW),
+        )
+        c.execute("INSERT INTO sn_seq(name, val) VALUES ('PS-110-20261101', 7), ('#daily', 9)")
+        c.execute("UPDATE sn_sync_state SET last_message = 'old'")
+        c.execute(
+            "INSERT INTO rpt_register(id, order_text, remark, ver, created_by, created_name, created_at, updated_by, "
+            "updated_at) VALUES (5, 'PO-5', '刘', 3, 'u1', '张三', %s, 'u2', %s), (9, 'PO-9', '', 1, 'u1', '', %s, "
+            "NULL, NULL)",
+            (NOW, NOW, NOW),
+        )
+        yield c
+        c.execute(f"DROP DATABASE IF EXISTS {REBUILD_DB}")
+
+
+def test_only_report_keeps_sn_tables_and_carries_register(report_cur) -> None:
+    cur = report_cur
+    plan = rk.inspect(cur, only_report=True)
+    assert rk.problems(plan) == [] and plan.diffs == {}
+    assert plan.drop == ["rpt_old", "rpt_register"] and plan.carry == ["rpt_register"]
+    assert plan.obsolete == ["rpt_old"] and plan.seq_rows == []
+    assert sorted(plan.create) == ["rpt_register", "rpt_register_col"]
+
+    rk.execute(cur, plan)
+
+    after = rk.inspect(cur, only_report=True)
+    assert rk.problems(after) == []
+    assert sorted(after.existing) == sorted(t for t, _ in after.creates)
+    sql = dict(after.creates)
+    assert rk.diff_table(cur, "rpt_register", sql["rpt_register"]) == []
+    # 登记表的数据原样搬过来（id、创建 / 修改人与时间、版本不变），新字段为空
+    cur.execute(
+        "SELECT id, order_text, remark, ver, created_by, created_name, updated_by, year_no, ext FROM rpt_register"
+    )
+    assert [tuple(r.values()) for r in cur.fetchall()] == [
+        (5, "PO-5", "刘", 3, "u1", "张三", "u2", None, None),
+        (9, "PO-9", "", 1, "u1", "", None, None, None),
+    ]
+    cur.execute("INSERT INTO rpt_register(order_text, created_by, created_at) VALUES ('new', 'x', NOW())")
+    assert cur.lastrowid == 10, "自增从搬过来的最大 id 之后继续"
+    # sn_ 表一行没动：序号（含非批次号的）、同步状态都还在
+    cur.execute("SELECT name, val FROM sn_seq ORDER BY name")
+    assert [(r["name"], r["val"]) for r in cur.fetchall()] == [("#daily", 9), ("PS-110-20261101", 7)]
+    cur.execute("SELECT last_message FROM sn_sync_state")
+    assert cur.fetchone()["last_message"] == "old"
+    cur.execute(f"SELECT checksum FROM {HISTORY} WHERE version = '1'")
+    assert cur.fetchone()["checksum"] == migrations()[0].checksum()
+    cur.execute("SHOW TABLES LIKE 'tmp\\_rebuild\\_%'")
+    assert cur.fetchall() == ()
+
+
+def test_only_report_refuses_when_sn_table_differs(report_cur) -> None:
+    report_cur.execute("ALTER TABLE sn_item ADD COLUMN old_col INT NULL")
+    plan = rk.inspect(report_cur, only_report=True)
+    bad = rk.problems(plan)
+    assert set(plan.diffs) == {"sn_item"} and any("sn_item" in b and "8.2" in b for b in bad)
+    report_cur.execute("DROP TABLE sn_prd_mo")
+    assert any("sn_prd_mo" in b for b in rk.problems(rk.inspect(report_cur, only_report=True)))
+
+
+def test_only_report_rejects_keep(capsys) -> None:
+    assert rk.main(["--only-report", "--keep", "sn_user,sn_user_factory"]) == 2
+    assert "不能再写 --keep" in capsys.readouterr().out

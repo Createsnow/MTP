@@ -217,4 +217,13 @@ E = {
 "REPORT_REGISTER_TOO_LONG": ("{field} must be at most {max} characters", "{field} tối đa {max} ký tự"),
 "REPORT_REGISTER_HEADER": ("No header row with an “订单” (Order) column was found in the first 10 rows", "Không tìm thấy dòng tiêu đề có cột “订单” (Đơn hàng) trong 10 dòng đầu"),
 "REPORT_REGISTER_IMPORT_TOO_LONG": ("Row {row}: {field} exceeds {max} characters; nothing was imported", "Dòng {row}: {field} vượt quá {max} ký tự; không nhập dòng nào"),
+"REPORT_REGISTER_YEAR": ("Year must be an integer from {min} to {max} (or left empty)", "Năm phải là số nguyên từ {min} đến {max} (có thể để trống)"),
+"REPORT_REGISTER_IMPORT_YEAR": ("Row {row}: year “{value}” is not an integer from {min} to {max}; nothing was imported", "Dòng {row}: năm “{value}” không phải số nguyên từ {min} đến {max}; không nhập dòng nào"),
+"REPORT_REGISTER_SORT": ("Cannot sort by “{sort}”", "Không thể sắp xếp theo “{sort}”"),
+"REPORT_REGISTER_COL_NOT_FOUND": ("Column not found (it may have been deleted); please refresh", "Không tìm thấy cột (có thể đã bị xóa), vui lòng làm mới"),
+"REPORT_REGISTER_COL_CHANGED": ("Someone else has changed this column; please refresh and edit again", "Cột này đã được người khác sửa, vui lòng làm mới rồi sửa lại"),
+"REPORT_REGISTER_COL_LABEL": ("Column name is required, at most {max} characters, without *, and must not start with “（注”", "Tên cột bắt buộc, tối đa {max} ký tự, không chứa *, không bắt đầu bằng “（注”"),
+"REPORT_REGISTER_COL_DUPLICATE": ("Column name “{label}” is already used (imports match columns by name)", "Tên cột “{label}” đã tồn tại (khi nhập, cột được nhận theo tên)"),
+"REPORT_REGISTER_COL_AFTER": ("Invalid position: choose the column to insert after (refresh and choose again)", "Vị trí không hợp lệ: chọn cột để chèn phía sau (làm mới rồi chọn lại)"),
+"REPORT_REGISTER_COL_TOO_MANY": ("At most {max} columns can be added", "Chỉ thêm được tối đa {max} cột"),
 }

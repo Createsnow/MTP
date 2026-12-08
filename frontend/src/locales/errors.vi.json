@@ -202,5 +202,14 @@
   "REPORT_REGISTER_ORDER_REQUIRED": "Bắt buộc nhập đơn hàng",
   "REPORT_REGISTER_TOO_LONG": "{field} tối đa {max} ký tự",
   "REPORT_REGISTER_HEADER": "Không tìm thấy dòng tiêu đề có cột “订单” (Đơn hàng) trong 10 dòng đầu",
-  "REPORT_REGISTER_IMPORT_TOO_LONG": "Dòng {row}: {field} vượt quá {max} ký tự; không nhập dòng nào"
+  "REPORT_REGISTER_IMPORT_TOO_LONG": "Dòng {row}: {field} vượt quá {max} ký tự; không nhập dòng nào",
+  "REPORT_REGISTER_YEAR": "Năm phải là số nguyên từ {min} đến {max} (có thể để trống)",
+  "REPORT_REGISTER_IMPORT_YEAR": "Dòng {row}: năm “{value}” không phải số nguyên từ {min} đến {max}; không nhập dòng nào",
+  "REPORT_REGISTER_SORT": "Không thể sắp xếp theo “{sort}”",
+  "REPORT_REGISTER_COL_NOT_FOUND": "Không tìm thấy cột (có thể đã bị xóa), vui lòng làm mới",
+  "REPORT_REGISTER_COL_CHANGED": "Cột này đã được người khác sửa, vui lòng làm mới rồi sửa lại",
+  "REPORT_REGISTER_COL_LABEL": "Tên cột bắt buộc, tối đa {max} ký tự, không chứa *, không bắt đầu bằng “（注”",
+  "REPORT_REGISTER_COL_DUPLICATE": "Tên cột “{label}” đã tồn tại (khi nhập, cột được nhận theo tên)",
+  "REPORT_REGISTER_COL_AFTER": "Vị trí không hợp lệ: chọn cột để chèn phía sau (làm mới rồi chọn lại)",
+  "REPORT_REGISTER_COL_TOO_MANY": "Chỉ thêm được tối đa {max} cột"
 }

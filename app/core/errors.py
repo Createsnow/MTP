@@ -293,6 +293,15 @@ class ErrorCode(Enum):
     REPORT_REGISTER_TOO_LONG = (400, "{field}不超过 {max} 字")
     REPORT_REGISTER_HEADER = (400, "导入文件前 10 行里没有找到带「订单」列的表头")
     REPORT_REGISTER_IMPORT_TOO_LONG = (400, "第 {row} 行的{field}超过 {max} 字，整个文件未导入")
+    REPORT_REGISTER_YEAR = (400, "年度须为 {min}～{max} 的整数（可不填）")
+    REPORT_REGISTER_IMPORT_YEAR = (400, "第 {row} 行的年度「{value}」不是 {min}～{max} 的整数，整个文件未导入")
+    REPORT_REGISTER_SORT = (400, "不能按「{sort}」排序")
+    REPORT_REGISTER_COL_NOT_FOUND = (404, "这一列不存在（可能已被删除），请刷新")
+    REPORT_REGISTER_COL_CHANGED = (409, "这一列已被其他人修改，请刷新后再改")
+    REPORT_REGISTER_COL_LABEL = (400, "列名必填，不超过 {max} 字，不能含 *，不能以「（注」开头")
+    REPORT_REGISTER_COL_DUPLICATE = (400, "列名「{label}」与已有的列重名（导入时按列名认列）")
+    REPORT_REGISTER_COL_AFTER = (400, "插入位置无效：请选择插在哪一列之后（刷新后重选）")
+    REPORT_REGISTER_COL_TOO_MANY = (400, "最多新增 {max} 列")
 
     @property
     def status(self) -> int:
