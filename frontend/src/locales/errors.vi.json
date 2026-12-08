@@ -196,5 +196,11 @@
   "QUERY_RANGE_PI_REQUIRED": "Phải chỉ định PI khi truy vấn theo khoảng tuần tự",
   "QUERY_RANGE_INVALID": "{value} không phải số tuần tự hoặc SN đầy đủ của PI {pi}",
   "QUERY_RANGE_REVERSED": "Tuần tự bắt đầu {start} lớn hơn tuần tự kết thúc {end}",
-  "EXPORT_TOO_LARGE": "Mỗi lần xuất tối đa {max} dòng, vui lòng thu hẹp bộ lọc"
+  "EXPORT_TOO_LARGE": "Mỗi lần xuất tối đa {max} dòng, vui lòng thu hẹp bộ lọc",
+  "REPORT_REGISTER_NOT_FOUND": "Không tìm thấy dòng đăng ký (có thể đã bị xóa), vui lòng làm mới",
+  "REPORT_REGISTER_CHANGED": "Dòng đăng ký này đã được người khác sửa, vui lòng làm mới rồi sửa lại",
+  "REPORT_REGISTER_ORDER_REQUIRED": "Bắt buộc nhập đơn hàng",
+  "REPORT_REGISTER_TOO_LONG": "{field} tối đa {max} ký tự",
+  "REPORT_REGISTER_HEADER": "Không tìm thấy dòng tiêu đề có cột “订单” (Đơn hàng) trong 10 dòng đầu",
+  "REPORT_REGISTER_IMPORT_TOO_LONG": "Dòng {row}: {field} vượt quá {max} ký tự; không nhập dòng nào"
 }

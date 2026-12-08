@@ -210,4 +210,11 @@ E = {
 "QUERY_RANGE_INVALID": ("{value} is not a serial or full SN of PI {pi}", "{value} không phải số tuần tự hoặc SN đầy đủ của PI {pi}"),
 "QUERY_RANGE_REVERSED": ("Start serial {start} is greater than end serial {end}", "Tuần tự bắt đầu {start} lớn hơn tuần tự kết thúc {end}"),
 "EXPORT_TOO_LARGE": ("At most {max} rows per export; please narrow the filters", "Mỗi lần xuất tối đa {max} dòng, vui lòng thu hẹp bộ lọc"),
+# ---------- 报表管理 · 登记表 ----------
+"REPORT_REGISTER_NOT_FOUND": ("Register entry not found (it may have been deleted); please refresh", "Không tìm thấy dòng đăng ký (có thể đã bị xóa), vui lòng làm mới"),
+"REPORT_REGISTER_CHANGED": ("Someone else has changed this register entry; please refresh and edit again", "Dòng đăng ký này đã được người khác sửa, vui lòng làm mới rồi sửa lại"),
+"REPORT_REGISTER_ORDER_REQUIRED": ("Order is required", "Bắt buộc nhập đơn hàng"),
+"REPORT_REGISTER_TOO_LONG": ("{field} must be at most {max} characters", "{field} tối đa {max} ký tự"),
+"REPORT_REGISTER_HEADER": ("No header row with an “订单” (Order) column was found in the first 10 rows", "Không tìm thấy dòng tiêu đề có cột “订单” (Đơn hàng) trong 10 dòng đầu"),
+"REPORT_REGISTER_IMPORT_TOO_LONG": ("Row {row}: {field} exceeds {max} characters; nothing was imported", "Dòng {row}: {field} vượt quá {max} ký tự; không nhập dòng nào"),
 }

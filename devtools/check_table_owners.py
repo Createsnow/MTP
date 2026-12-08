@@ -25,7 +25,7 @@ SCHEMA = APP / "db" / "migration"
 PLATFORM, ORG, ORDER, SN = "platform", "org", "order", "sn"
 
 #: 新模块的表名前缀（规则 R4）；现有 sn_ 表不改名
-MODULE_PREFIX = {"box": "box_", "pallet": "plt_"}
+MODULE_PREFIX = {"box": "box_", "pallet": "plt_", "report": "rpt_"}
 
 #: 表 → 归属模块（第 5.2 节）
 TABLE_OWNER: dict[str, str] = {
@@ -87,6 +87,8 @@ TABLE_OWNER: dict[str, str] = {
             "sn_transfer_item",
         )
     },
+    # 报表管理：登记表（2026-12-08）
+    "rpt_register": "report",
 }
 
 #: 不参与检查的文件：演示数据（只在 SN_DEMO_SEED=true 的空库上灌数据，按设计写所有模块的表）

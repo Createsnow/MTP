@@ -196,5 +196,11 @@
   "QUERY_RANGE_PI_REQUIRED": "按流水范围查询时必须指定 PI",
   "QUERY_RANGE_INVALID": "{value} 不是 PI {pi} 的流水号或完整 SN",
   "QUERY_RANGE_REVERSED": "起始流水 {start} 大于截止流水 {end}",
-  "EXPORT_TOO_LARGE": "单次导出最多 {max} 条，请缩小筛选范围"
+  "EXPORT_TOO_LARGE": "单次导出最多 {max} 条，请缩小筛选范围",
+  "REPORT_REGISTER_NOT_FOUND": "登记记录不存在（可能已被删除），请刷新",
+  "REPORT_REGISTER_CHANGED": "这条登记记录已被其他人修改，请刷新后再改",
+  "REPORT_REGISTER_ORDER_REQUIRED": "订单必填",
+  "REPORT_REGISTER_TOO_LONG": "{field}不超过 {max} 字",
+  "REPORT_REGISTER_HEADER": "导入文件前 10 行里没有找到带「订单」列的表头",
+  "REPORT_REGISTER_IMPORT_TOO_LONG": "第 {row} 行的{field}超过 {max} 字，整个文件未导入"
 }

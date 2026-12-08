@@ -286,6 +286,13 @@ class ErrorCode(Enum):
     QUERY_RANGE_INVALID = (400, "{value} 不是 PI {pi} 的流水号或完整 SN")
     QUERY_RANGE_REVERSED = (400, "起始流水 {start} 大于截止流水 {end}")
     EXPORT_TOO_LARGE = (400, "单次导出最多 {max} 条，请缩小筛选范围")
+    # ---------- 报表管理 · 登记表 ----------
+    REPORT_REGISTER_NOT_FOUND = (404, "登记记录不存在（可能已被删除），请刷新")
+    REPORT_REGISTER_CHANGED = (409, "这条登记记录已被其他人修改，请刷新后再改")
+    REPORT_REGISTER_ORDER_REQUIRED = (400, "订单必填")
+    REPORT_REGISTER_TOO_LONG = (400, "{field}不超过 {max} 字")
+    REPORT_REGISTER_HEADER = (400, "导入文件前 10 行里没有找到带「订单」列的表头")
+    REPORT_REGISTER_IMPORT_TOO_LONG = (400, "第 {row} 行的{field}超过 {max} 字，整个文件未导入")
 
     @property
     def status(self) -> int:

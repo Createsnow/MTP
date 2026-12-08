@@ -74,7 +74,7 @@ allow_indirect_imports = false
 source_modules = ["app.modules.org"]
 forbidden_modules = [
   "app.modules.order", "app.modules.sn", "app.modules.log", "app.modules.dashboard", "app.modules.box",
-  "app.modules.pallet",
+  "app.modules.pallet", "app.modules.report",
 ]
 ignore_imports = []
 
@@ -86,6 +86,7 @@ allow_indirect_imports = false
 source_modules = ["app.modules.order"]
 forbidden_modules = [
   "app.modules.sn", "app.modules.log", "app.modules.dashboard", "app.modules.box", "app.modules.pallet",
+  "app.modules.report",
 ]
 ignore_imports = []
 
@@ -95,7 +96,9 @@ name = "SN 模块不引用日志、看板、箱号、托号"
 type = "forbidden"
 allow_indirect_imports = false
 source_modules = ["app.modules.sn"]
-forbidden_modules = ["app.modules.log", "app.modules.dashboard", "app.modules.box", "app.modules.pallet"]
+forbidden_modules = [
+  "app.modules.log", "app.modules.dashboard", "app.modules.box", "app.modules.pallet", "app.modules.report",
+]
 ignore_imports = []
 
 [[tool.importlinter.contracts]]
@@ -106,6 +109,7 @@ allow_indirect_imports = false
 source_modules = ["app.modules.log"]
 forbidden_modules = [
   "app.modules.order", "app.modules.sn", "app.modules.dashboard", "app.modules.box", "app.modules.pallet",
+  "app.modules.report",
 ]
 ignore_imports = []
 
@@ -116,7 +120,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
   "app.modules.order", "app.modules.log", "app.modules.dashboard", "app.modules.box", "app.modules.pallet",
-  "app.modules.org.services.users", "app.modules.org.routes.auth", "app.modules.org.routes.users",
+  "app.modules.report", "app.modules.org.services.users", "app.modules.org.routes.auth", "app.modules.org.routes.users",
   "app.modules.sn.api", "app.core", "app.db", "app.middleware", "app.models", "app.platform.module",
   "app.platform.events", "app.platform.audit", "app.platform.locks", "app.platform.files", "app.platform.k3",
 ]
@@ -153,4 +157,16 @@ type = "forbidden"
 allow_indirect_imports = false
 source_modules = ["app.modules.box"]
 forbidden_modules = ["app.modules.pallet"]
+ignore_imports = []
+
+[[tool.importlinter.contracts]]
+id = "report"
+name = "报表中心不引用其他业务模块的代码（SN、工单的数据只用 SQL 只读，只写自己的 rpt_ 表）"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["app.modules.report"]
+forbidden_modules = [
+  "app.modules.org", "app.modules.order", "app.modules.sn", "app.modules.log", "app.modules.dashboard",
+  "app.modules.box", "app.modules.pallet",
+]
 ignore_imports = []

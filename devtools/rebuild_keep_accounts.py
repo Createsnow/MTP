@@ -5,6 +5,8 @@ sn_k3_config（金蝶连接）、flyway_schema_history（迁移记录）。保�
 有一张不一致就不执行、列出差异。sn_seq 里批次号的当天序号（PS- / PL- / XO- 开头的行）重建后写回，
 避免同一天再建批与 MES 已收过的批次号重复。其余 sn_ 表（含旧版本留下的）全部删除，按 V1 的顺序重建（空表），
 最后把 flyway_schema_history 里 V1 的校验和改成当前脚本的，启动时不再报 migration_checksum_mismatch。
+报表管理的 rpt_ 表（登记表）与其他业务表一样重建为空表：重建前在登记表页「导出」，重建后「导入」导出的文件
+（创建人、创建时间变为导入人与导入时间）。
 
     uv run python -m devtools.rebuild_keep_accounts          # 只检查，列出会做什么（不改库）
     uv run python -m devtools.rebuild_keep_accounts --yes    # 检查通过后执行
@@ -31,6 +33,8 @@ REQUIRED_KEEP = ("sn_user", "sn_user_factory")
 #: 批次号当天序号：重建 sn_seq 后写回这些行
 SEQ_KEEP = r"^(PS|PL|XO)-"
 ALLOWED_DB = ("sn_dev", "sn_test")
+#: 本系统的表名前缀：sn_ 为 SN 中台各表，rpt_ 为报表管理（登记表，2026-12-08）；只删、重建这些前缀的表
+PREFIXES = ("sn_", "rpt_")
 PROBE = "tmp_rebuild_chk_"
 
 _CREATE = re.compile(r"^CREATE TABLE (\w+) ", re.S)
@@ -60,7 +64,7 @@ class Plan:
     creates: list[tuple[str, str]]
     #: V1 里建表之外的语句（sn_sync_state 的初始行），(表名, 语句)
     inserts: list[tuple[str, str]]
-    #: 库里现有的 sn_ 表
+    #: 库里现有的 sn_、rpt_ 表
     existing: list[str]
     #: 保留表与 V1 的差异：表名 → 差异说明
     diffs: dict[str, list[str]] = field(default_factory=dict)
@@ -153,7 +157,10 @@ def inspect(c, keep: tuple[str, ...] = KEEP) -> Plan:
     database = c.fetchone()["d"]
     c.execute(
         "SELECT table_name AS t FROM information_schema.tables WHERE table_schema = DATABASE() "
-        "AND table_type = 'BASE TABLE' AND table_name LIKE 'sn\\_%' ORDER BY table_name"
+        "AND table_type = 'BASE TABLE' AND ("
+        + " OR ".join(["table_name LIKE %s"] * len(PREFIXES))
+        + ") ORDER BY table_name",
+        tuple(x.replace("_", "\\_") + "%" for x in PREFIXES),
     )
     existing = [r["t"] for r in c.fetchall()]
     p = Plan(database, list(keep), creates, inserts, existing, checksum=checksum)

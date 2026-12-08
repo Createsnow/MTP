@@ -8,6 +8,8 @@ const BEFORE = [
   ["nav.groupWork", ["/"]],
   ["nav.groupOrder", ["/orders"]],
   ["nav.groupSn", ["/generate", "/sn-import", "/allocate", "/transfer", "/query", "/rules"]],
+  // 2026-12-08 新增报表管理（模块 report），放在 SN 管理之后；已有菜单组与页面顺序不变
+  ["nav.groupReport", ["/report/register", "/report/gen"]],
   ["nav.groupBox", ["/box/generate", "/box/transfer", "/box/query", "/box/rules"]],
   ["nav.groupPallet", ["/pallet/generate", "/pallet/transfer", "/pallet/query"]],
   ["nav.groupLog", ["/audit"]],

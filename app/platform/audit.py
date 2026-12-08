@@ -80,6 +80,11 @@ TRANSFER_DIRECT = "TRANSFER_DIRECT"
 AUDIT_ARCHIVE = "AUDIT_ARCHIVE"
 AUDIT_ARCHIVE_PURGE = "AUDIT_ARCHIVE_PURGE"
 SELF_CHECK = "SELF_CHECK"
+# 报表管理 · 登记表（2026-12-08）
+REPORT_REGISTER_CREATE = "REPORT_REGISTER_CREATE"
+REPORT_REGISTER_UPDATE = "REPORT_REGISTER_UPDATE"
+REPORT_REGISTER_DELETE = "REPORT_REGISTER_DELETE"
+REPORT_REGISTER_IMPORT = "REPORT_REGISTER_IMPORT"
 OTHER = "OTHER"
 
 
@@ -261,6 +266,10 @@ _PATH_ACTIONS = (
     (r"/api/delivery/alerts/\d+/handle", SN_ALERT_HANDLE),
     (r"/api/transfers/bill.*", TRANSFER_BILL),
     (r"/api/transfers/org/direct", TRANSFER_DIRECT),
+    (r"/api/report/register/import", REPORT_REGISTER_IMPORT),
+    (r"/api/report/register/\d+/delete", REPORT_REGISTER_DELETE),
+    (r"/api/report/register/\d+", REPORT_REGISTER_UPDATE),
+    (r"/api/report/register", REPORT_REGISTER_CREATE),
     (r"/api/mes/v1/batches/next", SN_PULL),
     (r"/api/mes/v1/receipts", SN_RECEIPT),
     (r"/api/mes/v1/.*", SN_READ),

@@ -196,5 +196,11 @@
   "QUERY_RANGE_PI_REQUIRED": "A PI is required when querying by serial range",
   "QUERY_RANGE_INVALID": "{value} is not a serial or full SN of PI {pi}",
   "QUERY_RANGE_REVERSED": "Start serial {start} is greater than end serial {end}",
-  "EXPORT_TOO_LARGE": "At most {max} rows per export; please narrow the filters"
+  "EXPORT_TOO_LARGE": "At most {max} rows per export; please narrow the filters",
+  "REPORT_REGISTER_NOT_FOUND": "Register entry not found (it may have been deleted); please refresh",
+  "REPORT_REGISTER_CHANGED": "Someone else has changed this register entry; please refresh and edit again",
+  "REPORT_REGISTER_ORDER_REQUIRED": "Order is required",
+  "REPORT_REGISTER_TOO_LONG": "{field} must be at most {max} characters",
+  "REPORT_REGISTER_HEADER": "No header row with an “订单” (Order) column was found in the first 10 rows",
+  "REPORT_REGISTER_IMPORT_TOO_LONG": "Row {row}: {field} exceeds {max} characters; nothing was imported"
 }

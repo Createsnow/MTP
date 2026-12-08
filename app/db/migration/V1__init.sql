@@ -954,3 +954,29 @@ CREATE TABLE sn_audit_archive (
   KEY ix_audit_arc_created (created_at),
   KEY ix_audit_arc_pi (pi_no)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin ROW_FORMAT=COMPRESSED COMMENT='痕迹归档';
+
+-- 报表中心 · 登记表（模块 report，2026-12-08）：各工厂手工登记的电子档订单，所有生产组织、所有页面账户都可查看和维护，
+-- 不按授权组织过滤，与号池、MES 接口无关。文字列原样保存；交期、发品质、品质OK、跟单是日期时存 yyyy-MM-dd，
+-- 也可写「取消」「待定」等文字。每行记创建人 / 时间与最后修改人 / 时间（时间按 UTC），ver 用于防止两人同时修改互相覆盖
+CREATE TABLE rpt_register (
+  id            BIGINT        NOT NULL AUTO_INCREMENT,
+  order_text    VARCHAR(500)  NOT NULL COMMENT '订单（客户 PO、PI、合同号等，原样）',
+  label_text    VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '打标贴日期（周次、SN / 标签号段等，原样）',
+  line_text     VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '线别 / 楼层',
+  description   VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '描述',
+  due_text      VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '交期',
+  qc_sent_text  VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '发品质（发品质日期）',
+  qc_ok_text    VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '品质OK（品质检 OK 未发跟单）',
+  follow_text   VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '跟单（发跟单日期）',
+  remark        VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '备注（负责人等）',
+  ver           INT           NOT NULL DEFAULT 1 COMMENT '修改版本：每改一次加 1，保存时须与读到的一致',
+  created_by    VARCHAR(32)   NOT NULL COMMENT '创建人工号',
+  created_name  VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '创建人姓名',
+  created_at    DATETIME      NOT NULL,
+  updated_by    VARCHAR(32)   NULL COMMENT '最后修改人工号（没改过为空）',
+  updated_name  VARCHAR(64)   NULL,
+  updated_at    DATETIME      NULL,
+  PRIMARY KEY (id),
+  KEY ix_rpt_register_created (created_at),
+  KEY ix_rpt_register_updated (updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登记表';

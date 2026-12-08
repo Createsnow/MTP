@@ -16,7 +16,7 @@ BEFORE_JOBS = ["daily", "gen_recover", "order_sync", "push", "bill_stats"]
 
 
 def test_modules_discovered_in_order():
-    assert list(discover()) == ["org", "order", "sn", "log", "dashboard", "box", "pallet"]
+    assert list(discover()) == ["org", "order", "sn", "log", "dashboard", "report", "box", "pallet"]
 
 
 def test_startup_steps_and_jobs_keep_previous_order():
@@ -28,11 +28,11 @@ def test_startup_steps_and_jobs_keep_previous_order():
 
 
 def test_default_enables_all_existing_modules():
-    assert [m.name for m in enabled(discover(), None)] == ["org", "order", "sn", "log", "dashboard"]
-    assert [m.name for m in enabled(discover(), " ")] == ["org", "order", "sn", "log", "dashboard"]
+    assert [m.name for m in enabled(discover(), None)] == ["org", "order", "sn", "log", "dashboard", "report"]
+    assert [m.name for m in enabled(discover(), " ")] == ["org", "order", "sn", "log", "dashboard", "report"]
     # 写的顺序不影响装配顺序
-    got = enabled(discover(), "dashboard,log,sn,order,org")
-    assert [m.name for m in got] == ["org", "order", "sn", "log", "dashboard"]
+    got = enabled(discover(), "report,dashboard,log,sn,order,org")
+    assert [m.name for m in got] == ["org", "order", "sn", "log", "dashboard", "report"]
 
 
 def test_required_and_unknown_modules():
@@ -62,15 +62,23 @@ def test_new_module_off_by_default_and_dependencies_checked():
 
 
 def test_modules_api(api, admin):
-    assert api.get("/api/modules", admin).body == {"modules": ["org", "order", "sn", "log", "dashboard"]}
+    assert api.get("/api/modules", admin).body == {"modules": ["org", "order", "sn", "log", "dashboard", "report"]}
     assert api.get("/api/modules", None).status == 401
 
 
 def test_box_and_pallet_templates_off_by_default():
     """箱号、托号模板默认不启用（正式环境不受影响）；托号依赖箱号。"""
-    assert [m.name for m in enabled(discover(), None)] == ["org", "order", "sn", "log", "dashboard"]
+    assert [m.name for m in enabled(discover(), None)] == ["org", "order", "sn", "log", "dashboard", "report"]
     both = enabled(discover(), "org,order,sn,log,dashboard,box,pallet")
     assert [m.name for m in both] == ["org", "order", "sn", "log", "dashboard", "box", "pallet"]
+    # 报表管理可以关掉（不是必须启用的模块）：其他模块照常
+    assert [m.name for m in enabled(discover(), "org,order,sn,log,dashboard")] == [
+        "org",
+        "order",
+        "sn",
+        "log",
+        "dashboard",
+    ]
     with pytest.raises(RuntimeError, match="模块 pallet（托号管理）依赖 box"):
         enabled(discover(), "org,order,sn,log,dashboard,pallet")
 

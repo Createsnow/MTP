@@ -51,6 +51,30 @@ ADDED: set[tuple[str, str]] = {
     ("/api/modules", "app.platform.module.list_modules"),
     # SN 导入页按导入单号汇总的列表（只读，非 MES 接口）
     ("/api/sn-import/imports", "app.modules.sn.routes.sn_import.import_list"),
+    # 报表管理（2026-12-08，新模块 report）：登记表、SN 生成报表；只在 /api/report 下，不碰已有接口与 MES 接口
+    *(
+        (p, f"app.modules.report.routes.register.{fn}")
+        for p, fn in (
+            ("/api/report/register", "register_list"),
+            ("/api/report/register/export-check", "register_export_check"),
+            ("/api/report/register/export", "register_export"),
+            ("/api/report/register", "register_create"),
+            ("/api/report/register/import", "register_import"),
+            ("/api/report/register/{row_id}", "register_update"),
+            ("/api/report/register/{row_id}/delete", "register_delete"),
+        )
+    ),
+    *(
+        (p, f"app.modules.report.routes.stats.{fn}")
+        for p, fn in (
+            ("/api/report/gen-rank", "gen_rank"),
+            ("/api/report/gen-rank/export-check", "gen_rank_export_check"),
+            ("/api/report/gen-rank/export", "gen_rank_export"),
+            ("/api/report/gen-detail", "gen_detail"),
+            ("/api/report/gen-detail/export-check", "gen_detail_export_check"),
+            ("/api/report/gen-detail/export", "gen_detail_export"),
+        )
+    ),
 }
 
 

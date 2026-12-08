@@ -176,6 +176,24 @@ export const api = {
   auditExportCheck: (params?: Q) => get("/audits/export-check", params),
   auditMeta: () => get("/audits/meta"),
   dashboard: () => get("/dashboard"),
+
+  // ---------------- 报表管理：登记表（所有账户可维护）、SN 生成报表（只读）
+  registerList: (params?: Q) => get("/report/register", params),
+  registerExportCheck: (params?: Q) => get("/report/register/export-check", params),
+  registerCreate: (data: Q) => post("/report/register", data),
+  registerUpdate: (id: number, data: Q) => put(`/report/register/${id}`, data),
+  registerDelete: (id: number) => post(`/report/register/${id}/delete`),
+  /** xlsx 直接作请求体（与 SN 导入相同） */
+  registerImport: (file: Blob, file_name: string) =>
+    http.post<any, any>("/report/register/import", file, {
+      params: { file_name },
+      headers: { "Content-Type": "application/octet-stream" },
+      timeout: 0,
+    }),
+  genRank: (params?: Q) => get("/report/gen-rank", params),
+  genRankExportCheck: (params?: Q) => get("/report/gen-rank/export-check", params),
+  genDetail: (params?: Q) => get("/report/gen-detail", params),
+  genDetailExportCheck: (params?: Q) => get("/report/gen-detail/export-check", params),
 };
 
 function withQuery(path: string, params: Q) {
@@ -193,6 +211,9 @@ export const urls = {
   snExport: (params: Q) => withQuery(`${base}/sn/export`, params),
   auditExport: (params: Q) => withQuery(`${base}/audits/export`, params),
   snImportTemplate: () => `${base}/sn-import/template`,
+  registerExport: (params: Q) => withQuery(`${base}/report/register/export`, params),
+  genRankExport: (params: Q) => withQuery(`${base}/report/gen-rank/export`, params),
+  genDetailExport: (params: Q) => withQuery(`${base}/report/gen-detail/export`, params),
 };
 
 export default http;

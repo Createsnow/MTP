@@ -244,6 +244,10 @@ M = {
 "actions.AUDIT_ARCHIVE": ("痕迹归档", "Audit archived", "Lưu trữ nhật ký"),
 "actions.AUDIT_ARCHIVE_PURGE": ("归档痕迹清理", "Archived audit purged", "Xóa nhật ký lưu trữ"),
 "actions.SELF_CHECK": ("每日交付自检", "Daily delivery self-check", "Tự kiểm tra giao hằng ngày"),
+"actions.REPORT_REGISTER_CREATE": ("登记表新增", "Register: add", "Sổ đăng ký: thêm"),
+"actions.REPORT_REGISTER_UPDATE": ("登记表修改", "Register: edit", "Sổ đăng ký: sửa"),
+"actions.REPORT_REGISTER_DELETE": ("登记表删除", "Register: delete", "Sổ đăng ký: xóa"),
+"actions.REPORT_REGISTER_IMPORT": ("登记表导入", "Register: import", "Sổ đăng ký: nhập"),
 "actions.OTHER": ("其他", "Other", "Khác"),
 # ---------------- login / password ----------------
 "login.title": ("登录", "Sign in", "Đăng nhập"),
