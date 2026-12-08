@@ -2,7 +2,7 @@
 
 - 登记表：所有页面账户（含别的组织的普通操作员、审计员）都可查看、新增、修改、删除；每行记创建人 / 时间与
   最后修改人 / 时间；修改带版本，别人先改了拒绝；增删改、导入留操作痕迹；按原手工登记表的列导入，导出可再导入。
-- SN 报表：一个物料行一行（SN 数量 + 单据的生成批次数、最近生成时间），按 PI 的最近生成时间从近到远排；
+- SN 报表（执行订单批次数排行榜）：一张生产订单一行，批次数多的在前，同数按 PI 最近生成时间从近到远；
   不按授权组织过滤，可按生产组织筛选；只读，不改号与交付。
 """
 
@@ -229,44 +229,30 @@ def _setup_gen(w):
     return a, b, pi1, pi2, b1, b2, b3
 
 
-def test_sn_report_rows_and_order(w, api, sql):
+def test_sn_report_rank_by_batches(w, api, sql):
     a, b, pi1, pi2, b1, b2, b3 = _setup_gen(w)
+    both = q(pi=pi1[:-1])
     # 别的组织的普通操作员也能看全部组织
     other = w.user(_emp(), "operator", _org(w))
-    r = ok(api.get("/api/report/sn" + q(pi=pi1), other))
-    got = [
-        (x["factory_code"], x["pi_no"], x["bill_no"], x["seq"], x["material_code"], x["attach_no"], x["sn_qty"])
-        for x in r["items"]
-    ]
-    # 两张单据都在第二批生成（同一时间）：按单据号、行号
-    assert sorted(got) == got
-    assert got == sorted([(a, pi1, b1, 1, "M1", "1", 3), (a, pi1, b1, 2, "M2", "2", 2), (a, pi1, b2, 1, "M3", "1", 4)])
-    # 生成批次数按单据：B1 两批，B2 一批；同一单据各行相同
-    assert {(x["bill_no"], x["seq"]): x["batches"] for x in r["items"]} == {(b1, 1): 2, (b1, 2): 2, (b2, 1): 1}
-    assert all(x["last_at"] for x in r["items"])
-    assert r["sum"] == {"lines": 3, "pis": 1, "gen_qty": 9, "imp_qty": 0, "sn_qty": 9}
+    # 生成在同一秒内完成：把 PI2 的生成挪到 1 小时后，作为最后生成的 PI
+    sql.exec("UPDATE sn_gen_job SET created_at = created_at + INTERVAL 1 HOUR WHERE pi_no = %s", pi2)
+    r = ok(api.get("/api/report/sn" + both, other))
+    rows = [(x["rank"], x["pi_no"], x["bill_no"], x["batches"], x["qty"], x["factory_code"]) for x in r["items"]]
+    # B1 两批排第一；B2、B3 都是一批：按 PI 最近生成时间从近到远（PI2 最后生成）
+    assert rows == [(1, pi1, b1, 2, 5, a), (2, pi2, b3, 1, 5, b), (3, pi1, b2, 1, 4, a)]
+    assert r["sum"] == {"bills": 3, "pis": 2, "batches": 3, "qty": 14}
+    assert all(x["first_at"] and x["last_at"] for x in r["items"])
+    # 批次数相同：PI1 的生成时间挪到更晚后，PI1 的 B2 排到 PI2 的 B3 前面
+    sql.exec("UPDATE sn_gen_job SET created_at = created_at + INTERVAL 1 DAY WHERE pi_no = %s", pi1)
+    r = ok(api.get("/api/report/sn" + both, other))
+    assert [x["bill_no"] for x in r["items"]] == [b1, b2, b3]
     # 生产组织筛选
     r = ok(api.get("/api/report/sn" + q(factory_code=b), other))
-    assert [(x["pi_no"], x["bill_no"], x["attach_no"], x["sn_qty"], x["batches"]) for x in r["items"]] == [
-        (pi2, b3, "7", 5, 1)
-    ]
+    assert [(x["pi_no"], x["bill_no"], x["batches"], x["qty"]) for x in r["items"]] == [(pi2, b3, 1, 5)]
     assert r["items"][0]["factory_name"] == f"组织{b}"
-    # 默认排序：PI 的最近生成时间从近到远（把 PI1 的生成时间往前挪，PI2 就排在前面；反过来 PI1 在前）
-    both = q(pi=pi1[:-1])
-    sql.exec("UPDATE sn_gen_job SET created_at = created_at - INTERVAL 1 DAY WHERE pi_no = %s", pi1)
-    assert [x["pi_no"] for x in ok(api.get("/api/report/sn" + both, other))["items"]] == [pi2, pi1, pi1, pi1]
-    sql.exec("UPDATE sn_gen_job SET created_at = created_at + INTERVAL 2 DAY WHERE pi_no = %s", pi1)
-    assert [x["pi_no"] for x in ok(api.get("/api/report/sn" + both, other))["items"]] == [pi1, pi1, pi1, pi2]
-    # 同一 PI 内：最近生成的单据在前（B1 第一批挪到更晚，B1 在 B2 前；B2 挪到更晚则 B2 在前）
-    sql.exec(
-        "UPDATE sn_gen_job SET created_at = created_at + INTERVAL 1 HOUR WHERE pi_no = %s ORDER BY id DESC LIMIT 1", pi1
-    )
-    sql.exec(
-        "UPDATE sn_gen_job SET created_at = created_at + INTERVAL 2 HOUR WHERE pi_no = %s ORDER BY id LIMIT 1", pi1
-    )
-    r = ok(api.get("/api/report/sn" + q(pi=pi1), other))
-    assert [(x["bill_no"], x["seq"]) for x in r["items"]] == [(b1, 1), (b1, 2), (b2, 1)]
-    # 日期筛选按单据的最近生成时间：今天之后没有
+    # 单据筛选
+    assert [x["bill_no"] for x in ok(api.get("/api/report/sn" + q(bill_no=b2), other))["items"]] == [b2]
+    # 日期筛选：只统计该时段的批次（今天之后没有）
     assert ok(api.get("/api/report/sn" + q(pi=pi1, **{"from": "2999-01-01"}), other))["total"] == 0
     assert api.get("/api/report/sn" + q(**{"from": "2026-02-01", "to": "2026-01-01"}), other).code == "VALIDATION"
     # 失败的生成不算批次
@@ -274,45 +260,28 @@ def test_sn_report_rows_and_order(w, api, sql):
         "INSERT INTO sn_gen_job(gen_batch, pi_no, scope, qty, start_seq_dec, end_seq_dec, start_sn, end_sn, status, "
         "preview_token, plan_json, created_by, created_at) SELECT CONCAT(gen_batch, 'F'), pi_no, scope, qty, "
         "start_seq_dec, end_seq_dec, start_sn, end_sn, 'FAILED', MD5(CONCAT(preview_token, 'F')), plan_json, "
-        "created_by, created_at + INTERVAL 9 DAY FROM sn_gen_job WHERE pi_no = %s AND status = 'SUCCESS' LIMIT 1",
+        "created_by, created_at FROM sn_gen_job WHERE pi_no = %s AND status = 'SUCCESS' LIMIT 1",
         pi2,
     )
-    x = ok(api.get("/api/report/sn" + q(pi=pi2), other))["items"][0]
-    assert x["batches"] == 1
-    # 导出
+    assert ok(api.get("/api/report/sn" + q(pi=pi2), other))["items"][0]["batches"] == 1
+    # 导出（顺序同页面）
     tok = f"Bearer {other}"
-    sheet = xlsx_rows(api.client.get("/api/report/sn/export" + q(pi=pi1), headers={"Authorization": tok}).content)
-    assert sheet[0] == [
-        "生产组织",
-        "生产组织编号",
-        "PI",
-        "生产订单",
-        "ERP行号",
-        "料号",
-        "项次",
-        "SN数量",
-        "其中生成",
-        "其中导入",
-        "生成批次数",
-        "最近生成时间",
+    sheet = xlsx_rows(api.client.get("/api/report/sn/export" + both, headers={"Authorization": tok}).content)
+    assert sheet[0] == ["排名", "生产组织", "PI", "生产订单", "生成批次数", "生成枚数", "第一次生成", "最近一次生成"]
+    assert [x[:6] for x in sheet[1:]] == [
+        [1, f"组织{a}（{a}）", pi1, b1, 2, 5],
+        [2, f"组织{a}（{a}）", pi1, b2, 1, 4],
+        [3, f"组织{b}（{b}）", pi2, b3, 1, 5],
     ]
-    assert [x[2:8] + [x[10]] for x in sheet[1:]] == [
-        [pi1, b1, 1, "M1", "1", 3, 2],
-        [pi1, b1, 2, "M2", "2", 2, 2],
-        [pi1, b2, 1, "M3", "1", 4, 1],
-    ]
-    assert ok(api.get("/api/report/sn/export-check" + q(pi=pi1), other))["rows"] == 3
+    assert ok(api.get("/api/report/sn/export-check" + both, other))["rows"] == 3
 
 
-def test_sn_report_follows_current_sns(w, api, sql):
+def test_sn_report_is_generation_history(w, api, sql):
     a, b, pi1, pi2, b1, b2, b3 = _setup_gen(w)
     aud = w.user(_emp(), "auditor", _org(w))
-    # 删掉一行的号：SN 数量随现有的号减少，生成批次数（生成历史）不变
+    # 删掉一行的号：排行（生成历史）不变
     ok(w.delete(pi1, lines=[(b1, 2)], reason="report test"))
     r = ok(api.get("/api/report/sn" + q(pi=pi1), aud))
-    assert sorted((x["bill_no"], x["seq"], x["sn_qty"], x["batches"]) for x in r["items"]) == sorted(
-        [(b1, 1, 3, 2), (b2, 1, 4, 1)]
-    )
-    assert r["sum"]["sn_qty"] == 7
+    assert [(x["bill_no"], x["batches"], x["qty"]) for x in r["items"]] == [(b1, 2, 5), (b2, 1, 4)]
     # 只读：号的状态没动
     assert sql.count("SELECT COUNT(*) FROM sn_item WHERE pi_no = %s AND status <> 'PENDING_ALLOC'", pi1) == 0

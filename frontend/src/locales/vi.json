@@ -1238,19 +1238,15 @@
   },
   "snReport": {
     "title": "Báo cáo SN",
-    "desc": "Mọi tổ chức sản xuất đều xem được, lọc được theo tổ chức. Mỗi dòng lệnh một hàng: số lượng SN là số hiện có (tạo + nhập, cùng cách tính với “Đã tạo” trên trang tạo SN); số lô tạo và thời gian tạo gần nhất tính theo lệnh (mỗi lần “Tạo” thành công trên trang tạo là một lô). Sắp xếp theo thời gian tạo gần nhất của PI (muộn nhất trong các lệnh của PI), mới nhất trước.",
-    "dateTip": "Lọc theo ngày tạo gần nhất của lệnh ({tz})",
+    "desc": "Xếp hạng lệnh sản xuất theo số lô tạo; mọi tổ chức sản xuất đều xem được, lọc được theo tổ chức. Mỗi lệnh một hàng: mỗi lần “Tạo” thành công trên trang tạo có lệnh này là một lô (thất bại, hủy không tính), số lượng tại thời điểm tạo. Nhiều lô nhất trước; bằng nhau thì theo thời gian tạo gần nhất của PI, mới nhất trước.",
+    "dateTip": "Ngày tạo ({tz}): chỉ tính các lô trong khoảng này",
+    "rank": "Hạng",
     "bill": "Lệnh sản xuất",
     "batches": "Số lô tạo",
+    "genQty": "SL đã tạo",
+    "firstAt": "Tạo lần đầu",
     "lastAt": "Tạo gần nhất",
-    "material": "Mã hàng",
-    "attach": "Hạng mục",
-    "seq": "Số dòng ERP",
-    "snQty": "Số lượng SN",
-    "ofGen": "Trong đó tạo",
-    "ofImp": "Trong đó nhập",
-    "gone": "Đã rời ảnh chụp",
-    "sum": "Tổng {pis} PI, {lines} dòng, {qty} SN ({gen} tạo, {imp} nhập)"
+    "sum": "Tổng {bills} lệnh, {pis} PI, {batches} lô, {qty} SN"
   },
   "rules": {
     "title": "Thư viện quy tắc SN",

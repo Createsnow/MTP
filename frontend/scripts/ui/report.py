@@ -1,4 +1,4 @@
-# 报表管理（2026-12-08）：登记表、SN 报表（一个物料行一行，按 PI 最近生成时间排）
+# 报表管理（2026-12-08）：登记表、SN 报表（执行订单批次数排行榜）
 M = {
 "nav.groupReport": ("报表管理", "Reports", "Quản lý báo cáo"),
 "nav.register": ("登记表", "Register", "Sổ đăng ký"),
@@ -37,19 +37,15 @@ M = {
 "register.importRun": ("确定导入", "Import", "Nhập"),
 "register.imported": ("已导入 {n} 行", "Imported {n} rows", "Đã nhập {n} dòng"),
 "register.never": ("未修改", "Not changed", "Chưa sửa"),
-# ---------- SN 报表
+# ---------- SN 报表（执行订单批次数排行榜）
 "snReport.title": ("SN 报表", "SN report", "Báo cáo SN"),
-"snReport.desc": ("所有生产组织都可查看，可按生产组织筛选。一个物料行一行：SN 数量为现有的号（生成的 + 导入的，与 SN 生成页「已生成」同一口径）；生成批次数、最近生成时间按单据算（生成页每成功执行一次「生成」为一个批次）。按 PI 的最近生成时间（PI 下各单据最近一次生成中最晚的）从近到远排。", "Visible to all production orgs, filterable by org. One row per order line: SN qty is the SNs it holds now (generated + imported, same as “Generated” on the SN generation page); batches and last generated time are per production order (each successful “Generate” on the generation page is one batch). Sorted by each PI's last generated time (the latest among its orders), newest first.", "Mọi tổ chức sản xuất đều xem được, lọc được theo tổ chức. Mỗi dòng lệnh một hàng: số lượng SN là số hiện có (tạo + nhập, cùng cách tính với “Đã tạo” trên trang tạo SN); số lô tạo và thời gian tạo gần nhất tính theo lệnh (mỗi lần “Tạo” thành công trên trang tạo là một lô). Sắp xếp theo thời gian tạo gần nhất của PI (muộn nhất trong các lệnh của PI), mới nhất trước."),
-"snReport.dateTip": ("按单据最近一次生成的日期筛选（{tz}）", "Filter by the order's last generated date ({tz})", "Lọc theo ngày tạo gần nhất của lệnh ({tz})"),
+"snReport.desc": ("执行订单批次数排行榜，所有生产组织都可查看，可按生产组织筛选。一张生产订单一行：生成页每成功执行一次「生成」且包含这张订单为一个批次（失败、取消不算），枚数为生成当时的枚数；批次数多的排在前，批次数相同的按 PI 最近一次生成时间从近到远。", "Ranking of production orders by generation batches; visible to all production orgs, filterable by org. One row per production order: each successful “Generate” on the generation page that includes the order is one batch (failed or cancelled runs do not count), with the quantity at generation time. Most batches first; ties by the PI's last generated time, newest first.", "Xếp hạng lệnh sản xuất theo số lô tạo; mọi tổ chức sản xuất đều xem được, lọc được theo tổ chức. Mỗi lệnh một hàng: mỗi lần “Tạo” thành công trên trang tạo có lệnh này là một lô (thất bại, hủy không tính), số lượng tại thời điểm tạo. Nhiều lô nhất trước; bằng nhau thì theo thời gian tạo gần nhất của PI, mới nhất trước."),
+"snReport.dateTip": ("生成日期（{tz}）：只统计这段时间内的生成批次", "Generation date ({tz}): counts only batches in this period", "Ngày tạo ({tz}): chỉ tính các lô trong khoảng này"),
+"snReport.rank": ("排名", "Rank", "Hạng"),
 "snReport.bill": ("生产订单", "Production order", "Lệnh sản xuất"),
 "snReport.batches": ("生成批次数", "Batches", "Số lô tạo"),
+"snReport.genQty": ("生成枚数", "Generated qty", "SL đã tạo"),
+"snReport.firstAt": ("第一次生成", "First generated", "Tạo lần đầu"),
 "snReport.lastAt": ("最近一次生成", "Last generated", "Tạo gần nhất"),
-"snReport.material": ("料号", "Item No.", "Mã hàng"),
-"snReport.attach": ("项次", "Item line", "Hạng mục"),
-"snReport.seq": ("ERP行号", "ERP line No.", "Số dòng ERP"),
-"snReport.snQty": ("SN 数量", "SN qty", "Số lượng SN"),
-"snReport.ofGen": ("其中生成", "Generated", "Trong đó tạo"),
-"snReport.ofImp": ("其中导入", "Imported", "Trong đó nhập"),
-"snReport.gone": ("已离开快照", "Left snapshot", "Đã rời ảnh chụp"),
-"snReport.sum": ("合计 {pis} 个 PI，{lines} 个物料行，SN {qty} 枚（生成 {gen}，导入 {imp}）", "{pis} PIs, {lines} order lines, {qty} SNs in total ({gen} generated, {imp} imported)", "Tổng {pis} PI, {lines} dòng, {qty} SN ({gen} tạo, {imp} nhập)"),
+"snReport.sum": ("合计 {bills} 张生产订单、{pis} 个 PI，{batches} 个批次，{qty} 枚", "{bills} production orders, {pis} PIs, {batches} batches, {qty} SNs in total", "Tổng {bills} lệnh, {pis} PI, {batches} lô, {qty} SN"),
 }

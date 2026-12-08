@@ -1238,19 +1238,15 @@
   },
   "snReport": {
     "title": "SN report",
-    "desc": "Visible to all production orgs, filterable by org. One row per order line: SN qty is the SNs it holds now (generated + imported, same as “Generated” on the SN generation page); batches and last generated time are per production order (each successful “Generate” on the generation page is one batch). Sorted by each PI's last generated time (the latest among its orders), newest first.",
-    "dateTip": "Filter by the order's last generated date ({tz})",
+    "desc": "Ranking of production orders by generation batches; visible to all production orgs, filterable by org. One row per production order: each successful “Generate” on the generation page that includes the order is one batch (failed or cancelled runs do not count), with the quantity at generation time. Most batches first; ties by the PI's last generated time, newest first.",
+    "dateTip": "Generation date ({tz}): counts only batches in this period",
+    "rank": "Rank",
     "bill": "Production order",
     "batches": "Batches",
+    "genQty": "Generated qty",
+    "firstAt": "First generated",
     "lastAt": "Last generated",
-    "material": "Item No.",
-    "attach": "Item line",
-    "seq": "ERP line No.",
-    "snQty": "SN qty",
-    "ofGen": "Generated",
-    "ofImp": "Imported",
-    "gone": "Left snapshot",
-    "sum": "{pis} PIs, {lines} order lines, {qty} SNs in total ({gen} generated, {imp} imported)"
+    "sum": "{bills} production orders, {pis} PIs, {batches} batches, {qty} SNs in total"
   },
   "rules": {
     "title": "SN rule library",

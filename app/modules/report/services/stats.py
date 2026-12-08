@@ -1,18 +1,15 @@
-"""SN 报表（报表管理，只读）：所有页面账户都可看全部生产组织（不按授权组织过滤），可按生产组织筛选。
+"""SN 报表（报表管理，只读）：执行订单批次数排行榜。所有页面账户都可看全部生产组织（不按授权组织过滤）。
 
-一张表，一个物料行一行：生产组织、PI、生产订单、ERP行号、料号、项次、SN 数量（生成 + 导入）、所在单据的生成批次数、
-最近生成时间。
+一张表，一张生产订单（单据）一行：排名、生产组织、PI、生产订单、生成批次数、生成枚数、第一次 / 最近一次生成时间。
 
-- SN 数量 = 现在挂在这个物料行下的号：本系统生成的（sn_line_count.gen_count，与生产订单页、SN 生成页物料行的
-  「已生成」同一口径，删号、转出后减少，转入后增加）+ SN 导入的（还在的导入号，按号现在所在的单据与行号）。
-- 生成批次数、最近生成时间按单据算（同一单据的各物料行相同）：一个批次 = 生成页成功执行一次「生成」
-  （sn_gen_job.status = SUCCESS，失败、取消不算）且计划里有这张单据；只有导入号的单据没有生成时间。
-- 排序（默认、唯一）：按 PI 的最近生成时间（PI 下各单据最近生成时间中最晚的）从近到远，同一 PI 内单据按最近生成时间
-  从近到远，再按 ERP 行号；没有生成时间的排在后面。
-- 生成日期筛选按单据的最近生成时间（账户时区）。
-- PI、生产组织、料号、项次取订单快照（项次以页面填写的为准，同 SN 生成页）；单据已离开快照的取已出号单据台账
-  与号上的值。
-- 只读生成任务、物料行计数与导入记录，不对号池全表汇总。
+- 一个批次 = 生成页点一次「生成」、成功完成的一个生成任务（sn_gen_job.status = SUCCESS，批次号 gen_batch），且计划里有
+  这张单据；失败、取消的不算。一个批次可含同一 PI 的多张单据，每张单据各算一次。
+- 生成枚数为生成时的枚数（之后删号、转移不回改，是生成的历史记录）；SN 导入的号不是生成，不在这里。
+- 生产组织取生成计划里物料行的组织（早先的计划没有时取已出号单据台账）。
+- 排序（固定）：生成批次数多的在前；批次数相同的，按 PI 的最近生成时间（PI 下各单据最近一次生成中最晚的）从近到远，
+  同一 PI 内按单据最近生成时间从近到远。
+- 生成日期筛选：只统计该日期范围（账户时区）内的生成批次（即该时段的排行）。
+- 只读生成任务表（每次生成一行），不读号池。
 """
 
 from __future__ import annotations
@@ -34,7 +31,6 @@ class Filter:
     factory_code: str | None = None
     pi: str | None = None
     bill_no: str | None = None
-    material: str | None = None
     date_from: date | None = None
     date_to: date | None = None
     tz_offset_min: int = util.DEFAULT_TZ_OFFSET_MIN
@@ -57,113 +53,88 @@ def _day_range(f: Filter) -> tuple[datetime, datetime] | None:
     return frm, to
 
 
-#: 物料行（单据 + 行号）上现有的号：本系统生成的（物料行计数）+ 还在的导入号（按号现在所在的单据、导入记录的当前行号）
-_LINE_KEYS = (
-    "SELECT bill_no, seq, SUM(g) gen_qty, SUM(i) imp_qty FROM ("
-    "SELECT bill_no, seq, gen_count g, 0 i FROM sn_line_count WHERE gen_count > 0 "
-    "UNION ALL SELECT s.bill_no, im.cur_bill_seq, 0, COUNT(*) FROM sn_import_item im "
-    "JOIN sn_item s ON s.seq_pi_no = '' AND s.seq_dec = im.id AND s.origin = 'IMPORT' "
-    "WHERE im.deleted_at IS NULL GROUP BY s.bill_no, im.cur_bill_seq"
-    ") u GROUP BY bill_no, seq"
-)
-
-#: 单据的生成批次数与最近生成时间：成功的生成任务，计划里有这张单据（JSON_TABLE 的字符列按 utf8mb4_bin，
-#: 与各业务表的编码列比较不报排序规则冲突）
-_BILL_GEN = (
-    "SELECT t.bill_no, COUNT(DISTINCT j.id) batches, MAX(j.created_at) last_at FROM sn_gen_job j CROSS JOIN "
+#: 生成计划里的物料行（JSON_TABLE 的字符列按 utf8mb4_bin，与各业务表的编码列比较不报排序规则冲突）
+_ITEMS = (
     "JSON_TABLE(j.plan_json, '$.items[*]' COLUMNS ("
-    "bill_no VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$.bill_no')) t "
-    "WHERE j.status = 'SUCCESS' AND t.bill_no IS NOT NULL GROUP BY t.bill_no"
+    "bill_no VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$.bill_no', "
+    "org_code VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$.org_code', "
+    "qty BIGINT PATH '$.qty')) t"
 )
 
-_LINES = (
-    "SELECT k.bill_no, k.seq, k.gen_qty, k.imp_qty, "
-    "COALESCE(m.pi, l.pi, '') pi_no, COALESCE(m.org_code, l.org_code, '') org_code, "
-    "COALESCE(m.org_name, l.org_name, '') org_name, "
-    "COALESCE(m.material_code, c.material_code, '') material_code, "
-    # 项次：页面填写的（物料没变时）优先，其次金蝶值（与工单模块 orders.effective_attach 同一口径）
-    "CASE WHEN fa.manual_value IS NOT NULL AND fa.material_code = COALESCE(m.material_code, c.material_code, '') "
-    "THEN fa.manual_value ELSE COALESCE(m.attach_no, '') END attach_no, "
-    "m.bill_no IS NULL gone, COALESCE(g.batches, 0) batches, g.last_at "
-    f"FROM ({_LINE_KEYS}) k "
-    "LEFT JOIN sn_prd_mo m ON m.bill_no = k.bill_no AND m.seq = k.seq "
-    "LEFT JOIN sn_bill_ledger l ON l.bill_no = k.bill_no "
-    "LEFT JOIN sn_line_count c ON c.bill_no = k.bill_no AND c.seq = k.seq "
-    "LEFT JOIN sn_line_fill fa ON fa.bill_no = k.bill_no AND fa.seq = k.seq AND fa.kind = 'ATTACH' "
-    f"LEFT JOIN ({_BILL_GEN}) g ON g.bill_no = k.bill_no"
-)
 
-#: PI 的最近生成时间 = PI 下各单据最近生成时间中最晚的（筛选前算，按单据、料号筛选时 PI 的先后不变）
-_ROWS = f"SELECT x.*, MAX(x.last_at) OVER (PARTITION BY x.pi_no) pi_last FROM ({_LINES}) x"
-
-#: 最近生成的 PI 在前；同一 PI 内最近生成的单据在前，再按行号；没有生成时间（只有导入号）的在后
-_ORDER = "pi_last IS NULL, pi_last DESC, pi_no, last_at IS NULL, last_at DESC, bill_no, seq"
-
-
-def _sql(f: Filter) -> tuple[str, list]:
-    outer, args = " WHERE 1=1", []
-    if util.trim(f.factory_code):
-        outer += " AND d.org_code = %s"
-        args.append(util.trim(f.factory_code))
-    for col, v in (("d.pi_no", f.pi), ("d.bill_no", f.bill_no), ("d.material_code", f.material)):
-        v = util.trim(v)
-        if v:
-            outer += f" AND {col} LIKE %s"
-            args.append(util.like_any(v))
+def _job_bills(f: Filter) -> tuple[str, list]:
+    """每个成功的生成批次 × 单据一行：批次 id、PI、单据、生产组织、枚数、生成时间（已按筛选条件过滤）。"""
+    where, args = " WHERE j.status = 'SUCCESS' AND t.bill_no IS NOT NULL", []
     rng = _day_range(f)
     if rng:
-        outer += " AND d.last_at >= %s AND d.last_at < %s"
+        where += " AND j.created_at >= %s AND j.created_at < %s"
         args += list(rng)
-    return f"SELECT * FROM ({_ROWS}) d{outer}", args
+    pi = util.trim(f.pi)
+    if pi:
+        where += " AND j.pi_no LIKE %s"
+        args.append(util.like_any(pi))
+    sql = (
+        "SELECT j.id, j.pi_no, t.bill_no, COALESCE(NULLIF(MAX(t.org_code), ''), MAX(l.org_code), '') org_code, "
+        "SUM(COALESCE(t.qty, 0)) qty, j.created_at at "
+        f"FROM sn_gen_job j CROSS JOIN {_ITEMS} LEFT JOIN sn_bill_ledger l ON l.bill_no = t.bill_no"
+        f"{where} GROUP BY j.id, j.pi_no, t.bill_no, j.created_at"
+    )
+    outer, oargs = " WHERE 1=1", []
+    if util.trim(f.factory_code):
+        outer += " AND x.org_code = %s"
+        oargs.append(util.trim(f.factory_code))
+    bill = util.trim(f.bill_no)
+    if bill:
+        outer += " AND x.bill_no LIKE %s"
+        oargs.append(util.like_any(bill))
+    return f"({sql}) x{outer}", [*args, *oargs]
 
 
-def _gone_attach(rows: list[dict]) -> None:
-    """已离开订单快照的物料行：项次取号上的（生成时写定）。"""
-    keys = [(r["bill_no"], int(r["seq"])) for r in rows if r["gone"] and not r["attach_no"]]
-    if not keys:
-        return
-    got: dict[tuple[str, int], str] = {}
-    for i in range(0, len(keys), 500):
-        part = keys[i : i + 500]
-        cond = " OR ".join(["(bill_no = %s AND bill_seq = %s)"] * len(part))
-        for r in db.all(
-            f"SELECT bill_no, bill_seq, MAX(attach_no) a FROM sn_item WHERE {cond} GROUP BY bill_no, bill_seq",
-            *[x for k in part for x in k],
-        ):
-            got[(r["bill_no"], int(r["bill_seq"]))] = r["a"] or ""
-    for r in rows:
-        if r["gone"] and not r["attach_no"]:
-            r["attach_no"] = got.get((r["bill_no"], int(r["seq"])), "")
+def _rank_sql(f: Filter) -> tuple[str, list]:
+    """一张单据一行，带 PI 的最近生成时间 pi_last（PI 下各单据最近一次生成中最晚的，批次数相同时排序用）。"""
+    src, args = _job_bills(f)
+    bills = (
+        "SELECT x.pi_no, x.bill_no, COUNT(*) batches, SUM(x.qty) qty, MAX(x.org_code) org_code, "
+        f"MIN(x.at) first_at, MAX(x.at) last_at FROM {src} GROUP BY x.pi_no, x.bill_no"
+    )
+    return f"SELECT b.*, MAX(b.last_at) OVER (PARTITION BY b.pi_no) pi_last FROM ({bills}) b", args
 
 
-def _row(r: dict, names: dict[str, str]) -> dict:
-    gen, imp = int(r["gen_qty"] or 0), int(r["imp_qty"] or 0)
+#: 批次数多的在前；同数按 PI 最近生成时间从近到远，同一 PI 内按单据最近生成时间从近到远
+_ORDER = "batches DESC, pi_last DESC, pi_no, last_at DESC, bill_no"
+
+
+def _row(r: dict, no: int, names: dict[str, str]) -> dict:
+    org = r["org_code"] or ""
     return {
-        "factory_code": r["org_code"],
-        "factory_name": names.get(r["org_code"]) or r["org_name"] or r["org_code"],
+        "rank": no,
+        "factory_code": org,
+        "factory_name": names.get(org) or org,
         "pi_no": r["pi_no"],
         "bill_no": r["bill_no"],
-        "seq": int(r["seq"]),
-        "material_code": r["material_code"],
-        "attach_no": r["attach_no"],
-        "gen_qty": gen,
-        "imp_qty": imp,
-        "sn_qty": gen + imp,
         "batches": int(r["batches"] or 0),
+        "qty": int(r["qty"] or 0),
+        "first_at": util.jv(r["first_at"]),
         "last_at": util.jv(r["last_at"]),
-        "gone": bool(r["gone"]),
     }
 
 
 def report(f: Filter, page: util.Page) -> dict:
-    sql, args = _sql(f)
-    sums = db.one(f"SELECT COUNT(*) n, SUM(gen_qty) g, SUM(imp_qty) i, COUNT(DISTINCT pi_no) p FROM ({sql}) s", *args)
-    rows = db.all(f"{sql} ORDER BY {_ORDER} LIMIT %s, %s", *args, page.offset, page.size)
-    _gone_attach(rows)
+    sql, args = _rank_sql(f)
+    total = int(db.scalar(f"SELECT COUNT(*) FROM ({sql}) g", *args) or 0)
+    rows = db.all(f"SELECT * FROM ({sql}) g ORDER BY {_ORDER} LIMIT %s, %s", *args, page.offset, page.size)
     names = factory_names()
-    out = util.page_result([_row(r, names) for r in rows], int(sums["n"] or 0), page)
-    g, i = int(sums["g"] or 0), int(sums["i"] or 0)
-    out["sum"] = {"lines": int(sums["n"] or 0), "pis": int(sums["p"] or 0), "gen_qty": g, "imp_qty": i, "sn_qty": g + i}
+    out = util.page_result([_row(r, page.offset + i + 1, names) for i, r in enumerate(rows)], total, page)
+    src, sargs = _job_bills(f)
+    sums = db.one(
+        f"SELECT COUNT(DISTINCT x.id) batches, SUM(x.qty) qty, COUNT(DISTINCT x.pi_no) pis FROM {src}", *sargs
+    )
+    out["sum"] = {
+        "bills": total,
+        "pis": int(sums["pis"] or 0),
+        "batches": int(sums["batches"] or 0),
+        "qty": int(sums["qty"] or 0),
+    }
     return out
 
 
@@ -172,47 +143,33 @@ def _local(v: datetime | None, off: int) -> str | None:
 
 
 def report_export(f: Filter) -> Iterator[bytes]:
-    sql, args = _sql(f)
+    sql, args = _rank_sql(f)
     names = factory_names()
 
     def rows() -> Iterator[list]:
-        data = db.all(f"{sql} ORDER BY {_ORDER} LIMIT %s", *args, EXPORT_MAX)
-        _gone_attach(data)
-        for r in data:
-            x = _row(r, names)
+        for i, r in enumerate(db.all(f"SELECT * FROM ({sql}) g ORDER BY {_ORDER} LIMIT %s", *args, EXPORT_MAX)):
+            x = _row(r, i + 1, names)
+            org = (
+                f"{x['factory_name']}（{x['factory_code']}）"
+                if x["factory_name"] != x["factory_code"]
+                else x["factory_code"]
+            )
             yield [
-                x["factory_name"],
-                x["factory_code"],
+                x["rank"],
+                org,
                 x["pi_no"],
                 x["bill_no"],
-                x["seq"],
-                x["material_code"],
-                x["attach_no"],
-                x["sn_qty"],
-                x["gen_qty"],
-                x["imp_qty"],
                 x["batches"],
+                x["qty"],
+                _local(r["first_at"], f.tz_offset_min),
                 _local(r["last_at"], f.tz_offset_min),
             ]
 
-    headers = [
-        "生产组织",
-        "生产组织编号",
-        "PI",
-        "生产订单",
-        "ERP行号",
-        "料号",
-        "项次",
-        "SN数量",
-        "其中生成",
-        "其中导入",
-        "生成批次数",
-        "最近生成时间",
-    ]
+    headers = ["排名", "生产组织", "PI", "生产订单", "生成批次数", "生成枚数", "第一次生成", "最近一次生成"]
     return files.xlsx_bytes("SN报表", headers, rows())
 
 
 def export_check(f: Filter) -> dict:
-    sql, args = _sql(f)
-    n = int(db.scalar(f"SELECT COUNT(*) FROM ({sql}) s", *args) or 0)
+    sql, args = _rank_sql(f)
+    n = int(db.scalar(f"SELECT COUNT(*) FROM ({sql}) g", *args) or 0)
     return {"limit": EXPORT_MAX, "truncated": n > EXPORT_MAX, "rows": min(n, EXPORT_MAX)}
