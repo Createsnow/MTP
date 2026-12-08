@@ -302,6 +302,16 @@ class ErrorCode(Enum):
     REPORT_REGISTER_COL_DUPLICATE = (400, "列名「{label}」与已有的列重名（导入时按列名认列）")
     REPORT_REGISTER_COL_AFTER = (400, "插入位置无效：请选择插在哪一列之后（刷新后重选）")
     REPORT_REGISTER_COL_TOO_MANY = (400, "最多新增 {max} 列")
+    REPORT_REGISTER_COL_RESTORE_DUP = (409, "恢复后列名「{label}」与现有的列重名：先把其中一列改名再操作")
+    REPORT_REGISTER_COMMIT_NOT_FOUND = (404, "提交记录不存在")
+    REPORT_REGISTER_NOTHING_TO_UNDO = (400, "没有可以后退的操作")
+    REPORT_REGISTER_NOTHING_TO_REDO = (400, "没有可以前进的操作（后退之后又有新的修改时不能前进）")
+    REPORT_REGISTER_NOTHING_TO_ROLLBACK = (400, "已经是这个版本，没有要恢复的内容")
+    REPORT_REGISTER_HISTORY_CHANGED = (409, "登记表刚被其他人改过，请刷新后再操作")
+    REPORT_REGISTER_HISTORY_CONFLICT = (409, "{what}之后又被改过，不能单独撤销；可用「回滚」把整表回到某个版本")
+    REPORT_REGISTER_NOT_REVERTIBLE = (400, "这条提交已被撤销，或本身是后退 / 前进，不能撤销")
+    REPORT_REGISTER_ROW_VERSION_DELETED = (400, "这个版本是删除后的状态，不能恢复到它")
+    REPORT_REGISTER_RELEASE_NAME = (400, "版本名必填，不超过 {max} 字")
 
     @property
     def status(self) -> int:

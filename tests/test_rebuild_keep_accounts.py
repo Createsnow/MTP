@@ -187,7 +187,13 @@ def test_only_report_keeps_sn_tables_and_carries_register(report_cur) -> None:
     assert rk.problems(plan) == [] and plan.diffs == {}
     assert plan.drop == ["rpt_old", "rpt_register"] and plan.carry == ["rpt_register"]
     assert plan.obsolete == ["rpt_old"] and plan.seq_rows == []
-    assert sorted(plan.create) == ["rpt_register", "rpt_register_col"]
+    assert sorted(plan.create) == [
+        "rpt_register",
+        "rpt_register_change",
+        "rpt_register_col",
+        "rpt_register_commit",
+        "rpt_register_release",
+    ]
 
     rk.execute(cur, plan)
 

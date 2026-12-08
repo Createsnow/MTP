@@ -1,6 +1,13 @@
 <template>
   <div class="page page--fill">
     <PageHead :title="t('register.title')" :desc="t('register.desc')">
+      <el-tooltip :content="hd.undo ? t('register.undoTip', tipArgs(hd.undo)) : t('register.nothingUndo')" placement="bottom">
+        <span><el-button :disabled="!hd.undo" :loading="busy === 'undo'" @click="undo"><el-icon><RefreshLeft /></el-icon><span>{{ t("register.undo") }}</span></el-button></span>
+      </el-tooltip>
+      <el-tooltip :content="hd.redo ? t('register.redoTip', tipArgs(hd.redo)) : t('register.nothingRedo')" placement="bottom">
+        <span><el-button :disabled="!hd.redo" :loading="busy === 'redo'" @click="redo"><el-icon><RefreshRight /></el-icon><span>{{ t("register.redo") }}</span></el-button></span>
+      </el-tooltip>
+      <el-button @click="openHistory"><el-icon><Clock /></el-icon><span>{{ t("register.history") }}</span></el-button>
       <el-button @click="openCols"><el-icon><Setting /></el-icon><span>{{ t("register.columns") }}</span></el-button>
       <el-button @click="openImport"><el-icon><Upload /></el-icon><span>{{ t("register.import") }}</span></el-button>
       <el-button :loading="exporting" @click="exportFile"><el-icon><Download /></el-icon><span>{{ t("common.export") }}</span></el-button>
@@ -30,7 +37,7 @@
             <template #default="{ row }">{{ who(row.created_by, row.created_name) }}</template>
           </el-table-column>
           <el-table-column prop="created_at" :label="t('register.createdAt')" width="160" sortable="custom">
-            <template #default="{ row }"><span class="num">{{ fmt(row.created_at) }}</span></template>
+            <template #default="{ row }"><span class="num nowrap">{{ fmt(row.created_at) }}</span></template>
           </el-table-column>
           <el-table-column :label="t('register.updatedBy')" width="120" show-overflow-tooltip>
             <template #default="{ row }">{{ row.updated_by ? who(row.updated_by, row.updated_name) : "—" }}</template>
@@ -38,9 +45,10 @@
           <el-table-column prop="updated_at" :label="t('register.updatedAt')" width="160" sortable="custom">
             <template #default="{ row }"><span class="num">{{ row.updated_at ? fmt(row.updated_at) : "—" }}</span></template>
           </el-table-column>
-          <el-table-column :label="t('common.actions')" width="110" fixed="right">
+          <el-table-column :label="t('common.actions')" width="150" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" @click="openEdit(row)">{{ t("common.edit") }}</el-button>
+              <el-button link type="primary" @click="openRowHistory(row.id)">{{ t("register.rowHistory") }}</el-button>
               <el-button link type="danger" @click="remove(row)">{{ t("common.delete") }}</el-button>
             </template>
           </el-table-column>
@@ -102,8 +110,7 @@
     <el-dialog v-model="colDlg.visible" :title="t('register.colsTitle')" width="720px" destroy-on-close>
       <p class="muted help top">{{ t("register.colsHelp", { max: colMax }) }}</p>
       <div class="cols-bar">
-        <span v-if="!canManageCols" class="muted">{{ t("register.colsReadonly") }}</span>
-        <span v-else />
+        <span />
         <el-button v-if="canManageCols" type="primary" size="small" :disabled="customCols.length >= colMax" @click="openCol(null, lastKey)">
           <el-icon><Plus /></el-icon><span>{{ t("register.colAdd") }}</span>
         </el-button>
@@ -147,6 +154,139 @@
         <el-button @click="colForm.visible = false">{{ t("common.cancel") }}</el-button>
         <el-button type="primary" :loading="colForm.saving" :disabled="!colForm.label.trim() || !colForm.after" @click="saveCol">{{ t("common.save") }}</el-button>
       </template>
+    </el-dialog>
+
+    <!-- 提交记录与发布版本 -->
+    <el-dialog v-model="hist.visible" :title="t('register.historyTitle')" width="1040px" destroy-on-close>
+      <p class="muted help top">{{ t("register.historyHelp") }}</p>
+      <el-tabs v-model="hist.tab" @tab-change="onHistTab">
+        <el-tab-pane :label="t('register.tabCommits')" name="commits">
+          <div class="cols-bar">
+            <span />
+            <el-button type="primary" size="small" @click="openRelease"><el-icon><Flag /></el-icon><span>{{ t("register.release") }}</span></el-button>
+          </div>
+          <el-table v-loading="hist.loading" :data="hist.items" size="small" border max-height="440" row-key="id" :empty-text="t('common.empty')">
+            <el-table-column :label="t('register.commitNo')" width="88" align="right">
+              <template #default="{ row }">
+                <span class="num">#{{ row.id }}</span>
+                <div v-for="n in row.releases" :key="n"><el-tag size="small" type="warning" disable-transitions>{{ n }}</el-tag></div>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('register.commitKind')" width="96">
+              <template #default="{ row }">
+                <el-tag size="small" :type="kindTag(row.kind)" disable-transitions>{{ t(`register.kind.${row.kind}`) }}</el-tag>
+                <div v-if="row.undone_by" class="muted small">{{ t("register.commitUndone") }} #{{ row.undone_by }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="summary" :label="t('register.commitSummary')" min-width="320" show-overflow-tooltip>
+              <template #default="{ row }"><span :class="{ struck: row.undone_by }">{{ row.summary }}</span></template>
+            </el-table-column>
+            <el-table-column prop="n_changes" :label="t('register.commitChanges')" width="70" align="right" />
+            <el-table-column :label="t('register.commitBy')" width="140" show-overflow-tooltip>
+              <template #default="{ row }">{{ who(row.created_by, row.created_name) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('register.commitAt')" width="170">
+              <template #default="{ row }"><span class="num nowrap">{{ fmt(row.created_at) }}</span></template>
+            </el-table-column>
+            <el-table-column :label="t('common.actions')" width="190" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openCommit(row.id)">{{ t("register.commitView") }}</el-button>
+                <el-button v-if="revertible(row)" link type="warning" @click="revert(row)">{{ t("register.commitRevert") }}</el-button>
+                <el-button link type="danger" @click="rollback(row.id, t('register.rollbackTargetCommit', { id: row.id }))">{{ t("register.rollbackHere") }}</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="foot">
+            <span />
+            <el-pagination layout="total, prev, pager, next" :total="hist.total" :page-size="hist.pageSize" :current-page="hist.page" @current-change="loadHistory" />
+          </div>
+        </el-tab-pane>
+        <el-tab-pane :label="t('register.tabReleases')" name="releases">
+          <div class="cols-bar">
+            <span />
+            <el-button type="primary" size="small" @click="openRelease"><el-icon><Flag /></el-icon><span>{{ t("register.release") }}</span></el-button>
+          </div>
+          <el-table v-loading="hist.loading" :data="hist.releases" size="small" border max-height="440" row-key="id" :empty-text="t('common.empty')">
+            <el-table-column prop="name" :label="t('register.releaseName')" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="note" :label="t('register.releaseNote')" min-width="200" show-overflow-tooltip />
+            <el-table-column :label="t('register.releaseAt')" width="100" align="right">
+              <template #default="{ row }"><span class="num">#{{ row.commit_id }}</span></template>
+            </el-table-column>
+            <el-table-column :label="t('register.commitBy')" width="140" show-overflow-tooltip>
+              <template #default="{ row }">{{ who(row.created_by, row.created_name) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('register.commitAt')" width="170">
+              <template #default="{ row }"><span class="num nowrap">{{ fmt(row.created_at) }}</span></template>
+            </el-table-column>
+            <el-table-column :label="t('common.actions')" width="110" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="danger" @click="rollback(row.commit_id, t('register.rollbackTargetRelease', { name: row.name }))">{{ t("register.rollbackHere") }}</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </el-dialog>
+
+    <!-- 发布版本 -->
+    <el-dialog v-model="rel.visible" :title="t('register.releaseTitle')" width="440px" :close-on-click-modal="false" append-to-body destroy-on-close>
+      <p class="muted help top">{{ t("register.releaseHint", { id: hd.head }) }}</p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item :label="t('register.releaseName')" required>
+          <el-input v-model="rel.name" maxlength="64" show-word-limit />
+        </el-form-item>
+        <el-form-item :label="t('register.releaseNote')">
+          <el-input v-model="rel.note" type="textarea" :rows="2" maxlength="500" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="rel.visible = false">{{ t("common.cancel") }}</el-button>
+        <el-button type="primary" :loading="rel.saving" :disabled="!rel.name.trim()" @click="saveRelease">{{ t("common.save") }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 一条提交的改动 -->
+    <el-dialog v-model="detail.visible" :title="t('register.detailTitle', { id: detail.id })" width="860px" append-to-body destroy-on-close>
+      <p v-if="detail.truncated" class="muted help top">{{ t("register.detailTruncated", { n: detail.items.length }) }}</p>
+      <el-table v-loading="detail.loading" :data="detail.items" size="small" border max-height="480" :empty-text="t('common.empty')">
+        <el-table-column :label="t('register.colLabel')" width="140">
+          <template #default="{ row }">{{ entityName(row) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('register.before') + ' → ' + t('register.after')" min-width="560">
+          <template #default="{ row }">
+            <div v-for="(d, i) in diffLines(row.entity, row.before, row.after, detail.labels)" :key="i" class="diff-line">{{ d }}</div>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
+
+    <!-- 单行历史 -->
+    <el-dialog v-model="rh.visible" :title="t('register.rowHistoryTitle', { id: rh.rowId })" width="900px" append-to-body destroy-on-close>
+      <p v-if="!rh.loading && !rh.items.length" class="muted help top">{{ t("register.rowHistoryEmpty") }}</p>
+      <el-table v-loading="rh.loading" :data="rh.items" size="small" border max-height="480" row-key="id" :empty-text="t('common.empty')">
+        <el-table-column :label="t('register.commitNo')" width="80" align="right">
+          <template #default="{ row }"><span class="num">#{{ row.commit_id }}</span></template>
+        </el-table-column>
+        <el-table-column :label="t('register.commitKind')" width="96">
+          <template #default="{ row }"><el-tag size="small" :type="kindTag(row.commit.kind)" disable-transitions>{{ t(`register.kind.${row.commit.kind}`) }}</el-tag></template>
+        </el-table-column>
+        <el-table-column :label="t('register.before') + ' → ' + t('register.after')" min-width="380">
+          <template #default="{ row }">
+            <div v-for="(d, i) in diffLines('row', row.before, row.after, rh.labels)" :key="i" class="diff-line">{{ d }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('register.commitBy')" width="130" show-overflow-tooltip>
+          <template #default="{ row }">{{ who(row.commit.created_by, row.commit.created_name) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('register.commitAt')" width="170">
+          <template #default="{ row }"><span class="num nowrap">{{ fmt(row.commit.created_at) }}</span></template>
+        </el-table-column>
+        <el-table-column :label="t('common.actions')" width="120" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="row.after" link type="primary" @click="restoreRow(row.commit_id)">{{ t("register.restoreHere") }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </el-dialog>
 
     <!-- 导入 -->
@@ -242,7 +382,8 @@ const colMax = ref(20);
 const colLabelMax = ref(32);
 const customCols = computed(() => cols.value.filter((c) => !c.builtin));
 const lastKey = computed(() => cols.value[cols.value.length - 1]?.key || "remark");
-const canManageCols = computed(() => auth.isAdmin || auth.isManager);
+/** 列设置所有页面账户都可改（每次修改记提交与操作日志） */
+const canManageCols = computed(() => !!auth.role);
 const colLabel = (c: Col) => (c.builtin && BUILTIN_I18N[c.key] ? t(BUILTIN_I18N[c.key]) : c.label);
 const colProps = (c: Col) => BUILTIN_PROPS[c.key] || { minWidth: 140 };
 function cellOf(row: Row, key: string): string {
@@ -294,6 +435,7 @@ async function save() {
     ElMessage.success(t("common.saved"));
     dlg.visible = false;
     await load(dlg.row ? state.page : 1);
+    loadHead();
   } catch {
     /* 错误已由 http 拦截器提示；别人先改了（REPORT_REGISTER_CHANGED）时刷新列表 */
     if (dlg.row) load(state.page);
@@ -316,6 +458,7 @@ async function remove(row: Row) {
   }
   ElMessage.success(t("register.deleted"));
   load(items.value.length === 1 && state.page > 1 ? state.page - 1 : state.page);
+  loadHead();
 }
 
 // ---------------- 列设置（系统管理员、管理员）
@@ -344,7 +487,7 @@ function openCol(col: Col | null, after?: string) {
 
 async function afterColChange(r: { items: Col[]; max: number; label_max: number }) {
   applyCols(r);
-  await load(state.page);
+  await Promise.all([load(state.page), loadHead()]);
 }
 
 async function saveCol() {
@@ -380,6 +523,233 @@ async function removeCol(col: Col) {
   }
 }
 
+// ---------------- 提交记录：后退、前进、撤销、发布、回滚
+type Brief = { id: number; kind: string; summary: string; created_by: string; created_name: string; created_at: string };
+type Commit = Brief & { row_id: number | null; target_id: number | null; undone_by: number | null; n_changes: number; releases: string[] };
+type Change = { id: number; commit_id: number; entity: "row" | "col"; entity_id: number; before: Record<string, any> | null; after: Record<string, any> | null };
+type Release = { id: number; name: string; note: string; commit_id: number; created_by: string; created_name: string; created_at: string };
+
+const hd = reactive<{ head: number; undo: Brief | null; redo: Brief | null }>({ head: 0, undo: null, redo: null });
+const busy = ref<"" | "undo" | "redo">("");
+const tipArgs = (b: Brief) => ({ id: b.id, summary: b.summary, who: who(b.created_by, b.created_name), at: fmt(b.created_at) });
+
+async function loadHead() {
+  try {
+    Object.assign(hd, await api.registerHead());
+  } catch {
+    /* 错误已提示 */
+  }
+}
+
+/** 登记表数据变了（后退、前进、回滚等）：列、行、按钮状态一起刷新 */
+async function refreshAll() {
+  await loadCols().catch(() => undefined);
+  await Promise.all([load(state.page), loadHead()]);
+  if (hist.visible) await loadHistoryTab();
+}
+
+async function undo() {
+  if (!hd.undo) return;
+  busy.value = "undo";
+  try {
+    await api.registerUndo(hd.undo.id);
+    ElMessage.success(t("register.undone"));
+  } catch {
+    /* 错误已提示（别人刚改过时刷新后再点） */
+  } finally {
+    busy.value = "";
+    await refreshAll();
+  }
+}
+
+async function redo() {
+  if (!hd.redo) return;
+  busy.value = "redo";
+  try {
+    await api.registerRedo(hd.redo.id);
+    ElMessage.success(t("register.redone"));
+  } catch {
+    /* 错误已提示 */
+  } finally {
+    busy.value = "";
+    await refreshAll();
+  }
+}
+
+const hist = reactive<{ visible: boolean; tab: "commits" | "releases"; loading: boolean; items: Commit[]; total: number; page: number; pageSize: number; releases: Release[] }>({
+  visible: false, tab: "commits", loading: false, items: [], total: 0, page: 1, pageSize: 50, releases: [],
+});
+
+async function loadHistory(page = hist.page) {
+  hist.loading = true;
+  try {
+    const r = await api.registerHistory({ page, page_size: hist.pageSize });
+    hist.items = r.items;
+    hist.total = r.total;
+    hist.page = page;
+    Object.assign(hd, { head: r.head, undo: r.undo, redo: r.redo });
+  } finally {
+    hist.loading = false;
+  }
+}
+
+async function loadReleases() {
+  hist.loading = true;
+  try {
+    hist.releases = (await api.registerReleases()).items;
+  } finally {
+    hist.loading = false;
+  }
+}
+
+const loadHistoryTab = () => (hist.tab === "commits" ? loadHistory() : loadReleases());
+const onHistTab = () => loadHistoryTab().catch(() => undefined);
+
+async function openHistory() {
+  hist.visible = true;
+  hist.tab = "commits";
+  await loadHistory(1).catch(() => undefined);
+}
+
+const kindTag = (k: string) =>
+  (({ UNDO: "info", REDO: "info", REVERT: "warning", ROLLBACK: "danger", ROW_RESTORE: "warning", ROW_DELETE: "danger", COL_DELETE: "danger" }) as Record<string, string>)[k] || "success";
+const revertible = (c: Commit) => !c.undone_by && c.kind !== "UNDO" && c.kind !== "REDO" && c.n_changes > 0;
+
+async function revert(c: Commit) {
+  try {
+    await ElMessageBox.confirm(t("register.revertConfirm", { id: c.id, summary: c.summary }), t("register.commitRevert"), { type: "warning" });
+  } catch {
+    return;
+  }
+  try {
+    await api.registerRevert(c.id);
+    ElMessage.success(t("register.reverted"));
+  } catch {
+    /* 错误已提示 */
+  }
+  await refreshAll();
+}
+
+async function rollback(commitId: number, target: string) {
+  try {
+    await ElMessageBox.confirm(t("register.rollbackConfirm", { target }), t("register.rollbackHere"), { type: "warning" });
+  } catch {
+    return;
+  }
+  try {
+    const r = await api.registerRollback(commitId);
+    ElMessage.success(t("register.rolledBack", { n: r.changes }));
+  } catch {
+    /* 错误已提示 */
+  }
+  await refreshAll();
+}
+
+const rel = reactive({ visible: false, saving: false, name: "", note: "" });
+async function openRelease() {
+  await loadHead();
+  Object.assign(rel, { visible: true, saving: false, name: "", note: "" });
+}
+async function saveRelease() {
+  rel.saving = true;
+  try {
+    await api.registerRelease({ name: rel.name.trim(), note: rel.note.trim() });
+    ElMessage.success(t("register.released"));
+    rel.visible = false;
+    if (hist.visible) await loadHistoryTab();
+  } catch {
+    /* 错误已提示 */
+  } finally {
+    rel.saving = false;
+  }
+}
+
+// 改动明细：行按列名列出改了哪些格；列显示列名、位置、是否删除
+const detail = reactive<{ visible: boolean; loading: boolean; id: number; items: Change[]; truncated: boolean; labels: Record<string, string> }>({
+  visible: false, loading: false, id: 0, items: [], truncated: false, labels: {},
+});
+
+async function openCommit(id: number) {
+  Object.assign(detail, { visible: true, loading: true, id, items: [], truncated: false });
+  try {
+    const r = await api.registerCommit(id);
+    Object.assign(detail, { items: r.changes, truncated: r.truncated, labels: markDeleted(r.labels, r.deleted_keys) });
+  } catch {
+    detail.visible = false;
+  } finally {
+    detail.loading = false;
+  }
+}
+
+/** 已删除列的列名后加「（已删除）」 */
+function markDeleted(labels: Record<string, string>, deleted: string[] = []) {
+  const out = { ...labels };
+  for (const [k, key] of Object.entries(BUILTIN_I18N)) out[k] = t(key);
+  for (const k of deleted) if (out[k]) out[k] = `${out[k]}（${t("register.colDeletedFlag")}）`;
+  return out;
+}
+
+function entityName(c: Change) {
+  if (c.entity === "row") return t("register.entityRow", { id: c.entity_id }) + (c.after?.order_text || c.before?.order_text ? ` ${c.after?.order_text || c.before?.order_text}` : "");
+  return t("register.entityCol", { id: c.entity_id }) + ` ${c.after?.label || c.before?.label || ""}`;
+}
+
+/** 一处改动的逐项对比：「列名：改前 → 改后」；新建 / 删除时整行列出 */
+function diffLines(entity: string, before: Record<string, any> | null, after: Record<string, any> | null, labels: Record<string, string>): string[] {
+  const none = t("register.none");
+  const flat = (o: Record<string, any> | null): Record<string, string> => {
+    if (!o) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(o)) {
+      if (k === "ext") for (const [ek, ev] of Object.entries((v || {}) as Record<string, string>)) out[ek] = String(ev ?? "");
+      else if (entity === "col" && k === "deleted") out[k] = v ? t("register.colDeletedFlag") : "";
+      else if (entity === "col" && k === "after_key") out[k] = t("register.colAfterKey", { key: labels[v] || v });
+      else out[k] = v == null ? "" : String(v);
+    }
+    return out;
+  };
+  const name = (k: string) => labels[k] || ({ label: t("register.colLabel"), after_key: t("register.colAfter"), deleted: t("register.colDeletedFlag") } as Record<string, string>)[k] || k;
+  const b = flat(before), a = flat(after);
+  const keys = [...new Set([...Object.keys(b), ...Object.keys(a)])];
+  const lines = keys.filter((k) => (b[k] || "") !== (a[k] || "")).map((k) => `${name(k)}：${b[k] || none} → ${a[k] || none}`);
+  if (!before) lines.unshift(t("register.diffCreated"));
+  if (!after) lines.unshift(t("register.diffDeleted"));
+  return lines;
+}
+
+// 单行历史
+const rh = reactive<{ visible: boolean; loading: boolean; rowId: number; items: (Change & { commit: Commit })[]; labels: Record<string, string> }>({
+  visible: false, loading: false, rowId: 0, items: [], labels: {},
+});
+
+async function openRowHistory(rowId: number) {
+  Object.assign(rh, { visible: true, loading: true, rowId, items: [] });
+  try {
+    const r = await api.registerRowHistory(rowId);
+    Object.assign(rh, { items: r.items, labels: markDeleted(r.labels, r.deleted_keys) });
+  } catch {
+    rh.visible = false;
+  } finally {
+    rh.loading = false;
+  }
+}
+
+async function restoreRow(commitId: number) {
+  try {
+    await ElMessageBox.confirm(t("register.restoreConfirm", { row: rh.rowId, id: commitId }), t("register.restoreHere"), { type: "warning" });
+  } catch {
+    return;
+  }
+  try {
+    await api.registerRowRestore(rh.rowId, commitId);
+    ElMessage.success(t("register.restored"));
+    await openRowHistory(rh.rowId);
+  } catch {
+    /* 错误已提示 */
+  }
+  await refreshAll();
+}
+
 // ---------------- 导入 / 导出
 const uploader = ref<UploadInstance>();
 const imp = reactive<{ visible: boolean; running: boolean; file: File | null }>({ visible: false, running: false, file: null });
@@ -402,6 +772,7 @@ async function runImport() {
     ElMessage.success(t("register.imported", { n: r.imported }));
     imp.visible = false;
     load(1);
+    loadHead();
   } catch {
     /* 错误已提示 */
   } finally {
@@ -435,11 +806,12 @@ onMounted(async () => {
     await loadCols();
   } finally {
     load(1);
+    loadHead();
   }
 });
 usePageRefresh(async () => {
   await loadCols().catch(() => undefined);
-  await load(state.page);
+  await Promise.all([load(state.page), loadHead()]);
 });
 </script>
 
@@ -460,6 +832,10 @@ usePageRefresh(async () => {
 .reg-form :deep(.el-date-editor.w-full) { width: 100%; }
 .foot .tip { font-size: 12px; }
 .help.top { margin: 0 0 10px; }
+.nowrap { white-space: nowrap; }
+.diff-line { font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
+.struck { text-decoration: line-through; color: var(--el-text-color-secondary); }
+.small { font-size: 11px; }
 .cols-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 12px; }
 .help { margin: 10px 0 0; font-size: 12px; line-height: 1.6; }
 </style>

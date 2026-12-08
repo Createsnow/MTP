@@ -251,6 +251,12 @@ M = {
 "actions.REPORT_REGISTER_COL_CREATE": ("登记表新增列", "Register: add column", "Sổ đăng ký: thêm cột"),
 "actions.REPORT_REGISTER_COL_UPDATE": ("登记表修改列", "Register: edit column", "Sổ đăng ký: sửa cột"),
 "actions.REPORT_REGISTER_COL_DELETE": ("登记表删除列", "Register: delete column", "Sổ đăng ký: xóa cột"),
+"actions.REPORT_REGISTER_UNDO": ("登记表后退", "Register: undo", "Sổ đăng ký: lùi lại"),
+"actions.REPORT_REGISTER_REDO": ("登记表前进", "Register: redo", "Sổ đăng ký: làm lại"),
+"actions.REPORT_REGISTER_REVERT": ("登记表撤销提交", "Register: revert commit", "Sổ đăng ký: hoàn tác lần cập nhật"),
+"actions.REPORT_REGISTER_ROLLBACK": ("登记表回滚", "Register: roll back", "Sổ đăng ký: quay về"),
+"actions.REPORT_REGISTER_RESTORE": ("登记表单行恢复", "Register: restore row", "Sổ đăng ký: khôi phục dòng"),
+"actions.REPORT_REGISTER_RELEASE": ("登记表发布版本", "Register: release version", "Sổ đăng ký: phát hành phiên bản"),
 "actions.OTHER": ("其他", "Other", "Khác"),
 # ---------------- login / password ----------------
 "login.title": ("登录", "Sign in", "Đăng nhập"),

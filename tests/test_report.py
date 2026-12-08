@@ -286,18 +286,14 @@ def test_register_columns_insert_move_delete(w, api, sql, admin):
     aud = w.user(_emp(), "auditor", org)
     try:
         assert _keys(api, aud) == BUILTIN
-        # 只有系统管理员、管理员能改列；所有人可读
-        for tok in (op, aud):
-            assert api.post("/api/report/register/columns", m(label="X", after_key="order_text"), tok).code == (
-                "FORBIDDEN"
-            )
 
         def add(label, after, tok=mgr):
             items = ok(api.post("/api/report/register/columns", m(label=label, after_key=after), tok))["items"]
             return next(c for c in items if c["label"] == label)
 
-        x = add("客户", "order_text")
-        y = add("颜色", "order_text", admin)  # 插在订单之后：排在「客户」前面
+        # 所有页面账户都能改列（普通操作员、审计员也可以），每步记提交与操作日志
+        x = add("客户", "order_text", op)
+        y = add("颜色", "order_text", aud)  # 插在订单之后：排在「客户」前面
         z = add("工厂", x["key"])
         assert _keys(api, op) == ["order_text", y["key"], x["key"], z["key"], *BUILTIN[1:]]
         # 插在最后一列之后
@@ -400,14 +396,14 @@ def test_register_columns_insert_move_delete(w, api, sql, admin):
         again = ok(api.get("/api/report/register" + q(keyword=row["order_text"], sort="id", dir="desc"), op))["items"]
         assert sum(1 for g in again if g["ext"] == {x["key"]: "ACME", y["key"]: "红"}) == 2
 
-        # 删除列：所有行在该列的值清除，跟在后面的列接上，留痕
+        # 删除列：只标删除（值保留在库里，接口不再返回），跟在后面的列接上，留痕
         before = _keys(api, mgr)
         ok(api.post(f"/api/report/register/columns/{z['id']}/delete", {}, mgr))
         after = _keys(api, mgr)
         assert after == [k for k in before if k != z["key"]]
         ok(api.post(f"/api/report/register/columns/{x['id']}/delete", {}, mgr))
         n = sql.count("SELECT COUNT(*) FROM rpt_register WHERE JSON_CONTAINS_PATH(ext, 'one', %s)", f'$."{x["key"]}"')
-        assert n == 0
+        assert n == 2, "值保留，后退 / 回滚时可恢复"
         first = ok(api.get("/api/report/register" + q(keyword=row["order_text"], sort="id", dir="asc"), op))["items"][0]
         assert first["ext"] == {y["key"]: "红"}
         assert (
@@ -424,9 +420,13 @@ def test_register_columns_insert_move_delete(w, api, sql, admin):
             "REPORT_REGISTER_COL_DELETE",
         ]
         assert acts[-1]["qty"] == 2
-        # 只剩空对象的 ext 变为 NULL
+        # 删除的列名可以再用（只在在用的列之间不重名）
         ok(api.post(f"/api/report/register/columns/{y['id']}/delete", {}, mgr))
-        assert sql.scalar("SELECT ext FROM rpt_register WHERE id = %s", row["id"]) is None
+        assert sql.scalar("SELECT ext FROM rpt_register WHERE id = %s", row["id"]) is not None
+        again = add("颜色", "remark")
+        assert again["key"] != y["key"]
+        got = ok(api.get("/api/report/register" + q(keyword=row["order_text"], sort="id", dir="asc"), op))["items"][0]
+        assert got["ext"] == {}
     finally:
         _drop_test_cols(api, admin)
 
@@ -557,3 +557,192 @@ def test_sn_report_is_generation_history(w, api, sql):
     assert [(x["bill_no"], x["batches"], x["qty"]) for x in r["items"]] == [(b1, 2, 5), (b2, 1, 4)]
     # 只读：号的状态没动
     assert sql.count("SELECT COUNT(*) FROM sn_item WHERE pi_no = %s AND status <> 'PENDING_ALLOC'", pi1) == 0
+
+
+# ---------------------------------------------------------------------- 提交记录：后退、前进、撤销、发布、回滚
+
+
+def _head(api, tok) -> dict:
+    return ok(api.get("/api/report/register/history/head", tok)).body
+
+
+def _row(api, tok, rid):
+    got = ok(api.get("/api/report/register" + q(sort="id", dir="desc", page_size=200), tok))["items"]
+    return next((x for x in got if x["id"] == rid), None)
+
+
+def test_register_undo_redo_revert(w, api, sql):
+    op = w.user(_emp(), "operator", _org(w))
+    aud = w.user(_emp(), "auditor", _org(w))
+    tag = "UNDO-" + uid("")
+    a = ok(api.post("/api/report/register", m(order_text=f"{tag}-A"), op))
+    ok(api.put(f"/api/report/register/{a['id']}", m(order_text=f"{tag}-A", line_text="L1", ver=1), op))
+    b = ok(api.post("/api/report/register", m(order_text=f"{tag}-B", year_no=2026), op))
+    h = _head(api, aud)
+    assert h["undo"]["kind"] == "ROW_CREATE" and h["undo"]["summary"].endswith(f"{tag}-B") and h["redo"] is None
+    # 页面显示的不是最新的那条（别人又改了）：拒绝
+    assert api.post("/api/report/register/undo", m(expect_id=h["undo"]["id"] - 1), aud).code == (
+        "REPORT_REGISTER_HISTORY_CHANGED"
+    )
+    # 后退两步（别的账户也能后退）：B 删掉，A 的修改撤销
+    ok(api.post("/api/report/register/undo", m(expect_id=h["undo"]["id"]), aud))
+    assert _row(api, op, b["id"]) is None
+    ok(api.post("/api/report/register/undo", {}, aud))
+    assert _row(api, op, a["id"])["line_text"] == ""
+    # 前进两步：A 的修改回来，B 按原 id、原创建人恢复
+    h = _head(api, op)
+    assert h["redo"]["kind"] == "ROW_UPDATE"
+    ok(api.post("/api/report/register/redo", m(expect_id=h["redo"]["id"]), op))
+    assert _row(api, op, a["id"])["line_text"] == "L1"
+    ok(api.post("/api/report/register/redo", {}, op))
+    rb = _row(api, op, b["id"])
+    assert rb["order_text"] == f"{tag}-B" and rb["year_no"] == 2026 and rb["created_by"] == b["created_by"]
+    assert api.post("/api/report/register/redo", {}, op).code == "REPORT_REGISTER_NOTHING_TO_REDO"
+    # 后退之后有新修改：不能再前进
+    ok(api.post("/api/report/register/undo", {}, op))
+    ok(
+        api.put(
+            f"/api/report/register/{a['id']}",
+            m(order_text=f"{tag}-A", line_text="L2", ver=_row(api, op, a["id"])["ver"]),
+            op,
+        )
+    )
+    assert _head(api, op)["redo"] is None
+    # 撤销某一条：A 的创建之后 A 又被改过，不能单独撤销
+    create_a = sql.scalar(
+        "SELECT id FROM rpt_register_commit WHERE kind = 'ROW_CREATE' AND row_id = %s ORDER BY id LIMIT 1", a["id"]
+    )
+    bad = api.post(f"/api/report/register/history/{create_a}/revert", {}, op)
+    assert bad.code == "REPORT_REGISTER_HISTORY_CONFLICT" and f"#{a['id']}" in bad["message"]
+    last = _head(api, op)["undo"]["id"]
+    ok(api.post(f"/api/report/register/history/{last}/revert", {}, op))
+    assert _row(api, op, a["id"])["line_text"] == "L1"
+    assert api.post(f"/api/report/register/history/{last}/revert", {}, op).code == "REPORT_REGISTER_NOT_REVERTIBLE"
+    # 后退那次「撤销」：被撤销的修改重新生效
+    ok(api.post("/api/report/register/undo", {}, op))
+    assert _row(api, op, a["id"])["line_text"] == "L2"
+    # 提交记录：新的在前，带撤销标记；每步有操作日志
+    hist = ok(api.get("/api/report/register/history" + q(row_id=a["id"]), op))
+    kinds = [x["kind"] for x in hist["items"]]
+    assert kinds[0] == "UNDO" and "REVERT" in kinds and "REDO" in kinds and kinds[-1] == "ROW_CREATE"
+    for act in ("REPORT_REGISTER_UNDO", "REPORT_REGISTER_REDO", "REPORT_REGISTER_REVERT"):
+        assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = %s AND result = 'OK'", act) >= 1
+    detail = ok(api.get(f"/api/report/register/history/{last}", op))
+    assert detail["changes"][0]["entity"] == "row" and detail["changes"][0]["after"]["line_text"] == "L2"
+    assert "order_text" in detail["labels"]
+
+
+def test_register_import_undo(w, api):
+    op = w.user(_emp(), "operator", _org(w))
+    order = "IMPUNDO-" + uid("")
+    wb = Workbook()
+    wb.active.append(["订单", "年度"])
+    wb.active.append([f"{order}-1", 2026])
+    wb.active.append([f"{order}-2", 2025])
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert _upload(api, buf.getvalue(), op).json() == {"imported": 2}
+    h = _head(api, op)
+    assert h["undo"]["kind"] == "IMPORT"
+    ok(api.post("/api/report/register/undo", m(expect_id=h["undo"]["id"]), op))
+    assert ok(api.get("/api/report/register" + q(keyword=order), op))["total"] == 0
+    ok(api.post("/api/report/register/redo", {}, op))
+    assert ok(api.get("/api/report/register" + q(keyword=order), op))["total"] == 2
+
+
+def test_register_release_rollback_with_columns(w, api, sql, admin):
+    _drop_test_cols(api, admin)
+    op = w.user(_emp(), "operator", _org(w))
+    tag = "RB-" + uid("")
+    try:
+        items = ok(api.post("/api/report/register/columns", m(label="批次", after_key="order_text"), op))["items"]
+        col = next(c for c in items if c["label"] == "批次")
+        r = ok(api.post("/api/report/register", m(order_text=f"{tag}-R", ext={col["key"]: "v1"}), op))
+        layout_v1 = _keys(api, op)
+        # 发布：版本名必填
+        assert api.post("/api/report/register/releases", m(name=" "), op).code == "REPORT_REGISTER_RELEASE_NAME"
+        rel = ok(api.post("/api/report/register/releases", m(name=f"{tag} 第一版", note="上线前"), op))
+        v1 = rel["commit_id"]
+        assert rel["items"][0]["name"] == f"{tag} 第一版" and v1 == _head(api, op)["head"]
+
+        # 之后：改行、删列、加行、删行、再加一列
+        ok(api.put(f"/api/report/register/{r['id']}", m(order_text=f"{tag}-R", ext={col["key"]: "v2"}, ver=1), op))
+        ok(api.post(f"/api/report/register/columns/{col['id']}/delete", {}, op))
+        s = ok(api.post("/api/report/register", m(order_text=f"{tag}-S"), op))
+        ok(api.post(f"/api/report/register/{r['id']}/delete", {}, op))
+        ok(api.post("/api/report/register/columns", m(label="其他", after_key="remark"), op))
+        assert _row(api, op, r["id"]) is None
+
+        # 回滚到发布的版本：R 回来（列和值都回来）、S 删掉、后加的列删掉、列顺序同发布时
+        res = ok(api.post("/api/report/register/rollback", m(commit_id=v1), op))
+        assert res["changes"] >= 4
+        assert _keys(api, op) == layout_v1
+        back = _row(api, op, r["id"])
+        assert back["ext"] == {col["key"]: "v1"} and back["created_by"] == r["created_by"]
+        assert _row(api, op, s["id"]) is None
+        rb = sql.one("SELECT kind, summary, target_id FROM rpt_register_commit WHERE id = %s", res["commit_id"])
+        assert rb["kind"] == "ROLLBACK" and f"{tag} 第一版" in rb["summary"] and rb["target_id"] == v1
+        # 再回滚到同一版本：没有要恢复的
+        assert api.post("/api/report/register/rollback", m(commit_id=v1), op).code == (
+            "REPORT_REGISTER_NOTHING_TO_ROLLBACK"
+        )
+        # 回滚可以后退：回到回滚前
+        ok(api.post("/api/report/register/undo", m(expect_id=res["commit_id"]), op))
+        assert _row(api, op, r["id"]) is None and _row(api, op, s["id"]) is not None
+        assert col["key"] not in _keys(api, op)
+        # 提交记录上标出发布的版本
+        hist = ok(api.get("/api/report/register/history" + q(page_size=200), op))["items"]
+        assert next(x for x in hist if x["id"] == v1)["releases"] == [f"{tag} 第一版"]
+        assert (
+            sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_REGISTER_ROLLBACK' AND result = 'OK'") >= 1
+        )
+        assert (
+            sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_REGISTER_RELEASE' AND result = 'OK'") >= 1
+        )
+
+        # 撤销「删除列」时已有同名的在用列：拒绝（先改名）
+        ok(api.post("/api/report/register/columns", m(label="批次", after_key="remark"), op))
+        del_col = sql.scalar(
+            "SELECT id FROM rpt_register_commit WHERE kind = 'COL_DELETE' AND summary LIKE '删除列「批次」%%' "
+            "ORDER BY id DESC LIMIT 1"
+        )
+        assert api.post(f"/api/report/register/history/{del_col}/revert", {}, op).code in (
+            "REPORT_REGISTER_COL_RESTORE_DUP",
+            "REPORT_REGISTER_HISTORY_CONFLICT",
+        )
+    finally:
+        _drop_test_cols(api, admin)
+
+
+def test_register_row_history_and_restore(w, api, sql):
+    op = w.user(_emp(), "operator", _org(w))
+    tag = "HIS-" + uid("")
+    r = ok(api.post("/api/report/register", m(order_text=tag, line_text="L0"), op))
+    ok(api.put(f"/api/report/register/{r['id']}", m(order_text=tag, line_text="L1", ver=1), op))
+    ok(api.put(f"/api/report/register/{r['id']}", m(order_text=tag, line_text="L2", ver=2), op))
+    h = ok(api.get(f"/api/report/register/{r['id']}/history", op))
+    assert h["exists"] and [x["after"]["line_text"] for x in h["items"]] == ["L2", "L1", "L0"]
+    first = h["items"][-1]["commit_id"]
+    # 恢复到第一个版本
+    ok(api.post(f"/api/report/register/{r['id']}/restore", m(commit_id=first), op))
+    assert _row(api, op, r["id"])["line_text"] == "L0"
+    assert api.post(f"/api/report/register/{r['id']}/restore", m(commit_id=first), op).code == (
+        "REPORT_REGISTER_NOTHING_TO_ROLLBACK"
+    )
+    # 删除后：历史还在，可按原 id 恢复；不能恢复到「已删除」的版本
+    ok(api.post(f"/api/report/register/{r['id']}/delete", {}, op))
+    h = ok(api.get(f"/api/report/register/{r['id']}/history", op))
+    assert not h["exists"] and h["items"][0]["after"] is None
+    deleted_at = h["items"][0]["commit_id"]
+    assert api.post(f"/api/report/register/{r['id']}/restore", m(commit_id=deleted_at), op).code == (
+        "REPORT_REGISTER_ROW_VERSION_DELETED"
+    )
+    assert [x["after"] and x["after"]["line_text"] for x in h["items"]] == [None, "L0", "L2", "L1", "L0"]
+    v_l1 = next(x["commit_id"] for x in h["items"] if x["after"] and x["after"]["line_text"] == "L1")
+    ok(api.post(f"/api/report/register/{r['id']}/restore", m(commit_id=v_l1), op))
+    back = _row(api, op, r["id"])
+    assert back["line_text"] == "L1" and back["created_by"] == r["created_by"]
+    assert api.post(f"/api/report/register/{r['id']}/restore", m(commit_id=999999999), op).code == (
+        "REPORT_REGISTER_COMMIT_NOT_FOUND"
+    )
+    assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_REGISTER_RESTORE' AND result = 'OK'") >= 2

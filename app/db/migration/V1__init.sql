@@ -985,12 +985,13 @@ CREATE TABLE rpt_register (
   KEY ix_rpt_register_year (year_no)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登记表';
 
--- 报表中心 · 登记表的新增列（模块 report，2026-12-08）：页面「列设置」里新增的文字列，插在指定列之后。
+-- 报表中心 · 登记表的新增列（模块 report，2026-12-08）：页面「列设置」里新增的文字列，插在指定列之后，所有页面账户都可改。
 -- 列顺序是一条链：每列记它紧跟在哪一列后面（after_key = 内置列的字段名或 c<id>），一列后面最多跟一列新增列；
--- 插入、移动、删除时把原来跟在后面的列接上（在命名锁内改，见 services/register.py）。值存 rpt_register.ext
+-- 插入、移动、删除时把原来跟在后面的列接上（在命名锁内改，见 services/register.py）。值存 rpt_register.ext。
+-- 删除列只标 deleted_at（不清值、id 不复用），后退 / 回滚时列和值一起回来；列名只在未删除的列之间不重复（程序校验）
 CREATE TABLE rpt_register_col (
   id            BIGINT        NOT NULL AUTO_INCREMENT,
-  label         VARCHAR(32)   NOT NULL COMMENT '列名（导入时按它认列，不与内置列名重复）',
+  label         VARCHAR(32)   NOT NULL COMMENT '列名（导入时按它认列，不与内置列名、其他未删除的列重复）',
   after_key     VARCHAR(32)   NOT NULL COMMENT '紧跟在哪一列后面：内置列字段名（如 order_text）或 c<id>',
   ver           INT           NOT NULL DEFAULT 1,
   created_by    VARCHAR(32)   NOT NULL,
@@ -999,6 +1000,51 @@ CREATE TABLE rpt_register_col (
   updated_by    VARCHAR(32)   NULL,
   updated_name  VARCHAR(64)   NULL,
   updated_at    DATETIME      NULL,
-  PRIMARY KEY (id),
-  UNIQUE KEY uk_rpt_register_col_label (label)
+  deleted_at    DATETIME      NULL COMMENT '删除时间（为空 = 在用）；删除的列不显示，值保留在 ext 里',
+  PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登记表新增列';
+
+-- 报表中心 · 登记表的提交记录（模块 report，2026-12-08）：登记表的每次改动（增、改、删行，导入，增、改、删列，
+-- 后退、前进、撤销某次提交、回滚、单行恢复）都是一条提交，按 id 顺序就是登记表的完整变化史（只增不删）。
+-- 后退 = 撤销最近一条仍有效的提交（undone_by 记由哪条后退撤销）；前进 = 重做最近一次后退（期间没有新提交时）
+CREATE TABLE rpt_register_commit (
+  id            BIGINT        NOT NULL AUTO_INCREMENT,
+  kind          VARCHAR(16)   NOT NULL COMMENT 'ROW_CREATE/ROW_UPDATE/ROW_DELETE/IMPORT/COL_CREATE/COL_UPDATE/COL_DELETE/UNDO/REDO/REVERT/ROLLBACK/ROW_RESTORE',
+  summary       VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '说明（改了什么）',
+  row_id        BIGINT        NULL COMMENT '只涉及一行时的行 id',
+  target_id     BIGINT        NULL COMMENT '后退 / 前进 / 撤销的对象提交；回滚到的提交',
+  undone_by     BIGINT        NULL COMMENT '被哪条提交撤销（后退或撤销）；为空 = 有效',
+  n_changes     INT           NOT NULL DEFAULT 0,
+  created_by    VARCHAR(32)   NOT NULL,
+  created_name  VARCHAR(64)   NOT NULL DEFAULT '',
+  created_at    DATETIME      NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_rpt_commit_row (row_id),
+  KEY ix_rpt_commit_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登记表提交记录';
+
+-- 报表中心 · 登记表每条提交改了哪些行 / 列：改之前、改之后的完整内容（JSON；行不存在 / 列不存在为 NULL）
+CREATE TABLE rpt_register_change (
+  id            BIGINT        NOT NULL AUTO_INCREMENT,
+  commit_id     BIGINT        NOT NULL,
+  entity        VARCHAR(3)    NOT NULL COMMENT 'row = 登记行，col = 新增列',
+  entity_id     BIGINT        NOT NULL,
+  before_json   JSON          NULL,
+  after_json    JSON          NULL,
+  PRIMARY KEY (id),
+  KEY ix_rpt_change_commit (commit_id),
+  KEY ix_rpt_change_entity (entity, entity_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登记表提交的改动明细';
+
+-- 报表中心 · 登记表的发布版本：给某一时刻（提交 id）起名，之后可整表回滚到这个版本
+CREATE TABLE rpt_register_release (
+  id            BIGINT        NOT NULL AUTO_INCREMENT,
+  name          VARCHAR(64)   NOT NULL,
+  note          VARCHAR(500)  NOT NULL DEFAULT '',
+  commit_id     BIGINT        NOT NULL COMMENT '发布时最新的提交 id（0 = 还没有提交）',
+  created_by    VARCHAR(32)   NOT NULL,
+  created_name  VARCHAR(64)   NOT NULL DEFAULT '',
+  created_at    DATETIME      NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_rpt_release_commit (commit_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登记表发布版本';

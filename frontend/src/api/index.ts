@@ -188,6 +188,18 @@ export const api = {
   registerColCreate: (data: Q) => post("/report/register/columns", data),
   registerColUpdate: (id: number, data: Q) => put(`/report/register/columns/${id}`, data),
   registerColDelete: (id: number) => post(`/report/register/columns/${id}/delete`),
+  /** 提交记录：后退、前进、撤销某条、发布、回滚（整表 / 单行） */
+  registerHistory: (params?: Q) => get("/report/register/history", params),
+  registerHead: () => get("/report/register/history/head"),
+  registerCommit: (id: number) => get(`/report/register/history/${id}`),
+  registerUndo: (expect_id?: number) => post("/report/register/undo", { expect_id }),
+  registerRedo: (expect_id?: number) => post("/report/register/redo", { expect_id }),
+  registerRevert: (id: number) => post(`/report/register/history/${id}/revert`),
+  registerRollback: (commit_id: number) => post("/report/register/rollback", { commit_id }),
+  registerReleases: () => get("/report/register/releases"),
+  registerRelease: (data: Q) => post("/report/register/releases", data),
+  registerRowHistory: (id: number) => get(`/report/register/${id}/history`),
+  registerRowRestore: (id: number, commit_id: number) => post(`/report/register/${id}/restore`, { commit_id }),
   /** xlsx 直接作请求体（与 SN 导入相同） */
   registerImport: (file: Blob, file_name: string) =>
     http.post<any, any>("/report/register/import", file, {

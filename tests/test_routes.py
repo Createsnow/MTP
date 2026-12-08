@@ -67,6 +67,18 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/register/columns", "register_col_create"),
             ("/api/report/register/columns/{col_id}", "register_col_update"),
             ("/api/report/register/columns/{col_id}/delete", "register_col_delete"),
+            # 提交记录：后退、前进、撤销、发布、回滚、单行历史与恢复（2026-12-08）
+            ("/api/report/register/history", "register_history"),
+            ("/api/report/register/history/head", "register_history_head"),
+            ("/api/report/register/history/{commit_id}", "register_commit_detail"),
+            ("/api/report/register/undo", "register_undo"),
+            ("/api/report/register/redo", "register_redo"),
+            ("/api/report/register/history/{commit_id}/revert", "register_revert"),
+            ("/api/report/register/rollback", "register_rollback"),
+            ("/api/report/register/releases", "register_releases"),
+            ("/api/report/register/releases", "register_release"),
+            ("/api/report/register/{row_id}/history", "register_row_history"),
+            ("/api/report/register/{row_id}/restore", "register_row_restore"),
         )
     ),
     *(

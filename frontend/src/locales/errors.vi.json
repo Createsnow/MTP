@@ -211,5 +211,15 @@
   "REPORT_REGISTER_COL_LABEL": "Tên cột bắt buộc, tối đa {max} ký tự, không chứa *, không bắt đầu bằng “（注”",
   "REPORT_REGISTER_COL_DUPLICATE": "Tên cột “{label}” đã tồn tại (khi nhập, cột được nhận theo tên)",
   "REPORT_REGISTER_COL_AFTER": "Vị trí không hợp lệ: chọn cột để chèn phía sau (làm mới rồi chọn lại)",
-  "REPORT_REGISTER_COL_TOO_MANY": "Chỉ thêm được tối đa {max} cột"
+  "REPORT_REGISTER_COL_TOO_MANY": "Chỉ thêm được tối đa {max} cột",
+  "REPORT_REGISTER_COL_RESTORE_DUP": "Sau khi khôi phục, tên cột “{label}” trùng với cột hiện có: hãy đổi tên một cột trước",
+  "REPORT_REGISTER_COMMIT_NOT_FOUND": "Không tìm thấy lần cập nhật",
+  "REPORT_REGISTER_NOTHING_TO_UNDO": "Không có thao tác nào để lùi lại",
+  "REPORT_REGISTER_NOTHING_TO_REDO": "Không có thao tác nào để làm lại (sau khi lùi lại mà đã có thay đổi mới thì không làm lại được)",
+  "REPORT_REGISTER_NOTHING_TO_ROLLBACK": "Đã ở phiên bản này, không có gì để khôi phục",
+  "REPORT_REGISTER_HISTORY_CHANGED": "Sổ đăng ký vừa được người khác thay đổi, vui lòng làm mới rồi thử lại",
+  "REPORT_REGISTER_HISTORY_CONFLICT": "{what} đã bị thay đổi sau đó nên không thể hoàn tác riêng; hãy dùng Quay về để đưa cả sổ về một phiên bản",
+  "REPORT_REGISTER_NOT_REVERTIBLE": "Lần cập nhật này đã được hoàn tác, hoặc bản thân là lùi lại / làm lại, không thể hoàn tác",
+  "REPORT_REGISTER_ROW_VERSION_DELETED": "Phiên bản này là trạng thái đã xóa, không thể khôi phục về",
+  "REPORT_REGISTER_RELEASE_NAME": "Tên phiên bản bắt buộc, tối đa {max} ký tự"
 }

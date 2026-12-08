@@ -211,5 +211,15 @@
   "REPORT_REGISTER_COL_LABEL": "Column name is required, at most {max} characters, without *, and must not start with “（注”",
   "REPORT_REGISTER_COL_DUPLICATE": "Column name “{label}” is already used (imports match columns by name)",
   "REPORT_REGISTER_COL_AFTER": "Invalid position: choose the column to insert after (refresh and choose again)",
-  "REPORT_REGISTER_COL_TOO_MANY": "At most {max} columns can be added"
+  "REPORT_REGISTER_COL_TOO_MANY": "At most {max} columns can be added",
+  "REPORT_REGISTER_COL_RESTORE_DUP": "After restoring, column name “{label}” clashes with an existing column: rename one of them first",
+  "REPORT_REGISTER_COMMIT_NOT_FOUND": "Commit not found",
+  "REPORT_REGISTER_NOTHING_TO_UNDO": "Nothing to undo",
+  "REPORT_REGISTER_NOTHING_TO_REDO": "Nothing to redo (redo is not possible once new changes are made after an undo)",
+  "REPORT_REGISTER_NOTHING_TO_ROLLBACK": "Already at this version; nothing to restore",
+  "REPORT_REGISTER_HISTORY_CHANGED": "The register was just changed by someone else; please refresh and try again",
+  "REPORT_REGISTER_HISTORY_CONFLICT": "{what} has been changed since, so this cannot be undone on its own; use Roll back to return the whole register to a version",
+  "REPORT_REGISTER_NOT_REVERTIBLE": "This commit has already been undone, or is itself an undo / redo, and cannot be reverted",
+  "REPORT_REGISTER_ROW_VERSION_DELETED": "This version is the deleted state; it cannot be restored to",
+  "REPORT_REGISTER_RELEASE_NAME": "Version name is required, at most {max} characters"
 }

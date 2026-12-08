@@ -8,7 +8,10 @@
   「订单」为空的行跳过；日期单元格写成 yyyy-MM-dd。导入的行一律追加，创建人为导入人。
 - 年度（year_no，2026-12-08）：可空的整数列，排在「订单」之后；新增时页面默认填当年，导入认「年度 / 年份」列。
 - 新增列（2026-12-08）：页面「列设置」里新增的文字列（表 rpt_register_col），插在指定列之后，值存 rpt_register.ext；
-  只有系统管理员、管理员可以新增、修改（改名 / 移动）、删除列，删除列同时清除所有行在该列的值（留操作痕迹）。
+  所有页面账户都可以新增、修改（改名 / 移动）、删除列（留操作痕迹）。删除列只标删除（值保留），
+  后退 / 回滚时列和值一起回来。
+- 提交记录（2026-12-08）：登记表的每次写（行、导入、列）都在命名锁内进行并记一条提交（rpt_register_commit，
+  改动明细 rpt_register_change 存改前 / 改后的完整内容），后退、前进、撤销、发布、回滚见 services/history.py。
   列顺序是一条链（每列记紧跟在哪一列后面），插入、移动、删除在命名锁内把前后接上。导入、导出都带新增列（按列名认列）。
 - 排序（2026-12-08）：列表与导出按 sort（序号、订单、年度、线别/楼层、交期、发品质、品质OK、跟单、创建时间、修改时间、
   任一新增列）+ dir（asc / desc）排序，空值一律排在最后，同值按序号倒序；不传为序号倒序（新登记的在前）。
@@ -54,6 +57,9 @@ YEAR_MIN, YEAR_MAX = 1900, 2100
 #: 内置的数据列（不含序号与创建 / 修改人、时间）：显示、导出的默认顺序；新增列插在它们之间
 BUILTIN_ORDER = ("order_text", YEAR_KEY, *(k for k in FIELDS if k != "order_text"))
 BUILTIN_LABELS: dict[str, str] = {k: (YEAR_LABEL if k == YEAR_KEY else FIELDS[k][0]) for k in BUILTIN_ORDER}
+_TEXT_AFTER_YEAR = tuple(k for k in FIELDS if k != "order_text")
+#: 一行的数据（提交记录里存的、比对是否改过的内容）：内置列 + 新增列的值 ext
+ROW_DATA = ("order_text", YEAR_KEY, *_TEXT_AFTER_YEAR, "ext")
 ROW_FIELDS = (
     "id",
     "order_text",
@@ -212,9 +218,15 @@ def _ext(r: dict) -> dict[str, str]:
     return {k: str(x) for k, x in v.items()} if isinstance(v, dict) else {}
 
 
-def _json(r: dict) -> dict:
+def _active_keys() -> set[str]:
+    return {f"c{r['id']}" for r in db.all("SELECT id FROM rpt_register_col WHERE deleted_at IS NULL")}
+
+
+def _json(r: dict, keys: set[str] | None = None) -> dict:
+    """接口返回的一行；ext 只含在用的新增列（已删除的列的值保留在库里，不返回）。"""
     out = util.jrow(r, ROW_FIELDS)
-    out["ext"] = _ext(r)
+    keys = _active_keys() if keys is None else keys
+    out["ext"] = {k: v for k, v in _ext(r).items() if k in keys}
     return out
 
 
@@ -224,7 +236,8 @@ def list_rows(f: Filter, page: util.Page) -> dict:
     osql, oargs, _ = _order(f)
     total = int(db.scalar(f"SELECT COUNT(*) FROM rpt_register{sql}", *args) or 0)
     rows = db.all(f"SELECT * FROM rpt_register{sql}{osql} LIMIT %s, %s", *args, *oargs, page.offset, page.size)
-    return util.page_result([_json(r) for r in rows], total, page)
+    keys = _active_keys()
+    return util.page_result([_json(r, keys) for r in rows], total, page)
 
 
 def export_check(f: Filter) -> dict:
@@ -303,7 +316,14 @@ def export(f: Filter) -> Iterator[bytes]:
 
 
 def _col_rows() -> list[dict]:
-    return db.all("SELECT * FROM rpt_register_col ORDER BY id")
+    """在用的新增列（不含已删除的）。"""
+    return db.all("SELECT * FROM rpt_register_col WHERE deleted_at IS NULL ORDER BY id")
+
+
+def all_cols(lock: bool = True) -> dict[int, dict]:
+    """全部新增列（含已删除的），在事务里默认加锁读。"""
+    sql = "SELECT * FROM rpt_register_col ORDER BY id" + (" FOR UPDATE" if lock else "")
+    return {r["id"]: r for r in db.all(sql)}
 
 
 def _col_json(r: dict) -> dict:
@@ -356,15 +376,109 @@ def _custom(cols: list[dict]) -> list[dict]:
 
 
 @contextmanager
-def _col_lock() -> Iterator[None]:
-    """新增、移动、删除列串行（同一时刻只改一处链），最多等 10 秒。"""
-    h = locks.try_acquire("rpt_col", ["register"], 10)
+def write_lock() -> Iterator[None]:
+    """登记表的所有写（行、导入、列、后退 / 前进 / 撤销 / 回滚）串行：提交记录的 id 顺序就是真实的变化顺序。
+    最多等 10 秒，拿不到报 CONFLICT_RETRY。"""
+    h = locks.try_acquire("rpt_register", ["write"], 10)
     if h is None:
         raise biz(ErrorCode.CONFLICT_RETRY)
     try:
         yield
     finally:
         h.release()
+
+
+# ================================================================== 提交记录（快照、记一条提交）
+
+#: 提交的种类：前 7 种是直接修改，UNDO / REDO 是后退 / 前进，REVERT 撤销某一条，ROLLBACK 整表回滚，ROW_RESTORE 单行恢复
+KINDS = (
+    "ROW_CREATE",
+    "ROW_UPDATE",
+    "ROW_DELETE",
+    "IMPORT",
+    "COL_CREATE",
+    "COL_UPDATE",
+    "COL_DELETE",
+    "UNDO",
+    "REDO",
+    "REVERT",
+    "ROLLBACK",
+    "ROW_RESTORE",
+)
+
+
+def row_snap(r: dict | None) -> dict | None:
+    """一行的快照：数据（ROW_DATA）+ _meta（创建人 / 时间，恢复已删除的行时原样写回，不参与比对）。"""
+    if r is None:
+        return None
+    out: dict = {k: r[k] for k in ROW_DATA if k != "ext"}
+    out["ext"] = _ext(r)
+    out["_meta"] = {
+        "created_by": r["created_by"],
+        "created_name": r["created_name"],
+        "created_at": util.jv(r["created_at"]),
+    }
+    return out
+
+
+def col_snap(r: dict | None) -> dict | None:
+    if r is None:
+        return None
+    return {
+        "label": r["label"],
+        "after_key": r["after_key"],
+        "deleted": r["deleted_at"] is not None,
+        "_meta": {
+            "created_by": r["created_by"],
+            "created_name": r["created_name"],
+            "created_at": util.jv(r["created_at"]),
+        },
+    }
+
+
+def data_of(snap: dict | None) -> dict | None:
+    return None if snap is None else {k: v for k, v in snap.items() if k != "_meta"}
+
+
+def _dump(snap: dict | None) -> str | None:
+    return None if snap is None else json.dumps(snap, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def record(
+    cu: CurrentUser,
+    kind: str,
+    summary: str,
+    changes: list[tuple[str, int, dict | None, dict | None]],
+    row_id: int | None = None,
+    target_id: int | None = None,
+) -> int:
+    """记一条提交（须在 write_lock 与事务内）：changes 为 (row / col, id, 改前快照, 改后快照)，数据没变的不记。"""
+    real = [c for c in changes if data_of(c[2]) != data_of(c[3])]
+    cid = db.insert(
+        "INSERT INTO rpt_register_commit(kind, summary, row_id, target_id, n_changes, created_by, created_name, "
+        "created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        kind,
+        util.cut(summary, 500),
+        row_id,
+        target_id,
+        len(real),
+        cu.emp_no or "system",
+        util.cut(cu.name or "", 64),
+        util.now(),
+    )
+    db.exec_many(
+        "INSERT INTO rpt_register_change(commit_id, entity, entity_id, before_json, after_json) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        [(cid, e, i, _dump(b), _dump(a)) for e, i, b, a in real],
+    )
+    return cid
+
+
+def _col_commit(cu: CurrentUser, kind: str, summary: str, before: dict[int, dict]) -> int:
+    """列操作后：与操作前的全部列比对，改过的（含被接上的前后列）记进提交。"""
+    after = all_cols()
+    ids = sorted(set(before) | set(after))
+    return record(cu, kind, summary, [("col", i, col_snap(before.get(i)), col_snap(after.get(i))) for i in ids])
 
 
 def _norm(label: str) -> str:
@@ -404,8 +518,9 @@ def create_col(cu: CurrentUser, body: dict) -> dict:
     """新增一列，插在 after_key 之后：原来紧跟在 after_key 后面的新增列改为跟在新列后面。"""
     label = _label(body.get("label"))
     after = util.trim(body.get("after_key") if isinstance(body.get("after_key"), str) else None)
-    with _col_lock(), db.tx():
-        rows = _col_rows()
+    with write_lock(), db.tx():
+        before = all_cols()
+        rows = [r for r in before.values() if r["deleted_at"] is None]
         if len(rows) >= MAX_COLS:
             raise biz(ErrorCode.REPORT_REGISTER_COL_TOO_MANY, max=MAX_COLS)
         _check_label(label, rows, None)
@@ -420,17 +535,15 @@ def create_col(cu: CurrentUser, body: dict) -> dict:
             util.now(),
         )
         db.exec(
-            "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 WHERE after_key = %s AND id <> %s",
+            "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 "
+            "WHERE after_key = %s AND id <> %s AND deleted_at IS NULL",
             f"c{new_id}",
             after,
             new_id,
         )
-        audit.record(
-            cu,
-            audit.entry(audit.REPORT_REGISTER_COL_CREATE)
-            .request(f"c{new_id}")
-            .info(f"新增列「{label}」，插在「{_col_pos(after, rows)}」之后"),
-        )
+        info = f"新增列「{label}」，插在「{_col_pos(after, rows)}」之后"
+        _col_commit(cu, "COL_CREATE", info, before)
+        audit.record(cu, audit.entry(audit.REPORT_REGISTER_COL_CREATE).request(f"c{new_id}").info(info))
     return columns()
 
 
@@ -440,8 +553,9 @@ def update_col(cu: CurrentUser, col_id: int, body: dict) -> dict:
     after = util.trim(body.get("after_key") if isinstance(body.get("after_key"), str) else None)
     ver = body.get("ver")
     key = f"c{col_id}"
-    with _col_lock(), db.tx():
-        rows = _col_rows()
+    with write_lock(), db.tx():
+        before = all_cols()
+        rows = [r for r in before.values() if r["deleted_at"] is None]
         old = next((r for r in rows if r["id"] == col_id), None)
         if old is None:
             raise biz(ErrorCode.REPORT_REGISTER_COL_NOT_FOUND)
@@ -456,12 +570,13 @@ def update_col(cu: CurrentUser, col_id: int, body: dict) -> dict:
             changed.append(f"位置：在「{_col_pos(old['after_key'], rows)}」之后 → 在「{_col_pos(after, rows)}」之后")
             # 先摘下：跟在本列后面的列接到本列原来的前一列；再插入：新位置后面原来的列接到本列后面
             db.exec(
-                "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 WHERE after_key = %s",
+                "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 WHERE after_key = %s AND deleted_at IS NULL",
                 old["after_key"],
                 key,
             )
             db.exec(
-                "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 WHERE after_key = %s AND id <> %s",
+                "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 "
+                "WHERE after_key = %s AND id <> %s AND deleted_at IS NULL",
                 key,
                 after,
                 col_id,
@@ -477,38 +592,48 @@ def update_col(cu: CurrentUser, col_id: int, body: dict) -> dict:
                 util.now(),
                 col_id,
             )
-            audit.record(cu, audit.entry(audit.REPORT_REGISTER_COL_UPDATE).request(key).info("；".join(changed)))
+            info = f"修改列「{old['label']}」：" + "；".join(changed)
+            _col_commit(cu, "COL_UPDATE", info, before)
+            audit.record(cu, audit.entry(audit.REPORT_REGISTER_COL_UPDATE).request(key).info(info))
     return columns()
 
 
 def delete_col(cu: CurrentUser, col_id: int) -> dict:
-    """删除一列：所有行在该列的值一并清除（不能恢复，痕迹里记清除了多少行）；跟在后面的列接上。"""
+    """删除一列：只标删除（各行在该列的值保留，不显示、不导出），跟在后面的列接上；后退 / 回滚时列和值一起回来。"""
     key = f"c{col_id}"
-    with _col_lock(), db.tx():
-        rows = _col_rows()
+    with write_lock(), db.tx():
+        before = all_cols()
+        rows = [r for r in before.values() if r["deleted_at"] is None]
         old = next((r for r in rows if r["id"] == col_id), None)
         if old is None:
             raise biz(ErrorCode.REPORT_REGISTER_COL_NOT_FOUND)
         p = _ext_path(key)
-        n = db.exec(
-            "UPDATE rpt_register SET ext = NULLIF(JSON_REMOVE(ext, %s), JSON_OBJECT()) "
-            "WHERE ext IS NOT NULL AND JSON_CONTAINS_PATH(ext, 'one', %s)",
-            p,
-            p,
+        n = int(
+            db.scalar(
+                "SELECT COUNT(*) FROM rpt_register WHERE ext IS NOT NULL AND JSON_CONTAINS_PATH(ext, 'one', %s)", p
+            )
+            or 0
         )
         db.exec(
-            "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 WHERE after_key = %s",
+            "UPDATE rpt_register_col SET after_key = %s, ver = ver + 1 WHERE after_key = %s AND deleted_at IS NULL",
             old["after_key"],
             key,
         )
-        db.exec("DELETE FROM rpt_register_col WHERE id = %s", col_id)
-        audit.record(
-            cu,
-            audit.entry(audit.REPORT_REGISTER_COL_DELETE)
-            .request(key)
-            .count(n)
-            .info(f"删除列「{old['label']}」（在「{_col_pos(old['after_key'], rows)}」之后），清除 {n} 行的值"),
+        db.exec(
+            "UPDATE rpt_register_col SET deleted_at = %s, ver = ver + 1, updated_by = %s, updated_name = %s, "
+            "updated_at = %s WHERE id = %s",
+            util.now(),
+            cu.emp_no,
+            util.cut(cu.name or "", 64),
+            util.now(),
+            col_id,
         )
+        info = (
+            f"删除列「{old['label']}」（在「{_col_pos(old['after_key'], rows)}」之后），"
+            f"{n} 行有值（值保留，可后退 / 回滚恢复）"
+        )
+        _col_commit(cu, "COL_DELETE", info, before)
+        audit.record(cu, audit.entry(audit.REPORT_REGISTER_COL_DELETE).request(key).count(n).info(info))
     return columns()
 
 
@@ -609,7 +734,6 @@ INSERT_SQL = (
     "qc_ok_text, follow_text, remark, ext, ver, created_by, created_name, created_at) "
     "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s,%s,%s)"
 )
-_TEXT_AFTER_YEAR = tuple(k for k in FIELDS if k != "order_text")
 
 
 def _insert_args(v: Values) -> tuple:
@@ -617,21 +741,24 @@ def _insert_args(v: Values) -> tuple:
 
 
 def create(cu: CurrentUser, body: dict) -> dict:
-    cols = layout()
-    v = _values(body, cols)
-    now = util.now()
-    with db.tx():
-        new_id = db.insert(INSERT_SQL, *_insert_args(v), cu.emp_no, util.cut(cu.name or "", 64), now)
+    with write_lock(), db.tx():
+        cols = layout()
+        v = _values(body, cols)
+        new_id = db.insert(INSERT_SQL, *_insert_args(v), cu.emp_no, util.cut(cu.name or "", 64), util.now())
+        row = _must(new_id)
+        record(
+            cu, "ROW_CREATE", f"新增 #{new_id}：{v.text['order_text']}", [("row", new_id, None, row_snap(row))], new_id
+        )
         audit.record(
             cu,
             audit.entry(audit.REPORT_REGISTER_CREATE).request(str(new_id)).info(_brief(v.text, v.year, v.ext, cols)),
         )
-    return _json(_must(new_id))
+    return _json(row)
 
 
 def update(cu: CurrentUser, row_id: int, body: dict) -> dict:
     ver = body.get("ver")
-    with db.tx():
+    with write_lock(), db.tx():
         old = _must(row_id, lock=True)
         cols = layout()
         v = _values(body, cols)
@@ -642,6 +769,9 @@ def update(cu: CurrentUser, row_id: int, body: dict) -> dict:
         after = _pairs(v.text, v.year, v.ext, cols)
         diff = [(label, before.get(label, ""), x) for label, x in after if before.get(label, "") != x]
         if diff:
+            # 已删除的列（及其他不在用的键）的值原样保留：后退 / 回滚恢复列时值还在
+            active = {c["key"] for c in _custom(cols)}
+            v.ext = {**{k: x for k, x in old_ext.items() if k not in active}, **v.ext}
             db.exec(
                 "UPDATE rpt_register SET order_text = %s, year_no = %s, label_text = %s, line_text = %s, "
                 "description = %s, due_text = %s, qc_sent_text = %s, qc_ok_text = %s, follow_text = %s, remark = %s, "
@@ -652,25 +782,24 @@ def update(cu: CurrentUser, row_id: int, body: dict) -> dict:
                 util.now(),
                 row_id,
             )
-            audit.record(
+            info = "改了：" + "、".join(d[0] for d in diff) + "。" + "；".join(f"{a}：{b} → {c}" for a, b, c in diff)
+            record(
                 cu,
-                audit.entry(audit.REPORT_REGISTER_UPDATE)
-                .request(str(row_id))
-                .info(
-                    "改了："
-                    + "、".join(d[0] for d in diff)
-                    + "。"
-                    + "；".join(f"{label}：{a} → {b}" for label, a, b in diff)
-                ),
+                "ROW_UPDATE",
+                f"修改 #{row_id}（{old['order_text']}）：{info}",
+                [("row", row_id, row_snap(old), row_snap(_must(row_id)))],
+                row_id,
             )
+            audit.record(cu, audit.entry(audit.REPORT_REGISTER_UPDATE).request(str(row_id)).info(info))
     return _json(_must(row_id))
 
 
 def delete(cu: CurrentUser, row_id: int) -> dict:
-    with db.tx():
+    with write_lock(), db.tx():
         old = _must(row_id, lock=True)
         cols = layout()
         db.exec("DELETE FROM rpt_register WHERE id = %s", row_id)
+        record(cu, "ROW_DELETE", f"删除 #{row_id}：{old['order_text']}", [("row", row_id, row_snap(old), None)], row_id)
         audit.record(
             cu,
             audit.entry(audit.REPORT_REGISTER_DELETE)
@@ -809,12 +938,15 @@ def import_rows(cu: CurrentUser, content: bytes, file_name: str | None) -> dict:
     rows = read_rows(content, layout())
     now = util.now()
     name = util.cut(cu.name or "", 64)
-    with db.tx():
+    fname = util.cut(util.trim(file_name), 200) or "-"
+    with write_lock(), db.tx():
+        # 写锁内没有别的插入：本次插入的就是 id 大于原最大 id 的行
+        last = int(db.scalar("SELECT COALESCE(MAX(id), 0) FROM rpt_register") or 0)
         db.exec_many(INSERT_SQL, [(*_insert_args(r), cu.emp_no, name, now) for r in rows])
+        new = db.all("SELECT * FROM rpt_register WHERE id > %s ORDER BY id", last)
+        record(cu, "IMPORT", f"导入 {len(new)} 行（文件 {fname}）", [("row", r["id"], None, row_snap(r)) for r in new])
         audit.record(
             cu,
-            audit.entry(audit.REPORT_REGISTER_IMPORT)
-            .count(len(rows))
-            .info(f"文件 {util.cut(util.trim(file_name), 200) or '-'}，导入 {len(rows)} 行"),
+            audit.entry(audit.REPORT_REGISTER_IMPORT).count(len(rows)).info(f"文件 {fname}，导入 {len(rows)} 行"),
         )
     return {"imported": len(rows)}

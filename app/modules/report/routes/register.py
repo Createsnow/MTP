@@ -1,24 +1,17 @@
-"""登记表（报表管理）：所有页面账户都可查看、新增、修改、删除、导入、导出（不按授权组织过滤）；
-新增列（列设置）只有系统管理员、管理员可以新增、修改、删除，所有页面账户都可读列。"""
+"""登记表（报表管理）：所有页面账户都可查看、新增、修改、删除、导入、导出（不按授权组织过滤），
+可新增、修改、删除列（列设置），可后退、前进、撤销某条提交、发布版本、回滚（整表或单行）；每步留操作痕迹。"""
 
 from __future__ import annotations
 
-from typing import Annotated
+from fastapi import APIRouter, Query, Request
 
-from fastapi import APIRouter, Depends, Query, Request
-
-from app.api.deps import UserDep, download, page_of, require_role, run_sync
-from app.core import utils as util
+from app.api.deps import UserDep, download, page_of, run_sync
 from app.core.errors import ErrorCode, biz
-from app.core.security import CurrentUser
-from app.modules.report.schemas import RegisterColIn, RegisterIn
-from app.modules.report.services import register
+from app.modules.report.schemas import CommitRefIn, ExpectIn, RegisterColIn, RegisterIn, ReleaseIn
+from app.modules.report.services import history, register
 from app.schemas.common import OptDate, OptInt
 
 router = APIRouter(prefix="/report/register", tags=["report"])
-
-#: 列设置（新增、修改、删除列）：系统管理员 + 管理员
-ColManagerDep = Annotated[CurrentUser, Depends(require_role(util.ADMIN, util.MANAGER))]
 
 _SORT_DOC = (
     "；sort 排序列（id、order_text、year_no、line_text、due_text、qc_sent_text、qc_ok_text、follow_text、"
@@ -89,19 +82,70 @@ def register_columns(cu: UserDep) -> dict:
     return register.columns()
 
 
-@router.post("/columns", summary="新增一列（系统管理员、管理员）：列名、插在哪一列之后")
-def register_col_create(body: RegisterColIn, cu: ColManagerDep) -> dict:
+@router.post("/columns", summary="新增一列：列名、插在哪一列之后（记一条提交）")
+def register_col_create(body: RegisterColIn, cu: UserDep) -> dict:
     return register.create_col(cu, body.model_dump())
 
 
-@router.put("/columns/{col_id}", summary="修改一列（改名 / 移动；系统管理员、管理员）：带读到的 ver")
-def register_col_update(col_id: int, body: RegisterColIn, cu: ColManagerDep) -> dict:
+@router.put("/columns/{col_id}", summary="修改一列（改名 / 移动）：带读到的 ver（记一条提交）")
+def register_col_update(col_id: int, body: RegisterColIn, cu: UserDep) -> dict:
     return register.update_col(cu, col_id, body.model_dump())
 
 
-@router.post("/columns/{col_id}/delete", summary="删除一列（系统管理员、管理员）：所有行在该列的值一并清除，留操作痕迹")
-def register_col_delete(col_id: int, cu: ColManagerDep) -> dict:
+@router.post("/columns/{col_id}/delete", summary="删除一列：只标删除，各行的值保留，后退 / 回滚时列和值一起回来")
+def register_col_delete(col_id: int, cu: UserDep) -> dict:
     return register.delete_col(cu, col_id)
+
+
+# ---------------------------------------------------------------- 提交记录：后退、前进、撤销、发布、回滚
+
+
+@router.get("/history", summary="提交记录（新的在前）：每次改动一条；row_id 只看改过这一行的；带现在后退 / 前进的对象")
+def register_history(cu: UserDep, row_id: OptInt = None, page: OptInt = None, page_size: OptInt = None) -> dict:
+    return history.commits(page_of(page, page_size), row_id)
+
+
+@router.get("/history/head", summary="最新提交 id，以及现在后退 / 前进各会撤销 / 重做哪一条")
+def register_history_head(cu: UserDep) -> dict:
+    return history.head()
+
+
+@router.get("/history/{commit_id}", summary="一条提交的改动明细：改了哪些行 / 列，改前、改后的内容")
+def register_commit_detail(commit_id: int, cu: UserDep) -> dict:
+    return history.commit_detail(commit_id)
+
+
+@router.post("/undo", summary="后退：撤销最近一条仍有效的提交；带页面上显示的 expect_id，期间别人又改了就拒绝")
+def register_undo(body: ExpectIn, cu: UserDep) -> dict:
+    return history.undo(cu, body.expect_id)
+
+
+@router.post("/redo", summary="前进：重做最近一次后退（后退之后有新提交时不能前进）")
+def register_redo(body: ExpectIn, cu: UserDep) -> dict:
+    return history.redo(cu, body.expect_id)
+
+
+@router.post("/history/{commit_id}/revert", summary="撤销某一条提交：它改过的行 / 列之后又被改过时拒绝")
+def register_revert(commit_id: int, cu: UserDep) -> dict:
+    return history.revert(cu, commit_id)
+
+
+@router.post("/rollback", summary="整表回滚到某条提交之后（或某个发布版本）的样子；回滚本身也是一条提交，可再后退")
+def register_rollback(body: CommitRefIn, cu: UserDep) -> dict:
+    return history.rollback(cu, body.commit_id)
+
+
+@router.get("/releases", summary="发布的版本（新的在前）")
+def register_releases(cu: UserDep) -> dict:
+    return history.releases()
+
+
+@router.post("/releases", summary="发布：给当前最新的提交起名（版本），之后可回滚到这个版本")
+def register_release(body: ReleaseIn, cu: UserDep) -> dict:
+    return history.release(cu, body.model_dump())
+
+
+# ---------------------------------------------------------------- 行
 
 
 @router.post("", summary="新增一行：订单必填；记创建人、创建时间")
@@ -130,3 +174,13 @@ def register_update(row_id: int, body: RegisterIn, cu: UserDep) -> dict:
 @router.post("/{row_id}/delete", summary="删除一行（留操作痕迹，痕迹里记被删行的内容）")
 def register_delete(row_id: int, cu: UserDep) -> dict:
     return register.delete(cu, row_id)
+
+
+@router.get("/{row_id}/history", summary="一行的历史版本（新的在前），含已删除的行")
+def register_row_history(row_id: int, cu: UserDep) -> dict:
+    return history.row_history(row_id)
+
+
+@router.post("/{row_id}/restore", summary="单行恢复到某条提交之后这一行的样子（已删除的行按原 id 恢复）")
+def register_row_restore(row_id: int, body: CommitRefIn, cu: UserDep) -> dict:
+    return history.restore_row(cu, row_id, body.commit_id)

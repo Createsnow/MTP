@@ -24,6 +24,25 @@ class RegisterIn(In):
     ver: int | None = None
 
 
+class ExpectIn(In):
+    """后退 / 前进：页面上显示要撤销 / 重做的那条提交 id（期间别人又改了就拒绝）。"""
+
+    expect_id: int | None = None
+
+
+class CommitRefIn(In):
+    """回滚到哪条提交之后（0 = 开始记录之前）；单行恢复到哪条提交之后的版本。"""
+
+    commit_id: int = 0
+
+
+class ReleaseIn(In):
+    """发布版本：名称（必填）、说明。"""
+
+    name: str | None = None
+    note: str | None = None
+
+
 class RegisterColIn(In):
     """登记表新增列：列名、插在哪一列之后（内置列字段名或 c<id>）；修改时带读到的 ver。"""
 

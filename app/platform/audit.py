@@ -88,6 +88,12 @@ REPORT_REGISTER_IMPORT = "REPORT_REGISTER_IMPORT"
 REPORT_REGISTER_COL_CREATE = "REPORT_REGISTER_COL_CREATE"
 REPORT_REGISTER_COL_UPDATE = "REPORT_REGISTER_COL_UPDATE"
 REPORT_REGISTER_COL_DELETE = "REPORT_REGISTER_COL_DELETE"
+REPORT_REGISTER_UNDO = "REPORT_REGISTER_UNDO"
+REPORT_REGISTER_REDO = "REPORT_REGISTER_REDO"
+REPORT_REGISTER_REVERT = "REPORT_REGISTER_REVERT"
+REPORT_REGISTER_ROLLBACK = "REPORT_REGISTER_ROLLBACK"
+REPORT_REGISTER_RESTORE = "REPORT_REGISTER_RESTORE"
+REPORT_REGISTER_RELEASE = "REPORT_REGISTER_RELEASE"
 OTHER = "OTHER"
 
 
@@ -269,6 +275,12 @@ _PATH_ACTIONS = (
     (r"/api/delivery/alerts/\d+/handle", SN_ALERT_HANDLE),
     (r"/api/transfers/bill.*", TRANSFER_BILL),
     (r"/api/transfers/org/direct", TRANSFER_DIRECT),
+    (r"/api/report/register/undo", REPORT_REGISTER_UNDO),
+    (r"/api/report/register/redo", REPORT_REGISTER_REDO),
+    (r"/api/report/register/rollback", REPORT_REGISTER_ROLLBACK),
+    (r"/api/report/register/releases", REPORT_REGISTER_RELEASE),
+    (r"/api/report/register/history/\d+/revert", REPORT_REGISTER_REVERT),
+    (r"/api/report/register/\d+/restore", REPORT_REGISTER_RESTORE),
     (r"/api/report/register/columns/\d+/delete", REPORT_REGISTER_COL_DELETE),
     (r"/api/report/register/columns/\d+", REPORT_REGISTER_COL_UPDATE),
     (r"/api/report/register/columns", REPORT_REGISTER_COL_CREATE),
