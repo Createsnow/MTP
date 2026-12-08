@@ -177,7 +177,7 @@ export const api = {
   auditMeta: () => get("/audits/meta"),
   dashboard: () => get("/dashboard"),
 
-  // ---------------- 报表管理：登记表（所有账户可维护）、SN 生成报表（只读）
+  // ---------------- 报表管理：登记表（所有账户可维护）、SN 报表（只读）
   registerList: (params?: Q) => get("/report/register", params),
   registerExportCheck: (params?: Q) => get("/report/register/export-check", params),
   registerCreate: (data: Q) => post("/report/register", data),
@@ -190,10 +190,8 @@ export const api = {
       headers: { "Content-Type": "application/octet-stream" },
       timeout: 0,
     }),
-  genRank: (params?: Q) => get("/report/gen-rank", params),
-  genRankExportCheck: (params?: Q) => get("/report/gen-rank/export-check", params),
-  genDetail: (params?: Q) => get("/report/gen-detail", params),
-  genDetailExportCheck: (params?: Q) => get("/report/gen-detail/export-check", params),
+  snReport: (params?: Q) => get("/report/sn", params),
+  snReportExportCheck: (params?: Q) => get("/report/sn/export-check", params),
 };
 
 function withQuery(path: string, params: Q) {
@@ -212,8 +210,7 @@ export const urls = {
   auditExport: (params: Q) => withQuery(`${base}/audits/export`, params),
   snImportTemplate: () => `${base}/sn-import/template`,
   registerExport: (params: Q) => withQuery(`${base}/report/register/export`, params),
-  genRankExport: (params: Q) => withQuery(`${base}/report/gen-rank/export`, params),
-  genDetailExport: (params: Q) => withQuery(`${base}/report/gen-detail/export`, params),
+  snReportExport: (params: Q) => withQuery(`${base}/report/sn/export`, params),
 };
 
 export default http;

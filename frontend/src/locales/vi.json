@@ -58,7 +58,7 @@
     "departments": "Bộ phận sản xuất",
     "groupReport": "Quản lý báo cáo",
     "register": "Sổ đăng ký",
-    "genReport": "Báo cáo tạo SN"
+    "snReport": "Báo cáo SN"
   },
   "common": {
     "search": "Tìm",
@@ -1236,23 +1236,12 @@
     "imported": "Đã nhập {n} dòng",
     "never": "Chưa sửa"
   },
-  "genReport": {
-    "title": "Báo cáo tạo SN",
-    "desc": "Mọi tổ chức sản xuất đều xem được, lọc được theo tổ chức. Xếp hạng lô tạo: mỗi lần “Tạo” thành công trên trang tạo là một lô, số lượng tại thời điểm tạo. Chi tiết tạo theo đơn PI: số SN hiện có trên mỗi dòng lệnh (tạo + nhập, cùng cách tính với “Đã tạo” trên trang tạo SN).",
-    "tabRank": "Xếp hạng lô tạo",
-    "tabDetail": "Chi tiết tạo theo đơn PI",
-    "dimBill": "Theo lệnh",
-    "dimPi": "Theo PI",
-    "sortBatches": "Theo số lô",
-    "sortOrder": "Theo thứ tự tạo",
-    "dateTip": "Ngày tạo ({tz})",
-    "rank": "Hạng",
-    "no": "STT",
+  "snReport": {
+    "title": "Báo cáo SN",
+    "desc": "Mọi tổ chức sản xuất đều xem được, lọc được theo tổ chức. Mỗi dòng lệnh một hàng: số lượng SN là số hiện có (tạo + nhập, cùng cách tính với “Đã tạo” trên trang tạo SN); số lô tạo và thời gian tạo gần nhất tính theo lệnh (mỗi lần “Tạo” thành công trên trang tạo là một lô). Sắp xếp theo thời gian tạo gần nhất của PI (muộn nhất trong các lệnh của PI), mới nhất trước.",
+    "dateTip": "Lọc theo ngày tạo gần nhất của lệnh ({tz})",
     "bill": "Lệnh sản xuất",
-    "bills": "Số lệnh",
     "batches": "Số lô tạo",
-    "genQty": "SL đã tạo",
-    "firstAt": "Tạo lần đầu",
     "lastAt": "Tạo gần nhất",
     "material": "Mã hàng",
     "attach": "Hạng mục",
@@ -1261,8 +1250,7 @@
     "ofGen": "Trong đó tạo",
     "ofImp": "Trong đó nhập",
     "gone": "Đã rời ảnh chụp",
-    "sumRank": "Tổng {batches} lô, {qty} SN",
-    "sumDetail": "Tổng {pis} PI, {lines} dòng, {qty} SN ({gen} tạo, {imp} nhập)"
+    "sum": "Tổng {pis} PI, {lines} dòng, {qty} SN ({gen} tạo, {imp} nhập)"
   },
   "rules": {
     "title": "Thư viện quy tắc SN",

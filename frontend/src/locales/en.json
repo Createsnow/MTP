@@ -58,7 +58,7 @@
     "departments": "Production departments",
     "groupReport": "Reports",
     "register": "Register",
-    "genReport": "SN generation report"
+    "snReport": "SN report"
   },
   "common": {
     "search": "Search",
@@ -1236,23 +1236,12 @@
     "imported": "Imported {n} rows",
     "never": "Not changed"
   },
-  "genReport": {
-    "title": "SN generation report",
-    "desc": "Visible to all production orgs, filterable by org. Generation batch ranking: each successful “Generate” on the generation page is one batch, with the quantity at generation time. PI order generation detail: SNs currently on each order line (generated + imported, same as “Generated” on the SN generation page).",
-    "tabRank": "Generation batch ranking",
-    "tabDetail": "PI order generation detail",
-    "dimBill": "By order",
-    "dimPi": "By PI",
-    "sortBatches": "By batch count",
-    "sortOrder": "By generation order",
-    "dateTip": "Generation date ({tz})",
-    "rank": "Rank",
-    "no": "No.",
+  "snReport": {
+    "title": "SN report",
+    "desc": "Visible to all production orgs, filterable by org. One row per order line: SN qty is the SNs it holds now (generated + imported, same as “Generated” on the SN generation page); batches and last generated time are per production order (each successful “Generate” on the generation page is one batch). Sorted by each PI's last generated time (the latest among its orders), newest first.",
+    "dateTip": "Filter by the order's last generated date ({tz})",
     "bill": "Production order",
-    "bills": "Orders",
     "batches": "Batches",
-    "genQty": "Generated qty",
-    "firstAt": "First generated",
     "lastAt": "Last generated",
     "material": "Item No.",
     "attach": "Item line",
@@ -1261,8 +1250,7 @@
     "ofGen": "Generated",
     "ofImp": "Imported",
     "gone": "Left snapshot",
-    "sumRank": "{batches} batches, {qty} SNs in total",
-    "sumDetail": "{pis} PIs, {lines} order lines, {qty} SNs in total ({gen} generated, {imp} imported)"
+    "sum": "{pis} PIs, {lines} order lines, {qty} SNs in total ({gen} generated, {imp} imported)"
   },
   "rules": {
     "title": "SN rule library",

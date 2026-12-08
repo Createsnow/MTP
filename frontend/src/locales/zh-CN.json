@@ -58,7 +58,7 @@
     "departments": "生产部门",
     "groupReport": "报表管理",
     "register": "登记表",
-    "genReport": "SN 生成报表"
+    "snReport": "SN 报表"
   },
   "common": {
     "search": "查询",
@@ -1236,23 +1236,12 @@
     "imported": "已导入 {n} 行",
     "never": "未修改"
   },
-  "genReport": {
-    "title": "SN 生成报表",
-    "desc": "所有生产组织都可查看，可按生产组织筛选。生成批次排行：生成页每成功执行一次「生成」为一个批次，枚数为生成当时的枚数；PI 订单生成明细：每个物料行现有的 SN 数量（生成的 + 导入的，与 SN 生成页「已生成」同一口径）。",
-    "tabRank": "生成批次排行",
-    "tabDetail": "PI 订单生成明细",
-    "dimBill": "按单据",
-    "dimPi": "按 PI",
-    "sortBatches": "按批次数",
-    "sortOrder": "按生成顺序",
-    "dateTip": "生成日期（{tz}）",
-    "rank": "排名",
-    "no": "序号",
+  "snReport": {
+    "title": "SN 报表",
+    "desc": "所有生产组织都可查看，可按生产组织筛选。一个物料行一行：SN 数量为现有的号（生成的 + 导入的，与 SN 生成页「已生成」同一口径）；生成批次数、最近生成时间按单据算（生成页每成功执行一次「生成」为一个批次）。按 PI 的最近生成时间（PI 下各单据最近一次生成中最晚的）从近到远排。",
+    "dateTip": "按单据最近一次生成的日期筛选（{tz}）",
     "bill": "生产订单",
-    "bills": "单据数",
     "batches": "生成批次数",
-    "genQty": "生成枚数",
-    "firstAt": "第一次生成",
     "lastAt": "最近一次生成",
     "material": "料号",
     "attach": "项次",
@@ -1261,8 +1250,7 @@
     "ofGen": "其中生成",
     "ofImp": "其中导入",
     "gone": "已离开快照",
-    "sumRank": "合计 {batches} 个批次，{qty} 枚",
-    "sumDetail": "合计 {pis} 个 PI，{lines} 个物料行，SN {qty} 枚（生成 {gen}，导入 {imp}）"
+    "sum": "合计 {pis} 个 PI，{lines} 个物料行，SN {qty} 枚（生成 {gen}，导入 {imp}）"
   },
   "rules": {
     "title": "SN 规则库",
