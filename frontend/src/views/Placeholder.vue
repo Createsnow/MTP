@@ -17,7 +17,7 @@
 </template>
 
 <script setup lang="ts">
-/** 建设中的模块（箱号管理、托号管理）占位页：说明规划功能，不调任何接口。 */
+/** 建设中的模块（箱号管理、托号管理、登记管理的 0832箱号 / 托号登记）占位页：说明规划功能，不调任何接口。 */
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -29,10 +29,10 @@ const route = useRoute();
 const router = useRouter();
 const store = useAuthStore();
 
-/** /box/generate → boxGenerate */
+/** /box/generate → boxGenerate，/report/box0832 → reportBox0832 */
 const key = computed(() => route.path.slice(1).replace(/\/(\w)/g, (_, c: string) => c.toUpperCase()));
 const title = computed(() => t(route.meta.title as string));
-const icon = computed(() => (route.path.startsWith("/pallet") ? "Van" : "Box"));
+const icon = computed(() => (route.path.includes("pallet") ? "Van" : "Box"));
 </script>
 
 <style scoped>

@@ -1,9 +1,8 @@
-"""报表管理（模块 report，2026-12-08）：登记表、SN 报表。
+"""登记管理（模块 report；2026-12-08 建，原名报表管理）：SN号登记（原登记表）。
 
-- 登记表：所有页面账户（含别的组织的普通操作员、审计员）都可查看、新增、修改、删除；每行记创建人 / 时间与
+- SN号登记（原登记表）：所有页面账户（含别的组织的普通操作员、审计员）都可查看、新增、修改、删除；每行记创建人 / 时间与
   最后修改人 / 时间；修改带版本，别人先改了拒绝；增删改、导入留操作痕迹；按原手工登记表的列导入，导出可再导入。
-- SN 报表（执行订单批次数排行榜）：一张生产订单一行，批次数多的在前，同数按 PI 最近生成时间从近到远；
-  不按授权组织过滤，可按生产组织筛选；只读，不改号与交付。
+- SN 报表（执行订单批次数排行榜）：2026-12-09 移除，接口不再存在。
 """
 
 from __future__ import annotations
@@ -515,82 +514,13 @@ def test_cell_text():
     assert cell_text("  取消 ", True) == "取消" and cell_text(None, True) == ""
 
 
-# ---------------------------------------------------------------------- SN 报表
+# ---------------------------------------------------------------------- SN 报表（2026-12-09 移除）
 
 
-def _setup_gen(w):
-    """组织 A：PI1 两张单据（B1 两行、B2 一行），生成两批（先 B1 第 1 行，再其余）；组织 B：PI2 一张单据一批。"""
-    a, b = _org(w), _org(w)
-    base = uid("PI")
-    pi1, pi2 = base + "A", base + "B"
-    b1, b2, b3 = uid("MO"), uid("MO"), uid("MO")
-    w.order(b1, a, "C1", pi1, ("M1", 3, "100", "1"), ("M2", 2, "100", "2"))
-    w.order(b2, a, "C1", pi1, ("M3", 4, "100", "1"))
-    w.order(b3, b, "C2", pi2, ("M9", 5, "100", "7"))
-    ok(w.bind_pi(pi1, w.rule("G" + uid("").replace("-", ""), seq_len=6, pi=pi1)))
-    ok(w.bind_pi(pi2, w.rule("H" + uid("").replace("-", ""), seq_len=6, pi=pi2)))
-    w.generate(pi1, lines=[(b1, 1)])
-    w.generate(pi1)
-    w.generate(pi2)
-    return a, b, pi1, pi2, b1, b2, b3
-
-
-def test_sn_report_rank_by_batches(w, api, sql):
-    a, b, pi1, pi2, b1, b2, b3 = _setup_gen(w)
-    both = q(pi=pi1[:-1])
-    # 别的组织的普通操作员也能看全部组织
-    other = w.user(_emp(), "operator", _org(w))
-    # 生成在同一秒内完成：把 PI2 的生成挪到 1 小时后，作为最后生成的 PI
-    sql.exec("UPDATE sn_gen_job SET created_at = created_at + INTERVAL 1 HOUR WHERE pi_no = %s", pi2)
-    r = ok(api.get("/api/report/sn" + both, other))
-    rows = [(x["rank"], x["pi_no"], x["bill_no"], x["batches"], x["qty"], x["factory_code"]) for x in r["items"]]
-    # B1 两批排第一；B2、B3 都是一批：按 PI 最近生成时间从近到远（PI2 最后生成）
-    assert rows == [(1, pi1, b1, 2, 5, a), (2, pi2, b3, 1, 5, b), (3, pi1, b2, 1, 4, a)]
-    assert r["sum"] == {"bills": 3, "pis": 2, "batches": 3, "qty": 14}
-    assert all(x["first_at"] and x["last_at"] for x in r["items"])
-    # 批次数相同：PI1 的生成时间挪到更晚后，PI1 的 B2 排到 PI2 的 B3 前面
-    sql.exec("UPDATE sn_gen_job SET created_at = created_at + INTERVAL 1 DAY WHERE pi_no = %s", pi1)
-    r = ok(api.get("/api/report/sn" + both, other))
-    assert [x["bill_no"] for x in r["items"]] == [b1, b2, b3]
-    # 生产组织筛选
-    r = ok(api.get("/api/report/sn" + q(factory_code=b), other))
-    assert [(x["pi_no"], x["bill_no"], x["batches"], x["qty"]) for x in r["items"]] == [(pi2, b3, 1, 5)]
-    assert r["items"][0]["factory_name"] == f"组织{b}"
-    # 单据筛选
-    assert [x["bill_no"] for x in ok(api.get("/api/report/sn" + q(bill_no=b2), other))["items"]] == [b2]
-    # 日期筛选：只统计该时段的批次（今天之后没有）
-    assert ok(api.get("/api/report/sn" + q(pi=pi1, **{"from": "2999-01-01"}), other))["total"] == 0
-    assert api.get("/api/report/sn" + q(**{"from": "2026-02-01", "to": "2026-01-01"}), other).code == "VALIDATION"
-    # 失败的生成不算批次
-    sql.exec(
-        "INSERT INTO sn_gen_job(gen_batch, pi_no, scope, qty, start_seq_dec, end_seq_dec, start_sn, end_sn, status, "
-        "preview_token, plan_json, created_by, created_at) SELECT CONCAT(gen_batch, 'F'), pi_no, scope, qty, "
-        "start_seq_dec, end_seq_dec, start_sn, end_sn, 'FAILED', MD5(CONCAT(preview_token, 'F')), plan_json, "
-        "created_by, created_at FROM sn_gen_job WHERE pi_no = %s AND status = 'SUCCESS' LIMIT 1",
-        pi2,
-    )
-    assert ok(api.get("/api/report/sn" + q(pi=pi2), other))["items"][0]["batches"] == 1
-    # 导出（顺序同页面）
-    tok = f"Bearer {other}"
-    sheet = xlsx_rows(api.client.get("/api/report/sn/export" + both, headers={"Authorization": tok}).content)
-    assert sheet[0] == ["排名", "生产组织", "PI", "生产订单", "生成批次数", "生成枚数", "第一次生成", "最近一次生成"]
-    assert [x[:6] for x in sheet[1:]] == [
-        [1, f"组织{a}（{a}）", pi1, b1, 2, 5],
-        [2, f"组织{a}（{a}）", pi1, b2, 1, 4],
-        [3, f"组织{b}（{b}）", pi2, b3, 1, 5],
-    ]
-    assert ok(api.get("/api/report/sn/export-check" + both, other))["rows"] == 3
-
-
-def test_sn_report_is_generation_history(w, api, sql):
-    a, b, pi1, pi2, b1, b2, b3 = _setup_gen(w)
-    aud = w.user(_emp(), "auditor", _org(w))
-    # 删掉一行的号：排行（生成历史）不变
-    ok(w.delete(pi1, lines=[(b1, 2)], reason="report test"))
-    r = ok(api.get("/api/report/sn" + q(pi=pi1), aud))
-    assert [(x["bill_no"], x["batches"], x["qty"]) for x in r["items"]] == [(b1, 2, 5), (b2, 1, 4)]
-    # 只读：号的状态没动
-    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE pi_no = %s AND status <> 'PENDING_ALLOC'", pi1) == 0
+def test_sn_report_removed(api, admin):
+    """登记管理（2026-12-09）：SN 报表（执行订单批次数排行榜）整个移除，接口不再存在。"""
+    for path in ("/api/report/sn", "/api/report/sn/export-check", "/api/report/sn/export"):
+        assert api.client.get(path, headers={"Authorization": f"Bearer {admin}"}).status_code == 404, path
 
 
 # ---------------------------------------------------------------------- 提交记录：后退、前进、撤销、发布、回滚

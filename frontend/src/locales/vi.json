@@ -56,9 +56,10 @@
     "userGroups": "Nhóm người dùng",
     "factories": "Tổ chức sản xuất",
     "departments": "Bộ phận sản xuất",
-    "groupReport": "Quản lý báo cáo",
-    "register": "Sổ đăng ký",
-    "snReport": "Báo cáo SN"
+    "groupReport": "Quản lý đăng ký",
+    "register": "Đăng ký SN",
+    "box0832Register": "Số thùng 0832",
+    "palletRegister": "Đăng ký số pallet"
   },
   "common": {
     "search": "Tìm",
@@ -989,7 +990,9 @@
       "boxRules": "Duy trì quy tắc mã số thùng (tiền tố, số tuần tự, hậu tố…) để dùng khi tạo số thùng.",
       "palletGenerate": "Tạo số pallet cho lệnh sản xuất và xếp thùng lên pallet (nhiều thùng mỗi pallet).",
       "palletTransfer": "Chuyển pallet giữa các lệnh sản xuất và tổ chức; thùng trên pallet chuyển theo.",
-      "palletQuery": "Tra cứu pallet và thùng trên pallet theo số pallet, số thùng, PI hoặc lệnh sản xuất."
+      "palletQuery": "Tra cứu pallet và thùng trên pallet theo số pallet, số thùng, PI hoặc lệnh sản xuất.",
+      "reportBox0832": "Dự phòng: đăng ký số thùng 0832; sẽ bổ sung khi chốt phạm vi.",
+      "reportPallet": "Dự phòng: đăng ký số pallet; sẽ bổ sung khi chốt phạm vi."
     }
   },
   "groups": {
@@ -1211,7 +1214,7 @@
     "notePlaceholder": "Bắt buộc nhập kết luận kiểm tra, tối đa 500 ký tự"
   },
   "register": {
-    "title": "Sổ đăng ký",
+    "title": "Đăng ký SN",
     "desc": "Đơn hàng nhãn điện tử do các nhà máy đăng ký; mọi tổ chức và mọi tài khoản đều xem và cập nhật được. Mỗi dòng ghi người tạo / thời gian và người sửa cuối / thời gian; thêm, sửa, xóa, nhập được ghi vào nhật ký thao tác.",
     "keyword": "Đơn hàng / ngày dán nhãn / mô tả / ghi chú",
     "operator": "Người tạo hoặc sửa",
@@ -1331,18 +1334,6 @@
       "ROW_RESTORE": "Khôi phục dòng"
     },
     "sortTip": "Bấm mũi tên cạnh tên cột để sắp xếp (giá trị trống ở cuối)"
-  },
-  "snReport": {
-    "title": "Báo cáo SN",
-    "desc": "Xếp hạng lệnh sản xuất theo số lô tạo; mọi tổ chức sản xuất đều xem được, lọc được theo tổ chức. Mỗi lệnh một hàng: mỗi lần “Tạo” thành công trên trang tạo có lệnh này là một lô (thất bại, hủy không tính), số lượng tại thời điểm tạo. Nhiều lô nhất trước; bằng nhau thì theo thời gian tạo gần nhất của PI, mới nhất trước.",
-    "dateTip": "Ngày tạo ({tz}): chỉ tính các lô trong khoảng này",
-    "rank": "Hạng",
-    "bill": "Lệnh sản xuất",
-    "batches": "Số lô tạo",
-    "genQty": "SL đã tạo",
-    "firstAt": "Tạo lần đầu",
-    "lastAt": "Tạo gần nhất",
-    "sum": "Tổng {bills} lệnh, {pis} PI, {batches} lô, {qty} SN"
   },
   "rules": {
     "title": "Thư viện quy tắc SN",

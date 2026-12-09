@@ -286,14 +286,14 @@ class ErrorCode(Enum):
     QUERY_RANGE_INVALID = (400, "{value} 不是 PI {pi} 的流水号或完整 SN")
     QUERY_RANGE_REVERSED = (400, "起始流水 {start} 大于截止流水 {end}")
     EXPORT_TOO_LARGE = (400, "单次导出最多 {max} 条，请缩小筛选范围")
-    # ---------- 报表管理 · 登记表 ----------
+    # ---------- 登记管理 · SN号登记（原登记表） ----------
     REPORT_REGISTER_NOT_FOUND = (404, "登记记录不存在（可能已被删除），请刷新")
     REPORT_REGISTER_CHANGED = (409, "这条登记记录已被其他人修改，请刷新后再改")
     REPORT_REGISTER_EMPTY = (400, "至少填写一列")
     REPORT_REGISTER_TOO_LONG = (400, "{field}不超过 {max} 字")
     REPORT_REGISTER_HEADER = (
         400,
-        "导入文件前 10 行里没有找到认识的列名（订单、年度、打标贴日期等登记表的列名，或「列设置」里新增的列名）",
+        "导入文件前 10 行里没有找到认识的列名（订单、年度、打标贴日期等SN号登记的列名，或「列设置」里新增的列名）",
     )
     REPORT_REGISTER_IMPORT_TOO_LONG = (400, "第 {row} 行的{field}超过 {max} 字，整个文件未导入")
     REPORT_REGISTER_YEAR = (400, "年度须为 {min}～{max} 的整数（可不填）")
@@ -310,7 +310,7 @@ class ErrorCode(Enum):
     REPORT_REGISTER_NOTHING_TO_UNDO = (400, "没有可以后退的操作")
     REPORT_REGISTER_NOTHING_TO_REDO = (400, "没有可以前进的操作（后退之后又有新的修改时不能前进）")
     REPORT_REGISTER_NOTHING_TO_ROLLBACK = (400, "已经是这个版本，没有要恢复的内容")
-    REPORT_REGISTER_HISTORY_CHANGED = (409, "登记表刚被其他人改过，请刷新后再操作")
+    REPORT_REGISTER_HISTORY_CHANGED = (409, "SN号登记刚被其他人改过，请刷新后再操作")
     REPORT_REGISTER_HISTORY_CONFLICT = (409, "{what}之后又被改过，不能单独撤销；可用「回滚」把整表回到某个版本")
     REPORT_REGISTER_NOT_REVERTIBLE = (400, "这条提交已被撤销，或本身是后退 / 前进，不能撤销")
     REPORT_REGISTER_ROW_VERSION_DELETED = (400, "这个版本是删除后的状态，不能恢复到它")

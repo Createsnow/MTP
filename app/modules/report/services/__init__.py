@@ -1,1 +1,1 @@
-"""report 模块的业务逻辑：register 登记表，stats SN 报表。"""
+"""report 模块的业务逻辑：register SN号登记（原登记表）。"""

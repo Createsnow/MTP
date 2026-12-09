@@ -305,7 +305,7 @@
 </template>
 
 <script setup lang="ts">
-/** 登记表（报表管理）：所有账户都可查看、新增、修改、删除、导入、导出，不按授权组织过滤；每行记创建 / 最后修改的人和时间。 */
+/** SN号登记（原登记表，登记管理）：所有账户都可查看、新增、修改、删除、导入、导出，不按授权组织过滤；每行记创建 / 最后修改的人和时间。 */
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox, type UploadFile, type UploadInstance } from "element-plus";
@@ -797,7 +797,7 @@ async function exportFile() {
         return;
       }
     }
-    await downloadWithToken(urls.registerExport(p), "登记表.xlsx");
+    await downloadWithToken(urls.registerExport(p), "SN号登记.xlsx");
   } catch (e: any) {
     if (e?.message) ElMessage.error(e.message);
   } finally {

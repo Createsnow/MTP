@@ -56,9 +56,10 @@
     "userGroups": "User groups",
     "factories": "Production orgs",
     "departments": "Production departments",
-    "groupReport": "Reports",
-    "register": "Register",
-    "snReport": "SN report"
+    "groupReport": "Registration",
+    "register": "SN registration",
+    "box0832Register": "0832 cartons",
+    "palletRegister": "Pallet registration"
   },
   "common": {
     "search": "Search",
@@ -989,7 +990,9 @@
       "boxRules": "Maintain carton numbering rules (prefix, serial, suffix, …) for carton generation.",
       "palletGenerate": "Generate pallet numbers for production orders and load cartons onto pallets (many cartons per pallet).",
       "palletTransfer": "Transfer pallets between production orders and orgs; cartons on a pallet move with it.",
-      "palletQuery": "Look up pallets and their cartons by pallet No., carton No., PI or production order."
+      "palletQuery": "Look up pallets and their cartons by pallet No., carton No., PI or production order.",
+      "reportBox0832": "Reserved: 0832 carton registration; added once the scope is settled.",
+      "reportPallet": "Reserved: pallet registration; added once the scope is settled."
     }
   },
   "groups": {
@@ -1211,7 +1214,7 @@
     "notePlaceholder": "Findings required, at most 500 characters"
   },
   "register": {
-    "title": "Register",
+    "title": "SN registration",
     "desc": "Electronic-label orders registered by every plant; all production orgs and all accounts can view and maintain it. Each row records who created and last changed it and when; adds, edits, deletes and imports go to the operation log.",
     "keyword": "Order / label date / description / remark",
     "operator": "Created or changed by",
@@ -1331,18 +1334,6 @@
       "ROW_RESTORE": "Restore row"
     },
     "sortTip": "Click the arrows next to a column name to sort (empty values last)"
-  },
-  "snReport": {
-    "title": "SN report",
-    "desc": "Ranking of production orders by generation batches; visible to all production orgs, filterable by org. One row per production order: each successful “Generate” on the generation page that includes the order is one batch (failed or cancelled runs do not count), with the quantity at generation time. Most batches first; ties by the PI's last generated time, newest first.",
-    "dateTip": "Generation date ({tz}): counts only batches in this period",
-    "rank": "Rank",
-    "bill": "Production order",
-    "batches": "Batches",
-    "genQty": "Generated qty",
-    "firstAt": "First generated",
-    "lastAt": "Last generated",
-    "sum": "{bills} production orders, {pis} PIs, {batches} batches, {qty} SNs in total"
   },
   "rules": {
     "title": "SN rule library",

@@ -1,10 +1,13 @@
-# 报表管理（2026-12-08）：登记表、SN 报表（执行订单批次数排行榜）
+# 登记管理（2026-12-08 建，原名报表管理；2026-12-09 改名）：SN号登记（原登记表），0832箱号、托号登记预留；SN 报表已移除
 M = {
-"nav.groupReport": ("报表管理", "Reports", "Quản lý báo cáo"),
-"nav.register": ("登记表", "Register", "Sổ đăng ký"),
-"nav.snReport": ("SN 报表", "SN report", "Báo cáo SN"),
-# ---------- 登记表
-"register.title": ("登记表", "Register", "Sổ đăng ký"),
+"nav.groupReport": ("登记管理", "Registration", "Quản lý đăng ký"),
+"nav.register": ("SN号登记", "SN registration", "Đăng ký SN"),
+"nav.box0832Register": ("0832箱号", "0832 cartons", "Số thùng 0832"),
+"nav.palletRegister": ("托号登记", "Pallet registration", "Đăng ký số pallet"),
+"soon.plan.reportBox0832": ("预留功能：0832箱号登记，具体功能确定后接入。", "Reserved: 0832 carton registration; added once the scope is settled.", "Dự phòng: đăng ký số thùng 0832; sẽ bổ sung khi chốt phạm vi."),
+"soon.plan.reportPallet": ("预留功能：托号登记，具体功能确定后接入。", "Reserved: pallet registration; added once the scope is settled.", "Dự phòng: đăng ký số pallet; sẽ bổ sung khi chốt phạm vi."),
+# ---------- SN号登记（原登记表）
+"register.title": ("SN号登记", "SN registration", "Đăng ký SN"),
 "register.desc": ("各工厂登记的电子档订单，所有生产组织、所有账户都可查看和维护；每行记录创建人 / 时间、最后修改人 / 时间，增删改与导入记入操作日志。", "Electronic-label orders registered by every plant; all production orgs and all accounts can view and maintain it. Each row records who created and last changed it and when; adds, edits, deletes and imports go to the operation log.", "Đơn hàng nhãn điện tử do các nhà máy đăng ký; mọi tổ chức và mọi tài khoản đều xem và cập nhật được. Mỗi dòng ghi người tạo / thời gian và người sửa cuối / thời gian; thêm, sửa, xóa, nhập được ghi vào nhật ký thao tác."),
 "register.keyword": ("订单 / 打标贴日期 / 描述 / 备注", "Order / label date / description / remark", "Đơn hàng / ngày dán nhãn / mô tả / ghi chú"),
 "register.operator": ("创建或修改人", "Created or changed by", "Người tạo hoặc sửa"),
@@ -31,7 +34,7 @@ M = {
 "register.editTitle": ("修改登记", "Edit register entry", "Sửa dòng đăng ký"),
 "register.deleteConfirm": ("删除这条登记？订单：{order}（记入提交记录和操作日志，可用「后退」或该行「历史」恢复）", "Delete this register entry? Order: {order} (recorded in the commit history and operation log; Undo or the row's History can restore it)", "Xóa dòng đăng ký này? Đơn hàng: {order} (ghi vào lịch sử cập nhật và nhật ký thao tác; có thể khôi phục bằng Lùi lại hoặc Lịch sử của dòng)"),
 "register.deleted": ("已删除", "Deleted", "Đã xóa"),
-"register.importTitle": ("导入登记表", "Import register", "Nhập sổ đăng ký"),
+"register.importTitle": ("导入SN号登记", "Import register", "Nhập sổ đăng ký"),
 "register.importDrop": ("把 xlsx 拖到这里，或点击选择文件", "Drop an xlsx here or click to choose a file", "Kéo thả tệp xlsx vào đây hoặc bấm để chọn"),
 "register.importHelp": ("读第一张表；按列名认列，认出哪些列就导入哪些列（不要求有订单列，没有的列留空）：订单、年度（或年份）、打标贴日期、线别/楼层、描述、交期、发品质、品质OK、跟单、备注（原手工登记表最后一列「（注：…」按备注读）以及「列设置」里新增的列，顺序不限，其他列不读。表头在前 10 行里找（取认出列名最多的一行）；认出的列全为空的行跳过。导入的行全部追加（重复导入会重复），创建人为你。本页导出的文件可直接导入。", "Reads the first sheet; columns are matched by name and whichever are recognized are imported (an order column is not required; missing columns stay empty): 订单, 年度 (or 年份), 打标贴日期, 线别/楼层, 描述, 交期, 发品质, 品质OK, 跟单, 备注 (the last column “（注：…” of the original manual sheet is read as remark) and the columns added under Columns, in any order; other columns are ignored. The header is looked for in the first 10 rows (the row with the most recognized names); rows whose recognized columns are all empty are skipped. All rows are appended (importing twice duplicates them) with you as creator. Files exported from this page can be imported as is.", "Đọc trang tính đầu tiên; nhận cột theo tên, nhận được cột nào thì nhập cột đó (không bắt buộc có cột đơn hàng; cột không có để trống): 订单, 年度 (hoặc 年份), 打标贴日期, 线别/楼层, 描述, 交期, 发品质, 品质OK, 跟单, 备注 (cột cuối “（注：…” của sổ thủ công gốc được đọc là ghi chú) và các cột thêm trong Thiết lập cột, thứ tự tùy ý; cột khác bỏ qua. Dòng tiêu đề được tìm trong 10 dòng đầu (dòng nhận được nhiều tên cột nhất); dòng mà các cột nhận được đều trống bị bỏ qua. Mọi dòng được thêm mới (nhập hai lần sẽ trùng), người tạo là bạn. Tệp xuất từ trang này có thể nhập lại nguyên trạng."),
 "register.importRun": ("确定导入", "Import", "Nhập"),
@@ -65,7 +68,7 @@ M = {
 "register.redone": ("已前进", "Redone", "Đã làm lại"),
 "register.history": ("提交与版本", "Commits & versions", "Cập nhật & phiên bản"),
 "register.historyTitle": ("提交记录与发布版本", "Commit history and released versions", "Lịch sử cập nhật và phiên bản phát hành"),
-"register.historyHelp": ("登记表的每次修改（增、改、删行，导入，改列）都自动提交一条，历史只增不删。后退 / 前进逐步撤销 / 重做；「撤销」单独撤销某一条（之后又被改过的不行）；「发布」给当前状态起名；「回滚」把整表恢复到某个版本或某条提交之后的样子。回滚本身也是一条提交，可再后退。所有账户都可操作，每步记入操作日志。", "Every change to the register (adding, editing or deleting rows, imports, column changes) is committed automatically, and history is never deleted. Undo / Redo step backward and forward; Revert undoes one commit on its own (not if it was changed again later); Release names the current state; Roll back returns the whole register to a version or to the state after a commit. A rollback is itself a commit and can be undone. Everyone can do this, and every step goes to the operation log.", "Mỗi thay đổi của sổ (thêm, sửa, xóa dòng, nhập, sửa cột) đều tự động được ghi một lần cập nhật, lịch sử không bao giờ bị xóa. Lùi lại / Làm lại đi từng bước; Hoàn tác bỏ riêng một lần cập nhật (không được nếu sau đó đã bị sửa lại); Phát hành đặt tên cho trạng thái hiện tại; Quay về đưa cả sổ về một phiên bản hoặc trạng thái sau một lần cập nhật. Quay về cũng là một lần cập nhật, có thể lùi lại. Mọi tài khoản đều thao tác được, mỗi bước ghi vào nhật ký thao tác."),
+"register.historyHelp": ("SN号登记的每次修改（增、改、删行，导入，改列）都自动提交一条，历史只增不删。后退 / 前进逐步撤销 / 重做；「撤销」单独撤销某一条（之后又被改过的不行）；「发布」给当前状态起名；「回滚」把整表恢复到某个版本或某条提交之后的样子。回滚本身也是一条提交，可再后退。所有账户都可操作，每步记入操作日志。", "Every change to the register (adding, editing or deleting rows, imports, column changes) is committed automatically, and history is never deleted. Undo / Redo step backward and forward; Revert undoes one commit on its own (not if it was changed again later); Release names the current state; Roll back returns the whole register to a version or to the state after a commit. A rollback is itself a commit and can be undone. Everyone can do this, and every step goes to the operation log.", "Mỗi thay đổi của sổ (thêm, sửa, xóa dòng, nhập, sửa cột) đều tự động được ghi một lần cập nhật, lịch sử không bao giờ bị xóa. Lùi lại / Làm lại đi từng bước; Hoàn tác bỏ riêng một lần cập nhật (không được nếu sau đó đã bị sửa lại); Phát hành đặt tên cho trạng thái hiện tại; Quay về đưa cả sổ về một phiên bản hoặc trạng thái sau một lần cập nhật. Quay về cũng là một lần cập nhật, có thể lùi lại. Mọi tài khoản đều thao tác được, mỗi bước ghi vào nhật ký thao tác."),
 "register.tabCommits": ("提交记录", "Commits", "Lịch sử cập nhật"),
 "register.tabReleases": ("发布版本", "Versions", "Phiên bản"),
 "register.commitNo": ("提交", "Commit", "Lần cập nhật"),
@@ -79,7 +82,7 @@ M = {
 "register.commitRevert": ("撤销", "Revert", "Hoàn tác"),
 "register.rollbackHere": ("回滚到此", "Roll back here", "Quay về đây"),
 "register.revertConfirm": ("撤销提交 #{id}「{summary}」？它改过的内容恢复为改之前的样子（记一条新提交）。", "Revert commit #{id} “{summary}”? What it changed goes back to how it was (recorded as a new commit).", "Hoàn tác lần cập nhật #{id} “{summary}”? Những gì nó đã thay đổi sẽ trở lại như trước (ghi thành một lần cập nhật mới)."),
-"register.rollbackConfirm": ("把整个登记表回滚到 {target}？之后的所有修改（行和列）都会恢复为当时的样子；回滚本身记一条新提交，可再后退。", "Roll the whole register back to {target}? All later changes (rows and columns) return to how they were then; the rollback is recorded as a new commit and can be undone.", "Đưa cả sổ đăng ký về {target}? Mọi thay đổi sau đó (dòng và cột) sẽ trở lại như lúc đó; việc quay về được ghi thành một lần cập nhật mới và có thể lùi lại."),
+"register.rollbackConfirm": ("把整个SN号登记回滚到 {target}？之后的所有修改（行和列）都会恢复为当时的样子；回滚本身记一条新提交，可再后退。", "Roll the whole register back to {target}? All later changes (rows and columns) return to how they were then; the rollback is recorded as a new commit and can be undone.", "Đưa cả sổ đăng ký về {target}? Mọi thay đổi sau đó (dòng và cột) sẽ trở lại như lúc đó; việc quay về được ghi thành một lần cập nhật mới và có thể lùi lại."),
 "register.rollbackTargetCommit": ("提交 #{id} 之后", "after commit #{id}", "sau lần cập nhật #{id}"),
 "register.rollbackTargetRelease": ("版本「{name}」", "version “{name}”", "phiên bản “{name}”"),
 "register.rolledBack": ("已回滚，恢复 {n} 处", "Rolled back; {n} items restored", "Đã quay về, khôi phục {n} mục"),
@@ -122,15 +125,4 @@ M = {
 "register.kind.ROLLBACK": ("回滚", "Roll back", "Quay về"),
 "register.kind.ROW_RESTORE": ("单行恢复", "Restore row", "Khôi phục dòng"),
 "register.sortTip": ("点列名旁的箭头排序（空值排在最后）", "Click the arrows next to a column name to sort (empty values last)", "Bấm mũi tên cạnh tên cột để sắp xếp (giá trị trống ở cuối)"),
-# ---------- SN 报表（执行订单批次数排行榜）
-"snReport.title": ("SN 报表", "SN report", "Báo cáo SN"),
-"snReport.desc": ("执行订单批次数排行榜，所有生产组织都可查看，可按生产组织筛选。一张生产订单一行：生成页每成功执行一次「生成」且包含这张订单为一个批次（失败、取消不算），枚数为生成当时的枚数；批次数多的排在前，批次数相同的按 PI 最近一次生成时间从近到远。", "Ranking of production orders by generation batches; visible to all production orgs, filterable by org. One row per production order: each successful “Generate” on the generation page that includes the order is one batch (failed or cancelled runs do not count), with the quantity at generation time. Most batches first; ties by the PI's last generated time, newest first.", "Xếp hạng lệnh sản xuất theo số lô tạo; mọi tổ chức sản xuất đều xem được, lọc được theo tổ chức. Mỗi lệnh một hàng: mỗi lần “Tạo” thành công trên trang tạo có lệnh này là một lô (thất bại, hủy không tính), số lượng tại thời điểm tạo. Nhiều lô nhất trước; bằng nhau thì theo thời gian tạo gần nhất của PI, mới nhất trước."),
-"snReport.dateTip": ("生成日期（{tz}）：只统计这段时间内的生成批次", "Generation date ({tz}): counts only batches in this period", "Ngày tạo ({tz}): chỉ tính các lô trong khoảng này"),
-"snReport.rank": ("排名", "Rank", "Hạng"),
-"snReport.bill": ("生产订单", "Production order", "Lệnh sản xuất"),
-"snReport.batches": ("生成批次数", "Batches", "Số lô tạo"),
-"snReport.genQty": ("生成枚数", "Generated qty", "SL đã tạo"),
-"snReport.firstAt": ("第一次生成", "First generated", "Tạo lần đầu"),
-"snReport.lastAt": ("最近一次生成", "Last generated", "Tạo gần nhất"),
-"snReport.sum": ("合计 {bills} 张生产订单、{pis} 个 PI，{batches} 个批次，{qty} 枚", "{bills} production orders, {pis} PIs, {batches} batches, {qty} SNs in total", "Tổng {bills} lệnh, {pis} PI, {batches} lô, {qty} SN"),
 }

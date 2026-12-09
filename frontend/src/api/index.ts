@@ -177,7 +177,7 @@ export const api = {
   auditMeta: () => get("/audits/meta"),
   dashboard: () => get("/dashboard"),
 
-  // ---------------- 报表管理：登记表（所有账户可维护）、SN 报表（只读）
+  // ---------------- 登记管理：SN号登记（原登记表，所有账户可维护）
   registerList: (params?: Q) => get("/report/register", params),
   registerExportCheck: (params?: Q) => get("/report/register/export-check", params),
   registerCreate: (data: Q) => post("/report/register", data),
@@ -207,8 +207,6 @@ export const api = {
       headers: { "Content-Type": "application/octet-stream" },
       timeout: 0,
     }),
-  snReport: (params?: Q) => get("/report/sn", params),
-  snReportExportCheck: (params?: Q) => get("/report/sn/export-check", params),
 };
 
 function withQuery(path: string, params: Q) {
@@ -227,7 +225,6 @@ export const urls = {
   auditExport: (params: Q) => withQuery(`${base}/audits/export`, params),
   snImportTemplate: () => `${base}/sn-import/template`,
   registerExport: (params: Q) => withQuery(`${base}/report/register/export`, params),
-  snReportExport: (params: Q) => withQuery(`${base}/report/sn/export`, params),
 };
 
 export default http;

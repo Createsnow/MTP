@@ -56,9 +56,10 @@
     "userGroups": "用户组",
     "factories": "生产组织",
     "departments": "生产部门",
-    "groupReport": "报表管理",
-    "register": "登记表",
-    "snReport": "SN 报表"
+    "groupReport": "登记管理",
+    "register": "SN号登记",
+    "box0832Register": "0832箱号",
+    "palletRegister": "托号登记"
   },
   "common": {
     "search": "查询",
@@ -274,19 +275,19 @@
     "AUDIT_ARCHIVE": "痕迹归档",
     "AUDIT_ARCHIVE_PURGE": "归档痕迹清理",
     "SELF_CHECK": "每日交付自检",
-    "REPORT_REGISTER_CREATE": "登记表新增",
-    "REPORT_REGISTER_UPDATE": "登记表修改",
-    "REPORT_REGISTER_DELETE": "登记表删除",
-    "REPORT_REGISTER_IMPORT": "登记表导入",
-    "REPORT_REGISTER_COL_CREATE": "登记表新增列",
-    "REPORT_REGISTER_COL_UPDATE": "登记表修改列",
-    "REPORT_REGISTER_COL_DELETE": "登记表删除列",
-    "REPORT_REGISTER_UNDO": "登记表后退",
-    "REPORT_REGISTER_REDO": "登记表前进",
-    "REPORT_REGISTER_REVERT": "登记表撤销提交",
-    "REPORT_REGISTER_ROLLBACK": "登记表回滚",
-    "REPORT_REGISTER_RESTORE": "登记表单行恢复",
-    "REPORT_REGISTER_RELEASE": "登记表发布版本",
+    "REPORT_REGISTER_CREATE": "SN号登记新增",
+    "REPORT_REGISTER_UPDATE": "SN号登记修改",
+    "REPORT_REGISTER_DELETE": "SN号登记删除",
+    "REPORT_REGISTER_IMPORT": "SN号登记导入",
+    "REPORT_REGISTER_COL_CREATE": "SN号登记新增列",
+    "REPORT_REGISTER_COL_UPDATE": "SN号登记修改列",
+    "REPORT_REGISTER_COL_DELETE": "SN号登记删除列",
+    "REPORT_REGISTER_UNDO": "SN号登记后退",
+    "REPORT_REGISTER_REDO": "SN号登记前进",
+    "REPORT_REGISTER_REVERT": "SN号登记撤销提交",
+    "REPORT_REGISTER_ROLLBACK": "SN号登记回滚",
+    "REPORT_REGISTER_RESTORE": "SN号登记单行恢复",
+    "REPORT_REGISTER_RELEASE": "SN号登记发布版本",
     "OTHER": "其他"
   },
   "login": {
@@ -989,7 +990,9 @@
       "boxRules": "维护箱号编码规则（前缀、流水、后缀等），供箱号生成选用。",
       "palletGenerate": "为生产订单生成托号，并把箱号装入托号（一托多箱）。",
       "palletTransfer": "托号在生产订单、生产组织之间转移，托上箱号随托转移。",
-      "palletQuery": "按托号、箱号、PI、生产订单查询托号及托上箱号。"
+      "palletQuery": "按托号、箱号、PI、生产订单查询托号及托上箱号。",
+      "reportBox0832": "预留功能：0832箱号登记，具体功能确定后接入。",
+      "reportPallet": "预留功能：托号登记，具体功能确定后接入。"
     }
   },
   "groups": {
@@ -1211,7 +1214,7 @@
     "notePlaceholder": "核查结论必填，不超过 500 字"
   },
   "register": {
-    "title": "登记表",
+    "title": "SN号登记",
     "desc": "各工厂登记的电子档订单，所有生产组织、所有账户都可查看和维护；每行记录创建人 / 时间、最后修改人 / 时间，增删改与导入记入操作日志。",
     "keyword": "订单 / 打标贴日期 / 描述 / 备注",
     "operator": "创建或修改人",
@@ -1238,7 +1241,7 @@
     "editTitle": "修改登记",
     "deleteConfirm": "删除这条登记？订单：{order}（记入提交记录和操作日志，可用「后退」或该行「历史」恢复）",
     "deleted": "已删除",
-    "importTitle": "导入登记表",
+    "importTitle": "导入SN号登记",
     "importDrop": "把 xlsx 拖到这里，或点击选择文件",
     "importHelp": "读第一张表；按列名认列，认出哪些列就导入哪些列（不要求有订单列，没有的列留空）：订单、年度（或年份）、打标贴日期、线别/楼层、描述、交期、发品质、品质OK、跟单、备注（原手工登记表最后一列「（注：…」按备注读）以及「列设置」里新增的列，顺序不限，其他列不读。表头在前 10 行里找（取认出列名最多的一行）；认出的列全为空的行跳过。导入的行全部追加（重复导入会重复），创建人为你。本页导出的文件可直接导入。",
     "importRun": "确定导入",
@@ -1272,7 +1275,7 @@
     "redone": "已前进",
     "history": "提交与版本",
     "historyTitle": "提交记录与发布版本",
-    "historyHelp": "登记表的每次修改（增、改、删行，导入，改列）都自动提交一条，历史只增不删。后退 / 前进逐步撤销 / 重做；「撤销」单独撤销某一条（之后又被改过的不行）；「发布」给当前状态起名；「回滚」把整表恢复到某个版本或某条提交之后的样子。回滚本身也是一条提交，可再后退。所有账户都可操作，每步记入操作日志。",
+    "historyHelp": "SN号登记的每次修改（增、改、删行，导入，改列）都自动提交一条，历史只增不删。后退 / 前进逐步撤销 / 重做；「撤销」单独撤销某一条（之后又被改过的不行）；「发布」给当前状态起名；「回滚」把整表恢复到某个版本或某条提交之后的样子。回滚本身也是一条提交，可再后退。所有账户都可操作，每步记入操作日志。",
     "tabCommits": "提交记录",
     "tabReleases": "发布版本",
     "commitNo": "提交",
@@ -1286,7 +1289,7 @@
     "commitRevert": "撤销",
     "rollbackHere": "回滚到此",
     "revertConfirm": "撤销提交 #{id}「{summary}」？它改过的内容恢复为改之前的样子（记一条新提交）。",
-    "rollbackConfirm": "把整个登记表回滚到 {target}？之后的所有修改（行和列）都会恢复为当时的样子；回滚本身记一条新提交，可再后退。",
+    "rollbackConfirm": "把整个SN号登记回滚到 {target}？之后的所有修改（行和列）都会恢复为当时的样子；回滚本身记一条新提交，可再后退。",
     "rollbackTargetCommit": "提交 #{id} 之后",
     "rollbackTargetRelease": "版本「{name}」",
     "rolledBack": "已回滚，恢复 {n} 处",
@@ -1331,18 +1334,6 @@
       "ROW_RESTORE": "单行恢复"
     },
     "sortTip": "点列名旁的箭头排序（空值排在最后）"
-  },
-  "snReport": {
-    "title": "SN 报表",
-    "desc": "执行订单批次数排行榜，所有生产组织都可查看，可按生产组织筛选。一张生产订单一行：生成页每成功执行一次「生成」且包含这张订单为一个批次（失败、取消不算），枚数为生成当时的枚数；批次数多的排在前，批次数相同的按 PI 最近一次生成时间从近到远。",
-    "dateTip": "生成日期（{tz}）：只统计这段时间内的生成批次",
-    "rank": "排名",
-    "bill": "生产订单",
-    "batches": "生成批次数",
-    "genQty": "生成枚数",
-    "firstAt": "第一次生成",
-    "lastAt": "最近一次生成",
-    "sum": "合计 {bills} 张生产订单、{pis} 个 PI，{batches} 个批次，{qty} 枚"
   },
   "rules": {
     "title": "SN 规则库",

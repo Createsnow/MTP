@@ -1,4 +1,4 @@
-"""登记表（报表管理）：所有页面账户都可查看、新增、修改、删除、导入、导出（不按授权组织过滤），
+"""SN号登记（原登记表，登记管理）：所有页面账户都可查看、新增、修改、删除、导入、导出（不按授权组织过滤），
 可新增、修改、删除列（列设置），可后退、前进、撤销某条提交、发布版本、回滚（整表或单行）；每步留操作痕迹。"""
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ def register_export(
     sort: str | None = None,
     direction: str | None = Query(None, alias="dir"),
 ):
-    return download("登记表", register.export(_f(cu, keyword, line, operator, date_from, date_to, sort, direction)))
+    return download("SN号登记", register.export(_f(cu, keyword, line, operator, date_from, date_to, sort, direction)))
 
 
 @router.get("/columns", summary="数据列（内置列与新增列按页面顺序）；所有页面账户可读")
