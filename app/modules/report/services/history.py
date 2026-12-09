@@ -252,7 +252,8 @@ def _apply(cu: CurrentUser, entity: str, eid: int, cur: dict | None, target: dic
             db.exec("DELETE FROM rpt_register WHERE id = %s", eid)
             return
         ext = target.get("ext") or {}
-        vals = [target.get(k) if k == reg.YEAR_KEY else (target.get(k) or "") for k in reg.ROW_DATA if k != "ext"]
+        # 可空列（年度、生产组织）空为 NULL；2026-12-10 之前的快照没有生产组织，恢复为空
+        vals = [target.get(k) if k in reg.NULLABLE else (target.get(k) or "") for k in reg.ROW_DATA if k != "ext"]
         ext_json = json.dumps(ext, ensure_ascii=False, sort_keys=True) if ext else None
         if cur is not None:
             sets = ", ".join(f"{k} = %s" for k in reg.ROW_DATA)

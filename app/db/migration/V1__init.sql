@@ -959,10 +959,12 @@ CREATE TABLE sn_audit_archive (
 -- 不按授权组织过滤，与号池、MES 接口无关。文字列原样保存；交期、发品质、品质OK、跟单是日期时存 yyyy-MM-dd，
 -- 也可写「取消」「待定」等文字。每行记创建人 / 时间与最后修改人 / 时间（时间按 UTC），ver 用于防止两人同时修改互相覆盖。
 -- 2026-12-08 补充：年度 year_no（可空，可排序）；页面新增的列（rpt_register_col）的值存 ext（JSON，键为 c<列 id>）
+-- 2026-12-10 补充：生产组织 factory_code（可空，sn_factory 的编码；页面按年度、生产组织、交期筛选，默认按修改时间倒序）
 CREATE TABLE rpt_register (
   id            BIGINT        NOT NULL AUTO_INCREMENT,
   order_text    VARCHAR(500)  NOT NULL COMMENT '订单（客户 PO、PI、合同号等，原样）',
   year_no       SMALLINT      NULL COMMENT '年度（如 2026，可空）',
+  factory_code  VARCHAR(64)   NULL COMMENT '生产组织编码（sn_factory.factory_code，可空）',
   label_text    VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '打标贴日期（周次、SN / 标签号段等，原样）',
   line_text     VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '线别 / 楼层',
   description   VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '描述',
@@ -982,7 +984,8 @@ CREATE TABLE rpt_register (
   PRIMARY KEY (id),
   KEY ix_rpt_register_created (created_at),
   KEY ix_rpt_register_updated (updated_at),
-  KEY ix_rpt_register_year (year_no)
+  KEY ix_rpt_register_year (year_no),
+  KEY ix_rpt_register_factory (factory_code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登记表';
 
 -- 报表中心 · 登记表的新增列（模块 report，2026-12-08）：页面「列设置」里新增的文字列，插在指定列之后，所有页面账户都可改。

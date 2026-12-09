@@ -51,21 +51,28 @@ FIELDS: dict[str, tuple[str, int]] = {
 }
 #: 日期列：导入时日期单元格（含 Excel 日期序号）写成 yyyy-MM-dd
 DATE_FIELDS = ("due_text", "qc_sent_text", "qc_ok_text", "follow_text")
-#: 年度：可空整数（排在订单之后）
+#: 年度：可空整数（2026-12-10 起排在「跟单」之后）
 YEAR_KEY = "year_no"
 YEAR_LABEL = "年度"
 YEAR_MIN, YEAR_MAX = 1900, 2100
-#: 内置的数据列（不含序号与创建 / 修改人、时间）：显示、导出的默认顺序；新增列插在它们之间
-BUILTIN_ORDER = ("order_text", YEAR_KEY, *(k for k in FIELDS if k != "order_text"))
-BUILTIN_LABELS: dict[str, str] = {k: (YEAR_LABEL if k == YEAR_KEY else FIELDS[k][0]) for k in BUILTIN_ORDER}
-_TEXT_AFTER_YEAR = tuple(k for k in FIELDS if k != "order_text")
-#: 一行的数据（提交记录里存的、比对是否改过的内容）：内置列 + 新增列的值 ext
-ROW_DATA = ("order_text", YEAR_KEY, *_TEXT_AFTER_YEAR, "ext")
+#: 生产组织（2026-12-10）：可空，sn_factory 的编码；排在「年度」之后
+FACTORY_KEY = "factory_code"
+FACTORY_LABEL = "生产组织"
+#: 可空的内置列（空为 NULL；其他文字列空为空串）
+NULLABLE = (YEAR_KEY, FACTORY_KEY)
+#: 内置的数据列（不含序号与创建 / 修改人、时间）：显示、导出的默认顺序；新增列插在它们之间。
+#: 2026-12-10：年度从「订单」之后移到「跟单」之后，其后接生产组织，备注在最后
+BUILTIN_ORDER = (*(k for k in FIELDS if k != "remark"), YEAR_KEY, FACTORY_KEY, "remark")
+BUILTIN_LABELS: dict[str, str] = {
+    k: {YEAR_KEY: YEAR_LABEL, FACTORY_KEY: FACTORY_LABEL}.get(k) or FIELDS[k][0] for k in BUILTIN_ORDER
+}
+#: 一行的数据（提交记录里存的、比对是否改过的内容；也是写库的字段顺序）：内置列 + 新增列的值 ext
+ROW_DATA = (*FIELDS, YEAR_KEY, FACTORY_KEY, "ext")
 ROW_FIELDS = (
     "id",
-    "order_text",
+    *FIELDS,
     YEAR_KEY,
-    *(k for k in FIELDS if k != "order_text"),
+    FACTORY_KEY,
     "ver",
     "created_by",
     "created_name",
@@ -92,6 +99,8 @@ _HEADER_ALIASES: dict[str, str] = {
     "负责人": "remark",
     "年度": YEAR_KEY,
     "年份": YEAR_KEY,
+    "生产组织": FACTORY_KEY,
+    "组织": FACTORY_KEY,
 }
 #: 导出里内置的其他列名（新增列不能与它们重名）
 _SYSTEM_HEADERS = ("序号", "创建人", "创建时间", "修改人", "修改时间")
@@ -107,6 +116,7 @@ SORTABLE: dict[str, str] = {
     "id": "id",
     "order_text": "text",
     YEAR_KEY: "null",
+    FACTORY_KEY: "null",
     "line_text": "text",
     "due_text": "text",
     "qc_sent_text": "text",
@@ -114,6 +124,8 @@ SORTABLE: dict[str, str] = {
     "follow_text": "text",
     "created_at": "time",
     "updated_at": "null",
+    #: 默认：按最后修改时间（没改过按创建时间）从新到旧
+    "modified": "modified",
 }
 _NOTE_HEADER = re.compile(r"^[（(]注")
 
@@ -144,6 +156,13 @@ class Filter:
     #: 排序列（SORTABLE 的键或新增列 c<id>），不传为序号；dir 为 asc / desc，不传为 desc
     sort: str | None = None
     dir: str | None = None
+    #: 年度（2026-12-10）：只看这一年度的行
+    year: int | None = None
+    #: 生产组织（2026-12-10）：只看这些组织的行；空 = 不限（含没填组织的行）
+    factories: tuple[str, ...] = ()
+    #: 交期（2026-12-10）：交期是 yyyy-MM-dd 且落在这段日期内的行（交期是文字的不算）
+    due_from: date | None = None
+    due_to: date | None = None
 
 
 def tz_offset(cu: CurrentUser) -> int:
@@ -179,6 +198,23 @@ def _where(f: Filter) -> tuple[str, list]:
             raise biz(ErrorCode.VALIDATION, detail="from > to")
         sql += " AND ((created_at >= %s AND created_at < %s) OR (updated_at >= %s AND updated_at < %s))"
         args += [frm, to, frm, to]
+    if f.year is not None:
+        sql += f" AND {YEAR_KEY} = %s"
+        args.append(f.year)
+    if f.factories:
+        sql += f" AND {FACTORY_KEY} IN ({', '.join(['%s'] * len(f.factories))})"
+        args += list(f.factories)
+    if f.due_from or f.due_to:
+        if f.due_from and f.due_to and f.due_from > f.due_to:
+            raise biz(ErrorCode.VALIDATION, detail="due_from > due_to")
+        # 交期是文字（日期写成 yyyy-MM-dd）：只比较日期格式的交期，按字典序即日期顺序
+        sql += " AND due_text REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'"
+        if f.due_from:
+            sql += " AND due_text >= %s"
+            args.append(f.due_from.isoformat())
+        if f.due_to:
+            sql += " AND due_text <= %s"
+            args.append(f.due_to.isoformat())
     return sql, args
 
 
@@ -187,8 +223,9 @@ def _ext_path(key: str) -> str:
 
 
 def _order(f: Filter) -> tuple[str, list, bool]:
-    """ORDER BY 子句、参数，以及是否为默认顺序（序号倒序，导出可按序号翻页）。空值一律排最后，同值按序号倒序。"""
-    key = util.trim(f.sort) or "id"
+    """ORDER BY 子句、参数，以及是否按序号倒序（导出可按序号翻页）。空值一律排最后，同值按序号倒序。
+    不传 sort：按最后修改时间（没改过按创建时间）从新到旧（2026-12-10）。"""
+    key = util.trim(f.sort) or "modified"
     d = (util.trim(f.dir) or "desc").lower()
     if d not in ("asc", "desc"):
         raise biz(ErrorCode.REPORT_REGISTER_SORT, sort=f"{key} {d}")
@@ -202,6 +239,8 @@ def _order(f: Filter) -> tuple[str, list, bool]:
         return f" ORDER BY ({key} IS NULL) ASC, {key} {d}, id DESC", [], False
     if kind == "time":
         return f" ORDER BY {key} {d}, id {d}", [], False
+    if kind == "modified":
+        return f" ORDER BY COALESCE(updated_at, created_at) {d}, id {d}", [], False
     if COL_KEY.match(key):
         # 列已删除时全为空，等同按序号倒序；按文字排序规则（与内置文字列相同），不区分大小写
         expr = "JSON_UNQUOTE(JSON_EXTRACT(ext, %s)) COLLATE utf8mb4_0900_ai_ci"
@@ -232,7 +271,7 @@ def _json(r: dict, keys: set[str] | None = None) -> dict:
 
 
 def list_rows(f: Filter, page: util.Page) -> dict:
-    """默认新登记的在前（id 倒序）；可按 sort / dir 排序。"""
+    """默认最近修改的在前（没改过按创建时间）；可按 sort / dir 排序。"""
     sql, args = _where(f)
     osql, oargs, _ = _order(f)
     total = int(db.scalar(f"SELECT COUNT(*) FROM rpt_register{sql}", *args) or 0)
@@ -261,7 +300,36 @@ def _who(no: str | None, name: str | None) -> str:
     return " ".join(x for x in (no, name) if x)
 
 
-def _cell(r: dict, ext: dict[str, str], key: str) -> object:
+def factory_names() -> dict[str, str]:
+    """生产组织编码 → 名称（全部组织，含停用的；登记不按授权组织过滤）。"""
+    return {r["factory_code"]: r["factory_name"] for r in db.all("SELECT factory_code, factory_name FROM sn_factory")}
+
+
+def factory_text(code: str | None, names: dict[str, str]) -> str:
+    """导出、显示用：「名称（编码）」；库里没有这个组织时只写编码。"""
+    if not code:
+        return ""
+    name = names.get(code)
+    return f"{name}（{code}）" if name and name != code else code
+
+
+def options() -> dict:
+    """筛选与编辑用的下拉选项：已登记过的年度（新的在前）、全部生产组织（编码、名称）。"""
+    years = [
+        int(r["y"]) for r in db.all(f"SELECT DISTINCT {YEAR_KEY} AS y FROM rpt_register WHERE {YEAR_KEY} IS NOT NULL")
+    ]
+    rows = db.all("SELECT factory_code, factory_name, enabled FROM sn_factory ORDER BY factory_code")
+    return {
+        "years": sorted(years, reverse=True),
+        "factories": [
+            {"code": r["factory_code"], "name": r["factory_name"], "enabled": bool(r["enabled"])} for r in rows
+        ],
+    }
+
+
+def _cell(r: dict, ext: dict[str, str], key: str, names: dict[str, str]) -> object:
+    if key == FACTORY_KEY:
+        return factory_text(r[key], names)
     if key in FIELDS or key == YEAR_KEY:
         return r[key]
     return ext.get(key, "")
@@ -290,6 +358,7 @@ def _pages(f: Filter) -> Iterator[list[dict]]:
 
 def _export_rows(f: Filter, cols: list[dict]) -> Iterator[list]:
     left = EXPORT_MAX
+    names = factory_names()
     for page in _pages(f):
         for r in page:
             if left <= 0:
@@ -298,7 +367,7 @@ def _export_rows(f: Filter, cols: list[dict]) -> Iterator[list]:
             ext = _ext(r)
             yield [
                 r["id"],
-                *(_cell(r, ext, c["key"]) for c in cols),
+                *(_cell(r, ext, c["key"], names) for c in cols),
                 _who(r["created_by"], r["created_name"]),
                 _when(r["created_at"], f.tz_offset_min),
                 _who(r["updated_by"], r["updated_name"]),
@@ -412,7 +481,10 @@ def row_snap(r: dict | None) -> dict | None:
     """一行的快照：数据（ROW_DATA）+ _meta（创建人 / 时间，恢复已删除的行时原样写回，不参与比对）。"""
     if r is None:
         return None
-    out: dict = {k: r[k] for k in ROW_DATA if k != "ext"}
+    out: dict = {k: r[k] for k in ROW_DATA if k not in ("ext", FACTORY_KEY)}
+    # 生产组织（2026-12-10 新增）只在有值时记：与此前的快照（没有这个键）比对时，没填组织算没变
+    if r.get(FACTORY_KEY):
+        out[FACTORY_KEY] = r[FACTORY_KEY]
     out["ext"] = _ext(r)
     out["_meta"] = {
         "created_by": r["created_by"],
@@ -672,6 +744,8 @@ class Values:
     year: int | None
     #: 新增列的非空值：c<id> → 文字（只含现有的列）
     ext: dict[str, str]
+    #: 生产组织编码（空为 None）
+    factory: str | None = None
 
     def ext_json(self) -> str | None:
         return json.dumps(self.ext, ensure_ascii=False, sort_keys=True) if self.ext else None
@@ -695,6 +769,9 @@ def _values(body: dict, cols: list[dict]) -> Values:
         year = parse_year(body.get(YEAR_KEY))
     except ValueError:
         raise biz(ErrorCode.REPORT_REGISTER_YEAR, min=YEAR_MIN, max=YEAR_MAX) from None
+    factory = util.trim(body.get(FACTORY_KEY) if isinstance(body.get(FACTORY_KEY), str) else None) or None
+    if factory is not None and db.scalar("SELECT 1 FROM sn_factory WHERE factory_code = %s", factory) is None:
+        raise biz(ErrorCode.REPORT_REGISTER_FACTORY, factory=util.cut(factory, 64))
     raw = body.get("ext") if isinstance(body.get("ext"), dict) else {}
     ext: dict[str, str] = {}
     for c in _custom(cols):
@@ -704,9 +781,9 @@ def _values(body: dict, cols: list[dict]) -> Values:
             raise biz(ErrorCode.REPORT_REGISTER_TOO_LONG, field=c["label"], max=EXT_MAX)
         if v:
             ext[c["key"]] = v
-    if not any(out.values()) and year is None and not ext:
+    if not any(out.values()) and year is None and factory is None and not ext:
         raise biz(ErrorCode.REPORT_REGISTER_EMPTY)
-    return Values(out, year, ext)
+    return Values(out, year, ext, factory)
 
 
 def _must(row_id: int, lock: bool = False) -> dict:
@@ -716,13 +793,17 @@ def _must(row_id: int, lock: bool = False) -> dict:
     return r
 
 
-def _pairs(text: dict, year: int | None, ext: dict[str, str], cols: list[dict]) -> list[tuple[str, str]]:
-    """(列名, 值) 按页面列顺序。"""
+def _pairs(
+    text: dict, year: int | None, ext: dict[str, str], cols: list[dict], factory: str | None = None
+) -> list[tuple[str, str]]:
+    """(列名, 值) 按页面列顺序；生产组织记编码。"""
     out = []
     for c in cols:
         k = c["key"]
         if k == YEAR_KEY:
             v = "" if year is None else str(year)
+        elif k == FACTORY_KEY:
+            v = factory or ""
         elif k in FIELDS:
             v = text.get(k) or ""
         else:
@@ -731,20 +812,21 @@ def _pairs(text: dict, year: int | None, ext: dict[str, str], cols: list[dict]) 
     return out
 
 
-def _brief(text: dict, year: int | None, ext: dict[str, str], cols: list[dict]) -> str:
+def _brief(text: dict, year: int | None, ext: dict[str, str], cols: list[dict], factory: str | None = None) -> str:
     """痕迹里记的行内容（不超过 2000 字，由 audit.info 截断）。"""
-    return "；".join(f"{label}={v}" for label, v in _pairs(text, year, ext, cols) if v)
+    return "；".join(f"{label}={v}" for label, v in _pairs(text, year, ext, cols, factory) if v)
 
 
 INSERT_SQL = (
-    "INSERT INTO rpt_register(order_text, year_no, label_text, line_text, description, due_text, qc_sent_text, "
-    "qc_ok_text, follow_text, remark, ext, ver, created_by, created_name, created_at) "
-    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s,%s,%s)"
+    f"INSERT INTO rpt_register({', '.join(ROW_DATA)}, ver, created_by, created_name, created_at) "
+    f"VALUES ({', '.join(['%s'] * len(ROW_DATA))}, 1, %s, %s, %s)"
 )
+#: 修改一行（ROW_DATA 的顺序，与 _insert_args 相同）
+_UPDATE_SETS = ", ".join(f"{k} = %s" for k in ROW_DATA)
 
 
 def _insert_args(v: Values) -> tuple:
-    return (v.text["order_text"], v.year, *(v.text[k] for k in _TEXT_AFTER_YEAR), v.ext_json())
+    return (*(v.text[k] for k in FIELDS), v.year, v.factory, v.ext_json())
 
 
 def create(cu: CurrentUser, body: dict) -> dict:
@@ -762,7 +844,9 @@ def create(cu: CurrentUser, body: dict) -> dict:
         )
         audit.record(
             cu,
-            audit.entry(audit.REPORT_REGISTER_CREATE).request(str(new_id)).info(_brief(v.text, v.year, v.ext, cols)),
+            audit.entry(audit.REPORT_REGISTER_CREATE)
+            .request(str(new_id))
+            .info(_brief(v.text, v.year, v.ext, cols, v.factory)),
         )
     return _json(row)
 
@@ -776,17 +860,16 @@ def update(cu: CurrentUser, row_id: int, body: dict) -> dict:
         if ver is None or int(ver) != int(old["ver"]):
             raise biz(ErrorCode.REPORT_REGISTER_CHANGED)
         old_ext = _ext(old)
-        before = dict(_pairs({k: old[k] for k in FIELDS}, old[YEAR_KEY], old_ext, cols))
-        after = _pairs(v.text, v.year, v.ext, cols)
+        before = dict(_pairs({k: old[k] for k in FIELDS}, old[YEAR_KEY], old_ext, cols, old[FACTORY_KEY]))
+        after = _pairs(v.text, v.year, v.ext, cols, v.factory)
         diff = [(label, before.get(label, ""), x) for label, x in after if before.get(label, "") != x]
         if diff:
             # 已删除的列（及其他不在用的键）的值原样保留：后退 / 回滚恢复列时值还在
             active = {c["key"] for c in _custom(cols)}
             v.ext = {**{k: x for k, x in old_ext.items() if k not in active}, **v.ext}
             db.exec(
-                "UPDATE rpt_register SET order_text = %s, year_no = %s, label_text = %s, line_text = %s, "
-                "description = %s, due_text = %s, qc_sent_text = %s, qc_ok_text = %s, follow_text = %s, remark = %s, "
-                "ext = %s, ver = ver + 1, updated_by = %s, updated_name = %s, updated_at = %s WHERE id = %s",
+                f"UPDATE rpt_register SET {_UPDATE_SETS}, ver = ver + 1, updated_by = %s, updated_name = %s, "
+                "updated_at = %s WHERE id = %s",
                 *_insert_args(v),
                 cu.emp_no,
                 util.cut(cu.name or "", 64),
@@ -822,7 +905,7 @@ def delete(cu: CurrentUser, row_id: int) -> dict:
             audit.entry(audit.REPORT_REGISTER_DELETE)
             .request(str(row_id))
             .info(
-                _brief({k: old[k] for k in FIELDS}, old[YEAR_KEY], _ext(old), cols)
+                _brief({k: old[k] for k in FIELDS}, old[YEAR_KEY], _ext(old), cols, old[FACTORY_KEY])
                 + f"；创建 {_who(old['created_by'], old['created_name'])} {util.jv(old['created_at'])}"
             ),
         )
@@ -881,10 +964,25 @@ def cell_text(v: object, as_date: bool) -> str:
     return str(v).strip()
 
 
-def read_rows(content: bytes, cols: list[dict] | None = None) -> list[Values]:
+def _factory_lookup() -> dict[str, str]:
+    """导入时认生产组织：编码、名称（名称不重复时）、「名称（编码）」都认，比较时去掉空白、不分大小写。"""
+    rows = db.all("SELECT factory_code, factory_name FROM sn_factory")
+    by_name: dict[str, list[str]] = {}
+    for r in rows:
+        by_name.setdefault(_norm(r["factory_name"]), []).append(r["factory_code"])
+    out = {k: v[0] for k, v in by_name.items() if len(v) == 1 and k}
+    for r in rows:
+        code, name = r["factory_code"], r["factory_name"]
+        out[_norm(code)] = code
+        out[_norm(f"{name}（{code}）")] = code
+        out[_norm(f"{name}({code})")] = code
+    return out
+
+
+def read_rows(content: bytes, cols: list[dict] | None = None, factories: dict[str, str] | None = None) -> list[Values]:
     """读第一张表：前 HEADER_SCAN_ROWS 行里认出列名最多的一行是表头（认出一列即可，不要求有「订单」；
     一样多取靠上的），其后逐行读，只读认出的列；认出的列全为空的行跳过。
-    cols：当前的列（layout()），新增列按列名认。"""
+    cols：当前的列（layout()），新增列按列名认；factories：_factory_lookup()，生产组织按编码 / 名称认。"""
     custom_cols = _custom(cols or [])
     custom = {_norm(c["label"]): c["key"] for c in custom_cols}
     labels = {c["key"]: c["label"] for c in custom_cols}
@@ -918,8 +1016,18 @@ def read_rows(content: bytes, cols: list[dict] | None = None) -> list[Values]:
         for no, cells in itertools.chain(rest, ((n, list(v or ())) for n, v in it)):
             cells += [None] * (width - len(cells))
             row = {k: cell_text(cells[i], k in DATE_FIELDS) for k, i in at.items() if k != YEAR_KEY}
-            if not any(row.values()) and (YEAR_KEY not in at or not cell_text(cells[at[YEAR_KEY]], False)):
+            ftext = row.pop(FACTORY_KEY, "")
+            if (
+                not any(row.values())
+                and not ftext
+                and (YEAR_KEY not in at or not cell_text(cells[at[YEAR_KEY]], False))
+            ):
                 continue
+            factory = None
+            if ftext:
+                factory = (factories or {}).get(_norm(ftext))
+                if factory is None:
+                    raise biz(ErrorCode.REPORT_REGISTER_IMPORT_FACTORY, row=no, value=util.cut(ftext, 40))
             for k, (label, n) in FIELDS.items():
                 if len(row.get(k, "")) > n:
                     raise biz(ErrorCode.REPORT_REGISTER_IMPORT_TOO_LONG, row=no, field=label, max=n)
@@ -943,7 +1051,7 @@ def read_rows(content: bytes, cols: list[dict] | None = None) -> list[Values]:
                     raise biz(ErrorCode.REPORT_REGISTER_IMPORT_TOO_LONG, row=no, field=label, max=EXT_MAX)
                 if v:
                     ext[k] = v
-            out.append(Values({k: row.get(k, "") for k in FIELDS}, year, ext))
+            out.append(Values({k: row.get(k, "") for k in FIELDS}, year, ext, factory))
             if len(out) > MAX_ROWS:
                 raise biz(ErrorCode.IMPORT_TOO_MANY, max=MAX_ROWS, rows=f"{MAX_ROWS}+")
         if not out:
@@ -955,7 +1063,7 @@ def read_rows(content: bytes, cols: list[dict] | None = None) -> list[Values]:
 
 def import_rows(cu: CurrentUser, content: bytes, file_name: str | None) -> dict:
     """整个文件一个事务：全部导入或一行也不导入。按文件里的顺序追加（先读到的 id 小）。"""
-    rows = read_rows(content, layout())
+    rows = read_rows(content, layout(), _factory_lookup())
     now = util.now()
     name = util.cut(cu.name or "", 64)
     fname = util.cut(util.trim(file_name), 200) or "-"

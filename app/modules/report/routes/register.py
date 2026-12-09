@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.deps import UserDep, download, page_of, run_sync
 from app.core.errors import ErrorCode, biz
@@ -14,21 +16,16 @@ from app.schemas.common import OptDate, OptInt
 router = APIRouter(prefix="/report/register", tags=["report"])
 
 _SORT_DOC = (
-    "；sort 排序列（id、order_text、year_no、line_text、due_text、qc_sent_text、qc_ok_text、follow_text、"
-    "created_at、updated_at 或新增列 c<id>），dir 为 asc / desc；空值排最后"
+    "；sort 排序列（id、order_text、year_no、factory_code、line_text、due_text、qc_sent_text、qc_ok_text、"
+    "follow_text、created_at、updated_at 或新增列 c<id>），dir 为 asc / desc；空值排最后；不传按最后修改时间从新到旧"
+)
+_FILTER_DOC = (
+    "按年度 year、生产组织 factory（编码，逗号分隔多个；不传不限）、交期 due_from / due_to（交期为 yyyy-MM-dd 的行）、"
+    "关键字（订单 / 打标贴日期 / 描述 / 备注）、线别 / 楼层筛选"
 )
 
 
-def _f(cu, keyword, line, operator, date_from, date_to, sort=None, direction=None) -> register.Filter:
-    return register.Filter(keyword, line, operator, date_from, date_to, register.tz_offset(cu), sort, direction)
-
-
-@router.get(
-    "",
-    summary="登记表：默认新登记的在前；按关键字（订单 / 打标贴日期 / 描述 / 备注）、线别 / 楼层、创建或修改人、"
-    "创建或修改日期（账户时区）筛选" + _SORT_DOC,
-)
-def register_list(
+def _filter(
     cu: UserDep,
     keyword: str | None = None,
     line: str | None = None,
@@ -37,44 +34,54 @@ def register_list(
     date_to: OptDate = Query(None, alias="to"),
     sort: str | None = None,
     direction: str | None = Query(None, alias="dir"),
-    page: OptInt = None,
-    page_size: OptInt = None,
-) -> dict:
-    return register.list_rows(
-        _f(cu, keyword, line, operator, date_from, date_to, sort, direction), page_of(page, page_size)
+    year: OptInt = None,
+    factory: str | None = None,
+    due_from: OptDate = None,
+    due_to: OptDate = None,
+) -> register.Filter:
+    """列表、导出共用的筛选。operator、from / to（创建或修改人、日期）保留兼容，页面已不用（2026-12-10）。"""
+    codes = tuple(dict.fromkeys(x.strip() for x in (factory or "").split(",") if x.strip()))
+    return register.Filter(
+        keyword,
+        line,
+        operator,
+        date_from,
+        date_to,
+        register.tz_offset(cu),
+        sort,
+        direction,
+        year,
+        codes,
+        due_from,
+        due_to,
     )
 
 
+FilterDep = Annotated[register.Filter, Depends(_filter)]
+
+
+@router.get("", summary="SN号登记列表：" + _FILTER_DOC + _SORT_DOC)
+def register_list(cu: UserDep, f: FilterDep, page: OptInt = None, page_size: OptInt = None) -> dict:
+    return register.list_rows(f, page_of(page, page_size))
+
+
 @router.get("/export-check", summary="导出前：符合条件的行数（最多导出 20 万行）")
-def register_export_check(
-    cu: UserDep,
-    keyword: str | None = None,
-    line: str | None = None,
-    operator: str | None = None,
-    date_from: OptDate = Query(None, alias="from"),
-    date_to: OptDate = Query(None, alias="to"),
-    sort: str | None = None,
-    direction: str | None = Query(None, alias="dir"),
-) -> dict:
-    return register.export_check(_f(cu, keyword, line, operator, date_from, date_to, sort, direction))
+def register_export_check(cu: UserDep, f: FilterDep) -> dict:
+    return register.export_check(f)
 
 
 @router.get(
     "/export",
-    summary="导出 xlsx：列与导入认的列名相同（可再导入，含年度与新增列），列顺序、行顺序与页面相同，"
+    summary="导出 xlsx：列与导入认的列名相同（可再导入，含年度、生产组织与新增列），列顺序、行顺序与页面相同，"
     "另带创建人 / 时间、修改人 / 时间",
 )
-def register_export(
-    cu: UserDep,
-    keyword: str | None = None,
-    line: str | None = None,
-    operator: str | None = None,
-    date_from: OptDate = Query(None, alias="from"),
-    date_to: OptDate = Query(None, alias="to"),
-    sort: str | None = None,
-    direction: str | None = Query(None, alias="dir"),
-):
-    return download("SN号登记", register.export(_f(cu, keyword, line, operator, date_from, date_to, sort, direction)))
+def register_export(cu: UserDep, f: FilterDep):
+    return download("SN号登记", register.export(f))
+
+
+@router.get("/options", summary="下拉选项：已登记过的年度（新的在前）、全部生产组织（编码、名称、是否启用）")
+def register_options(cu: UserDep) -> dict:
+    return register.options()
 
 
 @router.get("/columns", summary="数据列（内置列与新增列按页面顺序）；所有页面账户可读")
@@ -156,7 +163,7 @@ def register_create(body: RegisterIn, cu: UserDep) -> dict:
 @router.post(
     "/import",
     summary="导入：请求体为 xlsx（application/octet-stream），file_name 为文件名；按列名认列（订单、打标贴日期、"
-    "线别/楼层、描述、交期、发品质、品质OK、跟单、备注、年度及新增列），认出哪些列导哪些列（不要求有订单列），"
+    "线别/楼层、描述、交期、发品质、品质OK、跟单、年度、生产组织（编码或名称）、备注及新增列），认出哪些列导哪些列（不要求有订单列），"
     "认出的列全空的行跳过，全部追加，整个文件一个事务",
 )
 async def register_import(request: Request, cu: UserDep, file_name: str | None = None) -> dict:

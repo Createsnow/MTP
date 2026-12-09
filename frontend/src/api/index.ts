@@ -185,6 +185,8 @@ export const api = {
   registerDelete: (id: number) => post(`/report/register/${id}/delete`),
   /** 数据列（内置列 + 新增列，按页面顺序）；新增、修改、删除列只有系统管理员、管理员 */
   registerColumns: () => get("/report/register/columns"),
+  /** 下拉选项：已登记过的年度、全部生产组织 */
+  registerOptions: () => get("/report/register/options"),
   registerColCreate: (data: Q) => post("/report/register/columns", data),
   registerColUpdate: (id: number, data: Q) => put(`/report/register/columns/${id}`, data),
   registerColDelete: (id: number) => post(`/report/register/columns/${id}/delete`),

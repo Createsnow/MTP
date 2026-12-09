@@ -11,100 +11,88 @@
       <el-button @click="openCols"><el-icon><Setting /></el-icon><span>{{ t("register.columns") }}</span></el-button>
       <el-button @click="openImport"><el-icon><Upload /></el-icon><span>{{ t("register.import") }}</span></el-button>
       <el-button :loading="exporting" @click="exportFile"><el-icon><Download /></el-icon><span>{{ t("common.export") }}</span></el-button>
-      <el-button type="primary" @click="openEdit(null)"><el-icon><Plus /></el-icon><span>{{ t("register.add") }}</span></el-button>
+      <el-button type="primary" @click="addRow"><el-icon><Plus /></el-icon><span>{{ t("register.add") }}</span></el-button>
     </PageHead>
     <div class="surface fill">
       <div class="toolbar">
+        <el-select v-model="f.year" :placeholder="t('register.yearAll')" clearable filterable class="w-year" @change="load(1)">
+          <el-option v-for="y in yearOptions" :key="y" :label="String(y)" :value="y" />
+        </el-select>
+        <el-select v-model="f.factories" :placeholder="t('register.factoryAll')" multiple collapse-tags collapse-tags-tooltip clearable filterable
+          class="w-fac" @change="load(1)">
+          <el-option v-for="o in factoryOptions" :key="o.code" :label="factoryLabel(o.code)" :value="o.code" />
+        </el-select>
         <el-input v-model="f.keyword" :placeholder="t('register.keyword')" clearable prefix-icon="Search" class="w-kw" @keyup.enter="load(1)" />
         <el-input v-model="f.line" :placeholder="t('register.line')" clearable class="w-mid" @keyup.enter="load(1)" />
-        <el-input v-model="f.operator" :placeholder="t('register.operator')" clearable class="w-mid" @keyup.enter="load(1)" />
-        <el-tooltip :content="t('register.dateTip', { tz })" placement="top">
-          <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" :start-placeholder="t('common.dateFrom')" :end-placeholder="t('common.dateTo')" />
+        <el-tooltip :content="t('register.dueTip')" placement="top">
+          <el-date-picker v-model="due" type="daterange" value-format="YYYY-MM-DD" :start-placeholder="t('register.dueFrom')" :end-placeholder="t('register.dueTo')"
+            class="w-due" @change="load(1)" />
         </el-tooltip>
         <el-button type="primary" @click="load(1)">{{ t("common.search") }}</el-button>
         <el-button @click="reset">{{ t("common.reset") }}</el-button>
       </div>
+      <!-- 像 xlsx 一样：列宽固定、不压缩，超出时左右滑动；长内容换行完整显示；单击单元格直接修改 -->
       <div class="fill-body">
-        <el-table v-loading="state.loading" :data="items" size="small" height="100%" border :empty-text="t('common.empty')" row-key="id"
-          :default-sort="sortDefault" @row-dblclick="openEdit" @sort-change="onSort">
-          <el-table-column prop="id" :label="t('register.no')" width="80" align="right" fixed="left" sortable="custom" />
-          <!-- 数据列：内置列与新增列按「列设置」的顺序 -->
-          <el-table-column v-for="c in cols" :key="c.key" :prop="c.key" :label="colLabel(c)" v-bind="colProps(c)"
-            :sortable="c.sortable ? 'custom' : false" show-overflow-tooltip>
-            <template #default="{ row }">{{ cellOf(row, c.key) }}</template>
+        <el-table v-loading="state.loading" :data="items" size="small" height="100%" border scrollbar-always-on class="reg-table" :empty-text="t('common.empty')"
+          row-key="_key" :row-class-name="rowClass" @sort-change="onSort">
+          <el-table-column prop="id" :label="t('register.no')" width="72" align="right" fixed="left" sortable="custom">
+            <template #default="{ row }">
+              <span v-if="row.id" class="num">{{ row.id }}</span>
+              <el-tag v-else size="small" type="warning" disable-transitions>{{ t("register.draft") }}</el-tag>
+            </template>
           </el-table-column>
-          <el-table-column :label="t('register.createdBy')" width="120" show-overflow-tooltip>
-            <template #default="{ row }">{{ who(row.created_by, row.created_name) }}</template>
+          <!-- 数据列：内置列与新增列按「列设置」的顺序 -->
+          <el-table-column v-for="c in cols" :key="c.key" :prop="c.key" :label="colLabel(c)" v-bind="colProps(c)" :sortable="c.sortable ? 'custom' : false"
+            :class-name="'edit-col'">
+            <template #default="{ row }">
+              <div v-if="isEditing(row, c.key)" class="cell-edit" :data-edit="row._key + ':' + c.key" @keydown.esc.stop.prevent="cancelEdit"
+                @keydown.tab.prevent="commitAndMove(row, c.key, $event.shiftKey ? -1 : 1)">
+                <el-date-picker v-if="c.key === 'year_no'" v-model="edit.value" type="year" value-format="YYYY" class="w-full" :placeholder="t('register.yearPick')"
+                  @change="commitEdit" />
+                <el-select v-else-if="c.key === 'factory_code'" v-model="edit.value" filterable clearable class="w-full" :placeholder="t('register.factoryPick')"
+                  @change="commitEdit">
+                  <el-option v-for="o in factoryOptions" :key="o.code" :label="factoryLabel(o.code)" :value="o.code" />
+                </el-select>
+                <div v-else-if="isDateKey(c.key)" class="date-cell">
+                  <el-input v-model="edit.value" maxlength="64" :placeholder="t('register.dateHint')" @keydown.enter.prevent="commitEdit" />
+                  <el-date-picker class="pick" type="date" value-format="YYYY-MM-DD" :title="t('register.pickDate')" :clearable="false"
+                    :model-value="isDate(edit.value) ? edit.value : ''" @update:model-value="(v: string) => { edit.value = v || ''; commitEdit(); }" />
+                </div>
+                <el-input v-else v-model="edit.value" type="textarea" :autosize="{ minRows: 1, maxRows: 8 }" :maxlength="maxLen(c.key)"
+                  @keydown.enter.exact.prevent="commitEdit" />
+              </div>
+              <div v-else class="cell-view" :class="{ saving: row._saving }" :title="t('register.editTip')" @click="startEdit(row, c.key)">{{ cellText(row, c.key) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('register.createdBy')" width="120">
+            <template #default="{ row }">{{ row.id ? who(row.created_by, row.created_name) : "" }}</template>
           </el-table-column>
           <el-table-column prop="created_at" :label="t('register.createdAt')" width="160" sortable="custom">
-            <template #default="{ row }"><span class="num nowrap">{{ fmt(row.created_at) }}</span></template>
+            <template #default="{ row }"><span class="num">{{ row.created_at ? fmt(row.created_at) : "" }}</span></template>
           </el-table-column>
-          <el-table-column :label="t('register.updatedBy')" width="120" show-overflow-tooltip>
+          <el-table-column :label="t('register.updatedBy')" width="120">
             <template #default="{ row }">{{ row.updated_by ? who(row.updated_by, row.updated_name) : "—" }}</template>
           </el-table-column>
           <el-table-column prop="updated_at" :label="t('register.updatedAt')" width="160" sortable="custom">
             <template #default="{ row }"><span class="num">{{ row.updated_at ? fmt(row.updated_at) : "—" }}</span></template>
           </el-table-column>
-          <el-table-column :label="t('common.actions')" width="150" fixed="right">
+          <el-table-column :label="t('common.actions')" width="110" fixed="right">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openEdit(row)">{{ t("common.edit") }}</el-button>
-              <el-button link type="primary" @click="openRowHistory(row.id)">{{ t("register.rowHistory") }}</el-button>
-              <el-button link type="danger" @click="remove(row)">{{ t("common.delete") }}</el-button>
+              <template v-if="row.id">
+                <el-button link type="primary" @click="openRowHistory(row.id)">{{ t("register.rowHistory") }}</el-button>
+                <el-button link type="danger" @click="remove(row)">{{ t("common.delete") }}</el-button>
+              </template>
+              <el-button v-else link @click="dropDraft(row)">{{ t("common.cancel") }}</el-button>
             </template>
           </el-table-column>
         </el-table>
       </div>
       <div class="foot">
-        <span class="muted tip">{{ t("register.sortTip") }}</span>
+        <span class="muted tip">{{ t("register.editHelp") }}</span>
         <el-pagination layout="total, sizes, prev, pager, next" :total="state.total" :page-size="state.pageSize"
           :current-page="state.page" :page-sizes="[20, 50, 100, 200]" @current-change="load" @size-change="onSize" />
       </div>
     </div>
-
-    <!-- 新增 / 修改 -->
-    <el-dialog v-model="dlg.visible" :title="dlg.row ? t('register.editTitle') : t('register.createTitle')" width="760px" :close-on-click-modal="false" destroy-on-close>
-      <el-form label-position="top" class="reg-form" @submit.prevent>
-        <el-form-item :label="t('register.order')" class="span2">
-          <el-input v-model="form.order_text" type="textarea" :autosize="{ minRows: 1, maxRows: 3 }" maxlength="500" />
-        </el-form-item>
-        <el-form-item :label="t('register.year')">
-          <el-date-picker v-model="year" type="year" value-format="YYYY" :placeholder="t('register.yearPick')" class="w-full" />
-        </el-form-item>
-        <el-form-item :label="t('register.label')">
-          <el-input v-model="form.label_text" maxlength="500" />
-        </el-form-item>
-        <el-form-item :label="t('register.line')">
-          <el-input v-model="form.line_text" maxlength="255" />
-        </el-form-item>
-        <el-form-item :label="t('register.description')">
-          <el-input v-model="form.description" maxlength="500" />
-        </el-form-item>
-        <el-form-item v-for="k in DATE_KEYS" :key="k" :label="t(DATE_LABELS[k])">
-          <div class="date-cell">
-            <el-input v-model="form[k]" maxlength="64" :placeholder="t('register.dateHint')" />
-            <el-date-picker class="pick" type="date" value-format="YYYY-MM-DD" :title="t('register.pickDate')" :clearable="false"
-              :model-value="isDate(form[k]) ? form[k] : ''" @update:model-value="(v: string) => (form[k] = v || '')" />
-          </div>
-        </el-form-item>
-        <el-form-item :label="t('register.remark')" class="span2">
-          <el-input v-model="form.remark" maxlength="500" />
-        </el-form-item>
-        <template v-if="customCols.length">
-          <div class="span2 sub-title">{{ t("register.customFields") }}</div>
-          <el-form-item v-for="c in customCols" :key="c.key" :label="c.label">
-            <el-input v-model="ext[c.key]" maxlength="500" />
-          </el-form-item>
-        </template>
-      </el-form>
-      <div v-if="dlg.row" class="muted trace">
-        {{ t("register.createdBy") }} {{ who(dlg.row.created_by, dlg.row.created_name) }} · {{ fmt(dlg.row.created_at) }}
-        <template v-if="dlg.row.updated_by">；{{ t("register.updatedBy") }} {{ who(dlg.row.updated_by, dlg.row.updated_name) }} · {{ fmt(dlg.row.updated_at) }}</template>
-      </div>
-      <template #footer>
-        <el-button @click="dlg.visible = false">{{ t("common.cancel") }}</el-button>
-        <el-button type="primary" :loading="dlg.saving" :disabled="!hasValue" @click="save">{{ t("common.save") }}</el-button>
-      </template>
-    </el-dialog>
 
     <!-- 列设置 -->
     <el-dialog v-model="colDlg.visible" :title="t('register.colsTitle')" width="720px" destroy-on-close>
@@ -305,8 +293,13 @@
 </template>
 
 <script setup lang="ts">
-/** SN号登记（原登记表，登记管理）：所有账户都可查看、新增、修改、删除、导入、导出，不按授权组织过滤；每行记创建 / 最后修改的人和时间。 */
-import { computed, onMounted, reactive, ref } from "vue";
+/**
+ * SN号登记（原登记表，登记管理）：所有账户都可查看、新增、修改、删除、导入、导出，不按授权组织过滤；每行记创建 / 最后修改的人和时间。
+ * 2026-12-10：像 xlsx 一样在表上直接修改（单击单元格，回车 / 点别处保存，Esc 取消，Tab 到下一格），不用弹窗；
+ * 列宽固定不压缩、左右滑动，长内容换行完整显示；「新增」在表头插入一行新行；默认按修改时间从新到旧；
+ * 筛选：年度（默认当年）、生产组织（默认本账户的授权组织）、关键字、线别、交期。
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox, type UploadFile, type UploadInstance } from "element-plus";
 import { api, urls } from "@/api";
@@ -318,51 +311,87 @@ import { useAuthStore } from "@/stores/auth";
 import PageHead from "@/components/PageHead.vue";
 
 type Row = {
-  id: number; order_text: string; year_no: number | null; label_text: string; line_text: string; description: string;
+  id: number; order_text: string; year_no: number | null; factory_code: string | null; label_text: string; line_text: string; description: string;
   due_text: string; qc_sent_text: string; qc_ok_text: string; follow_text: string; remark: string; ver: number;
   /** 新增列的值：c<列 id> → 文字 */
   ext: Record<string, string>;
   created_by: string; created_name: string; created_at: string; updated_by: string | null; updated_name: string | null; updated_at: string | null;
+  /** 页面用：表格行键（新行没有 id）、是否正在保存 */
+  _key: string; _saving?: boolean;
 };
 const TEXT_KEYS = ["order_text", "label_text", "line_text", "description", "due_text", "qc_sent_text", "qc_ok_text", "follow_text", "remark"] as const;
 type TextKey = (typeof TEXT_KEYS)[number];
-const DATE_KEYS = ["due_text", "qc_sent_text", "qc_ok_text", "follow_text"] as const;
-const DATE_LABELS: Record<(typeof DATE_KEYS)[number], string> = {
-  due_text: "register.due", qc_sent_text: "register.qcSent", qc_ok_text: "register.qcOk", follow_text: "register.follow",
+const DATE_KEYS: readonly string[] = ["due_text", "qc_sent_text", "qc_ok_text", "follow_text"];
+/** 各文字列的长度上限（与后端相同）；新增列 500 */
+const MAX_LEN: Record<string, number> = {
+  order_text: 500, label_text: 500, line_text: 255, description: 500, due_text: 64, qc_sent_text: 64, qc_ok_text: 64, follow_text: 64, remark: 500,
 };
 /** 数据列：内置列（key 为字段名）或「列设置」里新增的列（key 为 c<id>），按后端给的顺序 */
 type Col = { key: string; label: string; builtin: boolean; sortable: boolean; id?: number; after_key?: string; ver?: number };
 const BUILTIN_I18N: Record<string, string> = {
-  order_text: "register.order", year_no: "register.year", label_text: "register.label", line_text: "register.line",
+  order_text: "register.order", year_no: "register.year", factory_code: "register.factory", label_text: "register.label", line_text: "register.line",
   description: "register.description", due_text: "register.due", qc_sent_text: "register.qcSent",
   qc_ok_text: "register.qcOk", follow_text: "register.follow", remark: "register.remark",
 };
-/** 内置列的宽度（与原来相同）；新增列 min-width 140 */
+/** 列宽固定（不随窗口压缩，合计超出时左右滑动）；内容超出列宽时换行完整显示。新增列 160 */
 const BUILTIN_PROPS: Record<string, Record<string, unknown>> = {
-  order_text: { minWidth: 260, fixed: "left" }, year_no: { width: 90, align: "right" }, label_text: { minWidth: 220 },
-  line_text: { minWidth: 150 }, description: { minWidth: 160 }, due_text: { width: 112 }, qc_sent_text: { width: 112 },
-  qc_ok_text: { width: 112 }, follow_text: { width: 112 }, remark: { minWidth: 120 },
+  order_text: { width: 240, fixed: "left" }, label_text: { width: 200 }, line_text: { width: 130 }, description: { width: 200 },
+  due_text: { width: 116 }, qc_sent_text: { width: 116 }, qc_ok_text: { width: 116 }, follow_text: { width: 116 },
+  year_no: { width: 90, align: "right" }, factory_code: { width: 190 }, remark: { width: 220 },
 };
+type Factory = { code: string; name: string; enabled: boolean };
 
 const { t } = useI18n();
-const { fmt, tz } = useTime();
+const { fmt } = useTime();
 const auth = useAuthStore();
-const f = reactive({ keyword: "", line: "", operator: "" });
-const range = ref<[string, string] | null>(null);
+const thisYear = new Date().getFullYear();
+/** 默认筛选：当年、本账户的授权组织（系统管理员不限组织） */
+const defaults = () => ({ year: thisYear as number | null, factories: [...auth.scopeFactories], keyword: "", line: "" });
+const f = reactive(defaults());
+const due = ref<[string, string] | null>(null);
 const exporting = ref(false);
-/** 排序：后端排序（跨页），prop 为空 = 默认序号倒序；导出按同样的顺序 */
+/** 排序：后端排序（跨页），prop 为空 = 默认按最后修改时间从新到旧；导出按同样的顺序 */
 const sort = reactive<{ prop: string; dir: "asc" | "desc" }>({ prop: "", dir: "desc" });
-const sortDefault = { prop: "id", order: "descending" as const };
 
 const params = () => ({
-  keyword: f.keyword.trim(), line: f.line.trim(), operator: f.operator.trim(),
-  from: range.value?.[0], to: range.value?.[1],
+  year: f.year ?? undefined, factory: f.factories.join(",") || undefined, keyword: f.keyword.trim(), line: f.line.trim(),
+  due_from: due.value?.[0], due_to: due.value?.[1],
   sort: sort.prop || undefined, dir: sort.prop ? sort.dir : undefined,
 });
-const { items, state, load, onSize } = usePaged<Row>((q) => api.registerList({ ...params(), ...q }), 50);
+const { items, state, load: loadPage, onSize } = usePaged<Row>(async (q) => {
+  const r = await api.registerList({ ...params(), ...q });
+  return { ...r, items: r.items.map((x: Row) => ({ ...x, _key: `r${x.id}` })) };
+}, 50);
+/** 重新读列表：正在改的单元格、没保存的新行都放弃 */
+function load(page?: number) {
+  edit.key = "";
+  return loadPage(page);
+}
+
+// ---------------- 下拉选项：年度、生产组织
+const opts = reactive<{ years: number[]; factories: Factory[] }>({ years: [], factories: [] });
+const yearOptions = computed(() => [...new Set([thisYear, ...opts.years, ...(f.year ? [f.year] : [])])].sort((a, b) => b - a));
+const factoryNames = computed(() => Object.fromEntries(opts.factories.map((o) => [o.code, o.name])));
+/** 启用的组织；已填在行上、已停用的组织也列出，免得显示成编码 */
+const factoryOptions = computed(() => opts.factories.filter((o) => o.enabled || f.factories.includes(o.code) || o.code === edit.value));
+const factoryLabel = (code?: string | null) => {
+  if (!code) return "";
+  const name = factoryNames.value[code];
+  return name && name !== code ? `${name}（${code}）` : code;
+};
+
+async function loadOptions() {
+  try {
+    Object.assign(opts, await api.registerOptions());
+  } catch {
+    /* 错误已提示 */
+  }
+}
 
 const who = (no?: string | null, name?: string | null) => [no, name].filter(Boolean).join(" ");
 const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v || "");
+const isDateKey = (k: string) => DATE_KEYS.includes(k);
+const maxLen = (k: string) => MAX_LEN[k] ?? 500;
 
 function onSort({ prop, order }: { prop: string; order: "ascending" | "descending" | null }) {
   sort.prop = order ? prop : "";
@@ -371,8 +400,8 @@ function onSort({ prop, order }: { prop: string; order: "ascending" | "descendin
 }
 
 function reset() {
-  Object.assign(f, { keyword: "", line: "", operator: "" });
-  range.value = null;
+  Object.assign(f, defaults());
+  due.value = null;
   load(1);
 }
 
@@ -385,12 +414,17 @@ const lastKey = computed(() => cols.value[cols.value.length - 1]?.key || "remark
 /** 列设置所有页面账户都可改（每次修改记提交与操作日志） */
 const canManageCols = computed(() => !!auth.role);
 const colLabel = (c: Col) => (c.builtin && BUILTIN_I18N[c.key] ? t(BUILTIN_I18N[c.key]) : c.label);
-const colProps = (c: Col) => BUILTIN_PROPS[c.key] || { minWidth: 140 };
-function cellOf(row: Row, key: string): string {
+const colProps = (c: Col) => BUILTIN_PROPS[c.key] || { width: 160 };
+
+/** 单元格里的值（编辑用的文字）：年度为 yyyy，生产组织为编码，新增列取 ext */
+function rawOf(row: Row, key: string): string {
   if (key === "year_no") return row.year_no == null ? "" : String(row.year_no);
+  if (key === "factory_code") return row.factory_code || "";
   if (key in BUILTIN_I18N) return ((row as unknown as Record<string, string>)[key]) ?? "";
   return row.ext?.[key] ?? "";
 }
+/** 单元格显示的文字：生产组织显示「名称（编码）」 */
+const cellText = (row: Row, key: string) => (key === "factory_code" ? factoryLabel(row.factory_code) : rawOf(row, key));
 
 function applyCols(r: { items: Col[]; max: number; label_max: number }) {
   cols.value = r.items;
@@ -404,49 +438,113 @@ async function loadCols() {
   applyCols(await api.registerColumns());
 }
 
-// ---------------- 新增 / 修改
-const blank = (): Record<TextKey, string> => Object.fromEntries(TEXT_KEYS.map((k) => [k, ""])) as Record<TextKey, string>;
-const form = reactive(blank());
-/** 年度（yyyy 文字，空 = 不填）；新增时默认当年 */
-const year = ref<string>("");
-/** 新增列的值 */
-const ext = reactive<Record<string, string>>({});
-const dlg = reactive<{ visible: boolean; saving: boolean; row: Row | null }>({ visible: false, saving: false, row: null });
-/** 至少填一列才能保存（不要求订单；新增时年度默认当年，不算） */
-const hasValue = computed(
-  () => TEXT_KEYS.some((k) => form[k].trim()) || customCols.value.some((c) => (ext[c.key] || "").trim()) || (!!dlg.row && !!year.value),
-);
+// ---------------- 在表上直接修改（像 xlsx）
+/** 正在改的单元格：key = 行键:列键；value 为编辑中的文字 */
+const edit = reactive<{ key: string; row: Row | null; col: string; value: string }>({ key: "", row: null, col: "", value: "" });
+const isEditing = (row: Row, col: string) => edit.key === `${row._key}:${col}`;
+let draftSeq = 0;
 
-function openEdit(row: Row | null) {
-  dlg.row = row;
-  Object.assign(form, blank(), row ? Object.fromEntries(TEXT_KEYS.map((k) => [k, row[k] ?? ""])) : {});
-  year.value = row ? (row.year_no == null ? "" : String(row.year_no)) : String(new Date().getFullYear());
-  for (const k of Object.keys(ext)) delete ext[k];
-  for (const c of customCols.value) ext[c.key] = row?.ext?.[c.key] ?? "";
-  dlg.visible = true;
+function startEdit(row: Row, col: string) {
+  if (row._saving || isEditing(row, col)) return;
+  if (edit.key) commitEdit();
+  Object.assign(edit, { key: `${row._key}:${col}`, row, col, value: rawOf(row, col) });
+  focusEditor();
 }
 
-async function save() {
-  dlg.saving = true;
+function focusEditor() {
+  nextTick(() => {
+    const box = document.querySelector<HTMLElement>(`[data-edit="${edit.key}"]`);
+    // 下拉（生产组织）一点开就展开；其他（文字、年度、日期）聚焦输入框，年度选择框聚焦即展开
+    const select = box?.querySelector<HTMLElement>(".el-select__wrapper");
+    if (select) select.click();
+    else box?.querySelector<HTMLElement>("textarea, input")?.focus();
+  });
+}
+
+function cancelEdit() {
+  edit.key = "";
+}
+
+/** 一行的完整内容（保存时整行提交，带读到的版本 ver） */
+function bodyOf(row: Row, col: string, value: string) {
+  const v = (k: string) => (k === col ? value : rawOf(row, k)).trim();
+  return {
+    ...Object.fromEntries(TEXT_KEYS.map((k: TextKey) => [k, v(k)])),
+    year_no: v("year_no") || null,
+    factory_code: v("factory_code") || null,
+    ext: Object.fromEntries(customCols.value.map((c) => [c.key, v(c.key)])),
+  };
+}
+
+/** 同一行的保存排队进行（后一次要用前一次保存后的版本） */
+const chains = new Map<string, Promise<unknown>>();
+
+/** 保存正在改的单元格：值没变不保存；新行第一次保存时新建 */
+function commitEdit() {
+  if (!edit.key || !edit.row) return;
+  const row = edit.row, col = edit.col, value = edit.value ?? "";
+  edit.key = "";
+  if (value.trim() === rawOf(row, col).trim()) return;
+  const prev = chains.get(row._key) || Promise.resolve();
+  const next = prev.then(() => saveCell(row, col, value)).catch(() => undefined);
+  chains.set(row._key, next);
+}
+
+async function saveCell(row: Row, col: string, value: string) {
+  row._saving = true;
   try {
-    const body = {
-      ...Object.fromEntries(TEXT_KEYS.map((k) => [k, form[k].trim()])),
-      year_no: year.value || null,
-      ext: Object.fromEntries(customCols.value.map((c) => [c.key, (ext[c.key] || "").trim()])),
-    };
-    if (dlg.row) await api.registerUpdate(dlg.row.id, { ...body, ver: dlg.row.ver });
-    else await api.registerCreate(body);
-    ElMessage.success(t("common.saved"));
-    dlg.visible = false;
-    await load(dlg.row ? state.page : 1);
+    const body = bodyOf(row, col, value);
+    const saved: Row = row.id ? await api.registerUpdate(row.id, { ...body, ver: row.ver }) : await api.registerCreate(body);
+    Object.assign(row, saved, { _saving: false });
     loadHead();
-  } catch {
-    /* 错误已由 http 拦截器提示；别人先改了（REPORT_REGISTER_CHANGED）时刷新列表 */
-    if (dlg.row) load(state.page);
-  } finally {
-    dlg.saving = false;
+    if (col === "year_no" && saved.year_no && !opts.years.includes(saved.year_no)) opts.years.push(saved.year_no);
+  } catch (e: any) {
+    row._saving = false;
+    // 错误已由 http 拦截器提示。别人先改了 / 已删除：刷新；其他（如超长）回到这一格继续改
+    const code = e?.response?.data?.code || e?.code;
+    if (code === "REPORT_REGISTER_CHANGED" || code === "REPORT_REGISTER_NOT_FOUND") load(state.page);
+    else if (!edit.key) {
+      Object.assign(edit, { key: `${row._key}:${col}`, row, col, value });
+      focusEditor();
+    }
   }
 }
+
+/** Tab / Shift+Tab：保存并改同一行的下一 / 上一格 */
+function commitAndMove(row: Row, col: string, step: number) {
+  const keys = cols.value.map((c) => c.key);
+  const next = keys[keys.indexOf(col) + step];
+  commitEdit();
+  if (next) startEdit(row, next);
+}
+
+/** 点在正在改的单元格和下拉框以外：保存 */
+function onDocDown(e: MouseEvent) {
+  if (!edit.key) return;
+  const el = e.target as HTMLElement | null;
+  if (el?.closest(`[data-edit="${edit.key}"]`) || el?.closest(".el-popper")) return;
+  commitEdit();
+}
+
+/** 新增：在表头插入一行新行（年度默认当年，生产组织默认筛选里唯一的组织或本账户唯一的授权组织），从「订单」开始填 */
+function addRow() {
+  if (edit.key) commitEdit();
+  const fac = f.factories.length === 1 ? f.factories[0] : auth.boundFactory || null;
+  const row: Row = {
+    id: 0, order_text: "", year_no: thisYear, factory_code: fac, label_text: "", line_text: "", description: "", due_text: "", qc_sent_text: "",
+    qc_ok_text: "", follow_text: "", remark: "", ver: 0, ext: {}, created_by: "", created_name: "", created_at: "",
+    updated_by: null, updated_name: null, updated_at: null, _key: `n${++draftSeq}`,
+  };
+  items.value = [row, ...items.value];
+  startEdit(row, cols.value[0]?.key || "order_text");
+}
+
+function dropDraft(row: Row) {
+  if (edit.row === row) edit.key = "";
+  items.value = items.value.filter((x) => x !== row);
+}
+
+const rowClass = ({ row }: { row: Row }) => (row.id ? "" : "draft-row");
 
 async function remove(row: Row) {
   try {
@@ -806,6 +904,8 @@ async function exportFile() {
 }
 
 onMounted(async () => {
+  document.addEventListener("mousedown", onDocDown, true);
+  loadOptions();
   try {
     await loadCols();
   } finally {
@@ -813,27 +913,36 @@ onMounted(async () => {
     loadHead();
   }
 });
+onBeforeUnmount(() => document.removeEventListener("mousedown", onDocDown, true));
 usePageRefresh(async () => {
+  loadOptions();
   await loadCols().catch(() => undefined);
   await Promise.all([load(state.page), loadHead()]);
 });
 </script>
 
 <style scoped>
-.toolbar .w-kw { width: 280px; }
-.toolbar .w-mid { width: 160px; }
-.reg-form { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
-.reg-form .span2 { grid-column: span 2; }
-.date-cell { display: flex; width: 100%; gap: 6px; }
+.toolbar .w-year { width: 110px; }
+.toolbar .w-fac { width: 260px; }
+.toolbar .w-kw { width: 240px; }
+.toolbar .w-mid { width: 140px; }
+.toolbar :deep(.w-due.el-date-editor) { width: 260px; }
+/* 像 xlsx：内容不省略，超出列宽时换行完整显示（含没有空格的长串） */
+.reg-table :deep(.edit-col .cell) { white-space: normal; overflow: visible; text-overflow: clip; padding: 0 4px; }
+.cell-view { min-height: 24px; padding: 2px 4px; line-height: 20px; white-space: pre-wrap; word-break: break-all; cursor: text; border-radius: 2px; }
+.cell-view:hover { background: var(--el-fill-color-light); outline: 1px dashed var(--el-border-color); }
+.cell-view.saving { opacity: 0.5; cursor: progress; }
+.cell-edit { padding: 2px 0; }
+.cell-edit :deep(.el-textarea__inner) { padding: 2px 6px; line-height: 20px; word-break: break-all; }
+.reg-table :deep(.draft-row > td) { background: var(--el-color-warning-light-9) !important; }
+.date-cell { display: flex; width: 100%; gap: 4px; }
 .date-cell > .el-input { flex: 1; min-width: 0; }
 /* 只露出日历图标：点开选日期，写进左边的文字框。日期框根节点经 tooltip 渲染、不带本组件的 scoped 属性，要用 :deep */
-.date-cell :deep(.pick.el-date-editor) { width: 34px; flex: none; }
-.date-cell :deep(.pick .el-input__wrapper) { padding: 0 8px; }
+.date-cell :deep(.pick.el-date-editor) { width: 30px; flex: none; }
+.date-cell :deep(.pick .el-input__wrapper) { padding: 0 6px; }
 .date-cell :deep(.pick .el-input__inner) { width: 0; padding: 0; }
-.trace { margin-top: 4px; font-size: 12px; }
-.reg-form .sub-title { margin: 4px 0 8px; font-size: 13px; font-weight: 600; color: var(--el-text-color-regular); }
 .w-full { width: 100%; }
-.reg-form :deep(.el-date-editor.w-full) { width: 100%; }
+.cell-edit :deep(.el-date-editor.w-full) { width: 100%; }
 .foot .tip { font-size: 12px; }
 .help.top { margin: 0 0 10px; }
 .nowrap { white-space: nowrap; }

@@ -169,10 +169,10 @@ def test_register_import_manual_sheet_and_export_roundtrip(w, api, sql):
     assert ok(api.get("/api/report/register/export-check" + p, aud))["rows"] == 2
     content = api.client.get("/api/report/register/export" + p, headers={"Authorization": f"Bearer {aud}"}).content
     sheet = xlsx_rows(content)
-    assert sheet[0][:11] == [
+    # 2026-12-10：年度、生产组织排在跟单之后
+    assert sheet[0][:12] == [
         "序号",
         "订单",
-        "年度",
         "打标贴日期",
         "线别/楼层",
         "描述",
@@ -180,9 +180,11 @@ def test_register_import_manual_sheet_and_export_roundtrip(w, api, sql):
         "发品质",
         "品质OK",
         "跟单",
+        "年度",
+        "生产组织",
         "备注",
     ]
-    assert sheet[0][11:] == ["创建人", "创建时间", "修改人", "修改时间"]
+    assert sheet[0][12:] == ["创建人", "创建时间", "修改人", "修改时间"]
     assert {x[1] for x in sheet[1:]} == {f"{order}-1", f"{order}-2"}
     again = _upload(api, content, aud)
     assert again.json() == {"imported": 2}
@@ -257,7 +259,7 @@ def test_register_year_and_sort(w, api, sql):
     def ids(**kv):
         return [x["id"] for x in ok(api.get("/api/report/register" + q(keyword=tag, **kv), op))["items"]]
 
-    # 默认：序号倒序
+    # 默认（2026-12-10）：按最后修改时间从新到旧（c 刚改过；a、b 没改过按创建时间，同一秒按序号倒序）
     assert ids() == [c["id"], b["id"], a["id"]]
     assert ids(sort="id", dir="asc") == [a["id"], b["id"], c["id"]]
     # 年度：空值排最后（升序、降序都是）
@@ -280,7 +282,7 @@ def test_register_year_and_sort(w, api, sql):
         api.client.get("/api/report/register/export" + q(keyword=tag, sort="year_no", dir="asc"), headers=tok).content
     )
     assert [x[0] for x in sheet[1:]] == [b["id"], a["id"], c["id"]]
-    assert [x[2] for x in sheet[1:]] == [2024, 2026, None]
+    assert [x[9] for x in sheet[1:]] == [2024, 2026, None]
 
 
 def _cols(api, tok) -> list[dict]:
@@ -299,7 +301,6 @@ def _drop_test_cols(api, admin) -> None:
 
 BUILTIN = [
     "order_text",
-    "year_no",
     "label_text",
     "line_text",
     "description",
@@ -307,6 +308,8 @@ BUILTIN = [
     "qc_sent_text",
     "qc_ok_text",
     "follow_text",
+    "year_no",
+    "factory_code",
     "remark",
 ]
 
@@ -362,9 +365,9 @@ def test_register_columns_insert_move_delete(w, api, sql, admin):
             "order_text",
             y["key"],
             z["key"],
-            *BUILTIN[1:4],
+            *BUILTIN[1:3],
             x["key"],
-            *BUILTIN[4:],
+            *BUILTIN[3:],
             t["key"],
         ]
         # 移到自己后面那一列之后（往下挪一格）
@@ -710,3 +713,112 @@ def test_register_row_history_and_restore(w, api, sql):
         "REPORT_REGISTER_COMMIT_NOT_FOUND"
     )
     assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_REGISTER_RESTORE' AND result = 'OK'") >= 2
+
+
+# ---------------------------------------------------------------------- 2026-12-10：生产组织、筛选、默认排序
+
+
+def test_register_factory_filters_and_default_order(w, api, sql):
+    """生产组织列（可空，须是已有组织）；按年度、生产组织（多个）、交期（日期格式的交期）筛选；
+    默认按最后修改时间从新到旧；下拉选项含年度与全部组织。"""
+    a, b = _org(w), _org(w)
+    # 别的组织的普通操作员也能给任何组织登记（不按授权组织过滤）
+    op = w.user(_emp(), "operator", _org(w))
+    tag = "FAC-" + uid("")
+    mk = lambda o, **kv: ok(api.post("/api/report/register", m(order_text=f"{tag}-{o}", **kv), op))  # noqa: E731
+    r1 = mk("1", year_no="2026", factory_code=a, due_text="2026-03-01")
+    r2 = mk("2", year_no="2026", factory_code=b, due_text="待定")
+    r3 = mk("3", year_no="2025", due_text="2026-04-15")
+    assert (r1["factory_code"], r2["factory_code"], r3["factory_code"]) == (a, b, None)
+    assert api.post("/api/report/register", m(order_text="x", factory_code="NO-SUCH-ORG"), op).code == (
+        "REPORT_REGISTER_FACTORY"
+    )
+    # 只填生产组织也算填了一列
+    only = ok(api.post("/api/report/register", m(factory_code=a), op))
+    ok(api.post(f"/api/report/register/{only['id']}/delete", {}, op))
+
+    def ids(**kv):
+        return [x["id"] for x in ok(api.get("/api/report/register" + q(keyword=tag, **kv), op))["items"]]
+
+    # 默认：最后修改的在前（r1 刚改过排第一；r2、r3 没改过、按创建时间，同一时刻按序号倒序）
+    sql.exec(
+        "UPDATE rpt_register SET created_at = created_at - INTERVAL 1 HOUR WHERE id IN (%s, %s)", r2["id"], r3["id"]
+    )
+    ok(
+        api.put(
+            f"/api/report/register/{r1['id']}",
+            m(order_text=r1["order_text"], year_no="2026", factory_code=a, due_text="2026-03-01", remark="改", ver=1),
+            op,
+        )
+    )
+    assert ids() == [r1["id"], r3["id"], r2["id"]]
+    # 年度
+    assert set(ids(year=2026)) == {r1["id"], r2["id"]}
+    assert ids(year=2025) == [r3["id"]]
+    # 生产组织：一个或多个（逗号分隔）；不传不限（含没填组织的行）
+    assert ids(factory=a) == [r1["id"]]
+    assert set(ids(factory=f"{a},{b}")) == {r1["id"], r2["id"]}
+    assert len(ids()) == 3
+    # 交期：只看日期格式的交期（「待定」不算），含两端
+    assert set(ids(due_from="2026-03-01", due_to="2026-04-15")) == {r1["id"], r3["id"]}
+    assert ids(due_from="2026-04-01") == [r3["id"]]
+    assert ids(due_to="2026-03-31") == [r1["id"]]
+    assert api.get("/api/report/register" + q(due_from="2026-05-01", due_to="2026-04-01"), op).code == "VALIDATION"
+    # 按生产组织排序（空值排最后）
+    assert ids(sort="factory_code", dir="asc")[-1] == r3["id"]
+    # 导出：生产组织写「名称（编码）」，可再导入（按编码 / 名称认）
+    tok = {"Authorization": f"Bearer {op}"}
+    sheet = xlsx_rows(api.client.get("/api/report/register/export" + q(keyword=tag, factory=a), headers=tok).content)
+    assert sheet[0][10] == "生产组织" and sheet[1][10] == f"组织{a}（{a}）"
+    # 下拉选项
+    o = ok(api.get("/api/report/register/options", op)).body
+    assert {2026, 2025} <= set(o["years"]) and o["years"] == sorted(o["years"], reverse=True)
+    assert {"code": a, "name": f"组织{a}", "enabled": True} in o["factories"]
+    # 改生产组织留痕；后退恢复原组织
+    ok(
+        api.put(
+            f"/api/report/register/{r2['id']}",
+            m(order_text=r2["order_text"], year_no="2026", factory_code=a, due_text="待定", ver=1),
+            op,
+        )
+    )
+    detail = sql.scalar(
+        "SELECT detail FROM sn_audit WHERE action = 'REPORT_REGISTER_UPDATE' AND request_no = %s", str(r2["id"])
+    )
+    assert f"生产组织：{b} → {a}" in detail
+    head = ok(api.get("/api/report/register/history/head", op)).body
+    ok(api.post("/api/report/register/undo", m(expect_id=head["undo"]["id"]), op))
+    assert _row(api, op, r2["id"])["factory_code"] == b
+
+
+def test_register_import_factory(w, api, sql):
+    """导入认「生产组织」列：编码、名称、「名称（编码）」都认；不认识的整个文件不导入。"""
+    a = _org(w)
+    tok = w.user(_emp(), "operator", _org(w))
+    tag = "IMPF-" + uid("")
+
+    def sheet(*rows):
+        wb = Workbook()
+        wb.active.append(["订单", "生产组织", "年度"])
+        for r in rows:
+            wb.active.append(list(r))
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    got = _upload(
+        api,
+        sheet(
+            (f"{tag}-1", a, 2026),
+            (f"{tag}-2", f"组织{a}", 2026),
+            (f"{tag}-3", f"组织{a}（{a}）", None),
+            (f"{tag}-4", "", 2026),
+        ),
+        tok,
+    )
+    assert got.json() == {"imported": 4}
+    rows = sql.all("SELECT order_text, factory_code FROM rpt_register WHERE order_text LIKE %s ORDER BY id", f"{tag}%")
+    assert [r["factory_code"] for r in rows] == [a, a, a, None]
+    bad = _upload(api, sheet((f"{tag}-5", a, 2026), (f"{tag}-6", "不存在的组织", 2026)), tok).json()
+    assert bad["code"] == "REPORT_REGISTER_IMPORT_FACTORY" and bad["params"]["row"] == 3
+    assert sql.count("SELECT COUNT(*) FROM rpt_register WHERE order_text = %s", f"{tag}-5") == 0

@@ -65,6 +65,8 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/register/{row_id}/delete", "register_delete"),
             # 登记表新增列、年度、排序（2026-12-08）：列设置
             ("/api/report/register/columns", "register_columns"),
+            # 下拉选项：年度、生产组织（2026-12-10）
+            ("/api/report/register/options", "register_options"),
             ("/api/report/register/columns", "register_col_create"),
             ("/api/report/register/columns/{col_id}", "register_col_update"),
             ("/api/report/register/columns/{col_id}/delete", "register_col_delete"),

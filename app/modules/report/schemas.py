@@ -11,6 +11,8 @@ class RegisterIn(In):
     order_text: str | None = None
     #: 年度：整数或空（收成文字，由业务层校验，非法时报 REPORT_REGISTER_YEAR）
     year_no: str | None = None
+    #: 生产组织编码（空 = 不填；须是已有的生产组织）
+    factory_code: str | None = None
     label_text: str | None = None
     line_text: str | None = None
     description: str | None = None
