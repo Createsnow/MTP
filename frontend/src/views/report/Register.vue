@@ -31,11 +31,11 @@
         <el-button type="primary" @click="load(1)">{{ t("common.search") }}</el-button>
         <el-button @click="reset">{{ t("common.reset") }}</el-button>
       </div>
-      <!-- 像 xlsx 一样：列宽固定、不压缩，超出时左右滑动；长内容换行完整显示；单击单元格直接修改 -->
+      <!-- 像 xlsx 一样：列宽固定、不压缩，超出时左右滑动（所有数据列都随表格滑动）；长内容换行完整显示；单击单元格直接修改 -->
       <div class="fill-body">
         <el-table v-loading="state.loading" :data="items" size="small" height="100%" border scrollbar-always-on class="reg-table" :empty-text="t('common.empty')"
           row-key="_key" :row-class-name="rowClass" @sort-change="onSort">
-          <el-table-column prop="id" :label="t('register.no')" width="72" align="left" fixed="left" sortable="custom">
+          <el-table-column prop="id" :label="t('register.no')" width="72" align="left" sortable="custom">
             <template #default="{ row }">
               <span v-if="row.id" class="num">{{ row.id }}</span>
               <el-tag v-else size="small" type="warning" disable-transitions>{{ t("register.draft") }}</el-tag>
@@ -334,9 +334,10 @@ const BUILTIN_I18N: Record<string, string> = {
   qc_ok_text: "register.qcOk", follow_text: "register.follow", remark: "register.remark",
 };
 /** 列宽固定（不随窗口压缩，合计超出时左右滑动）；内容超出列宽时换行完整显示。新增列 160。
- * 对齐（2026-12-10）：序号、文字居左，时间类（年度、交期 / 发品质 / 品质OK / 跟单、创建 / 修改时间）居中 */
+ * 对齐（2026-12-10）：序号、文字居左，时间类（年度、交期 / 发品质 / 品质OK / 跟单、创建 / 修改时间）居中。
+ * 序号、订单不固定（2026-12-10）：和其他列一样随表格左右滑动；只有「操作」列固定在右侧 */
 const BUILTIN_PROPS: Record<string, Record<string, unknown>> = {
-  order_text: { width: 240, fixed: "left" }, label_text: { width: 200 }, line_text: { width: 130 }, description: { width: 200 },
+  order_text: { width: 240 }, label_text: { width: 200 }, line_text: { width: 130 }, description: { width: 200 },
   due_text: { width: 116, align: "center" }, qc_sent_text: { width: 116, align: "center" }, qc_ok_text: { width: 116, align: "center" },
   follow_text: { width: 116, align: "center" }, year_no: { width: 90, align: "center" }, factory_code: { width: 190 }, remark: { width: 220 },
 };
