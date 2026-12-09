@@ -4,7 +4,7 @@
   · 生成：成功的生成任务（sn_gen_job.status = SUCCESS）计划里各物料行的枚数，按生成时间（created_at）落在时段内；
     生产组织取计划物料行的组织（早先的计划没有时取已出号单据台账）。是生成的历史记录，之后删号、转单、转组织不回改。
   · 导入：没整单删除的 SN 导入（sn_import_item.deleted_at IS NULL），按导入时间落在时段内，组织取导入时的生产组织。
-- 时段按账户显示时区：本周（周一起）/ 本月（默认）/ 本年。
+- 时段按账户显示时区：今日 / 本周（周一起）/ 本月（默认）/ 本年。
 - 全局可看（2026-12-09 确认）：所有页面账户都看全部生产组织的排行，不按授权组织过滤；只有汇总枚数，不含 SN 明细。
 - 只读 sn_gen_job、sn_import_item、sn_bill_ledger、sn_factory，不读号池，不改任何数据，与 MES 接口无关。
 """
@@ -19,7 +19,7 @@ from app.core.security import CurrentUser
 from app.db.session import db
 from app.modules.org.services import factories
 
-PERIODS = ("week", "month", "year")
+PERIODS = ("today", "week", "month", "year")
 #: PI 排行列出的条数
 PI_TOP = 10
 
@@ -38,6 +38,8 @@ def period_start(period: str, tz_offset_min: int, now: datetime | None = None) -
         raise biz(ErrorCode.VALIDATION, detail="period")
     day = util.local_day_start(tz_offset_min, now)
     local = day + timedelta(minutes=tz_offset_min)
+    if period == "today":
+        return day
     if period == "week":
         local -= timedelta(days=local.weekday())
     elif period == "month":

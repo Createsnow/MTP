@@ -1,7 +1,7 @@
 """首页 SN 生成排行榜（2026-12-09）：按生产组织排 SN 生成数，PI 生成数 Top 10。
 
 - 口径：成功的生成任务按计划物料行的组织计枚数（按生成时间），加没删除的 SN 导入；失败、取消的任务不算。
-- 时段按账户时区：本周 / 本月（默认）/ 本年；全局可看：所有页面账户都看全部生产组织，不按授权组织过滤。
+- 时段按账户时区：今日 / 本周 / 本月（默认）/ 本年；全局可看：所有页面账户都看全部生产组织，不按授权组织过滤。
 - 只读，不改号与交付。
 """
 
@@ -17,11 +17,13 @@ from app.modules.dashboard.services.rank import period_start
 
 def test_period_start_in_account_tz():
     now = datetime(2026, 12, 9, 10, 0, 0)  # UTC；UTC+8 为 12-09 18:00（周三）
+    assert period_start("today", 480, now) == datetime(2026, 12, 8, 16, 0)
     assert period_start("week", 480, now) == datetime(2026, 12, 6, 16, 0)  # 周一 12-07 0 点
     assert period_start("month", 480, now) == datetime(2026, 11, 30, 16, 0)
     assert period_start("year", 480, now) == datetime(2025, 12, 31, 16, 0)
     # UTC+7：越南组织
     assert period_start("month", 420, now) == datetime(2026, 11, 30, 17, 0)
+    assert period_start("today", 420, now) == datetime(2026, 12, 8, 17, 0)
 
 
 def _row(rows: list[dict], key: str, val: str) -> dict | None:
@@ -93,9 +95,9 @@ def test_rank_by_org_and_pi_visible_to_all(w, api, sql):
             util.now(),
             deleted,
         )
-    ob = _row(ok(api.get("/api/dashboard/rank" + q(period="week"), op))["orgs"], "factory_code", b)
+    ob = _row(ok(api.get("/api/dashboard/rank" + q(period="today"), op))["orgs"], "factory_code", b)
     assert ob["qty"] == 42 and ob["jobs"] == 1
 
-    # 只有本周、本月、本年
-    for bad in ("today", "all", "x"):
+    # 只有今日、本周、本月、本年
+    for bad in ("all", "x"):
         assert api.get("/api/dashboard/rank" + q(period=bad), w.admin).code == "VALIDATION"

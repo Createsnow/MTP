@@ -86,7 +86,7 @@ import { useTime } from "@/composables/useTime";
 import { tzLabel } from "@/utils/time";
 import HelpTip from "@/components/HelpTip.vue";
 
-const PERIODS = ["week", "month", "year"] as const;
+const PERIODS = ["today", "week", "month", "year"] as const;
 const TOP = 10;
 /** 选过的时段记在本机，下次打开首页沿用；默认本月 */
 const KEY = "sn.dashboard.rankPeriod";
