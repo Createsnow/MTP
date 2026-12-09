@@ -148,7 +148,7 @@ def register_release(body: ReleaseIn, cu: UserDep) -> dict:
 # ---------------------------------------------------------------- 行
 
 
-@router.post("", summary="新增一行：订单必填；记创建人、创建时间")
+@router.post("", summary="新增一行：至少填一列（不要求订单）；记创建人、创建时间")
 def register_create(body: RegisterIn, cu: UserDep) -> dict:
     return register.create(cu, body.model_dump())
 
@@ -156,7 +156,8 @@ def register_create(body: RegisterIn, cu: UserDep) -> dict:
 @router.post(
     "/import",
     summary="导入：请求体为 xlsx（application/octet-stream），file_name 为文件名；按列名认列（订单、打标贴日期、"
-    "线别/楼层、描述、交期、发品质、品质OK、跟单、备注、年度及新增列），订单为空的行跳过，全部追加，整个文件一个事务",
+    "线别/楼层、描述、交期、发品质、品质OK、跟单、备注、年度及新增列），认出哪些列导哪些列（不要求有订单列），"
+    "认出的列全空的行跳过，全部追加，整个文件一个事务",
 )
 async def register_import(request: Request, cu: UserDep, file_name: str | None = None) -> dict:
     n = request.headers.get("content-length")

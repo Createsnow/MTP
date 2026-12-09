@@ -53,8 +53,11 @@ def test_register_any_account_any_org_with_trace(w, api, sql):
     # 没改内容：不算修改
     same = ok(api.put(f"/api/report/register/{row['id']}", m(order_text=order, line_text="B1", ver=2), op_a))
     assert same["ver"] == 2
-    # 订单必填、超长
-    assert api.post("/api/report/register", m(order_text=" "), op_a).code == "REPORT_REGISTER_ORDER_REQUIRED"
+    # 至少填一列（不要求订单）；超长
+    assert api.post("/api/report/register", m(order_text=" "), op_a).code == "REPORT_REGISTER_EMPTY"
+    no_order = ok(api.post("/api/report/register", m(order_text="", line_text="只有线别"), op_a))
+    assert no_order["order_text"] == "" and no_order["line_text"] == "只有线别"
+    ok(api.post(f"/api/report/register/{no_order['id']}/delete", {}, op_a))
     assert api.post("/api/report/register", m(order_text="x", due_text="9" * 65), op_a).code == (
         "REPORT_REGISTER_TOO_LONG"
     )
@@ -117,7 +120,8 @@ def _manual_sheet(order: str) -> bytes:
         ]
     )
     ws.append([2, f"{order}-2", 6130204, "待定", None, "取消", None, None, "取消", None])
-    ws.append([3, None, "订单为空的行跳过", None, None, None, None, None, None, None])
+    ws.append([3, None, f"{order}-订单为空也导入", None, None, None, None, None, None, None])
+    ws.append([4, None, None, None, None, None, None, None, None, None])  # 认出的列全空（只有序号）：跳过
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -138,8 +142,11 @@ def test_register_import_manual_sheet_and_export_roundtrip(w, api, sql):
     order = "IMP-" + uid("")
     r = _upload(api, _manual_sheet(order), aud)
     assert r.status_code == 200, r.text
-    assert r.json() == {"imported": 2}
+    assert r.json() == {"imported": 3}
     rows = ok(api.get("/api/report/register" + q(keyword=order), aud))["items"]
+    blank = [x for x in rows if x["label_text"] == f"{order}-订单为空也导入"]
+    assert len(blank) == 1 and blank[0]["order_text"] == ""
+    ok(api.post(f"/api/report/register/{blank[0]['id']}/delete", {}, aud))
     by = {x["order_text"]: x for x in rows}
     first, second = by[f"{order}-1"], by[f"{order}-2"]
     # 日期单元格与 Excel 日期序号都写成 yyyy-MM-dd；文字原样；非日期列的数字不带 .0
@@ -156,7 +163,7 @@ def test_register_import_manual_sheet_and_export_roundtrip(w, api, sql):
         "取消",
         "取消",
     )
-    assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_REGISTER_IMPORT' AND qty = 2") >= 1
+    assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_REGISTER_IMPORT' AND qty = 3") >= 1
 
     # 导出：列与导入认的列名相同，可再导入
     p = q(keyword=order)
@@ -187,7 +194,7 @@ def test_register_import_rejects_bad_files(w, api):
     tok = w.user(_emp(), "operator", _org(w))
     assert _upload(api, b"not a zip", tok).json()["code"] == "IMPORT_FILE_INVALID"
     wb = Workbook()
-    wb.active.append(["没有订单列", "x"])
+    wb.active.append(["不认识的列", "x"])
     wb.active.append(["a", "b"])
     buf = io.BytesIO()
     wb.save(buf)
@@ -199,6 +206,33 @@ def test_register_import_rejects_bad_files(w, api):
     wb.save(buf)
     bad = _upload(api, buf.getvalue(), tok).json()
     assert bad["code"] == "REPORT_REGISTER_IMPORT_TOO_LONG" and bad["params"]["row"] == 2
+
+
+def test_register_import_any_known_columns(w, api, sql):
+    """没有订单列也能导入：认出哪些列就导入哪些列；表头取前 10 行里认出列名最多的一行；认出的列全空的行跳过。"""
+    tok = w.user(_emp(), "operator", _org(w))
+    tag = "NOORD-" + uid("")
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["登记表（标题行）"])
+    ws.append(["备注"])  # 只认出 1 列，不如下一行多
+    ws.append(["线别", "不认识", "交期", "年度"])
+    ws.append([f"{tag}-L1", "x", "2026-03-01", 2025])
+    ws.append([None, "只有不认识的列有值", None, None])  # 认出的列全空：跳过
+    ws.append([None, None, None, "2024年"])  # 只有年度也算
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert _upload(api, buf.getvalue(), tok).json() == {"imported": 2}
+    rows = sql.all("SELECT * FROM rpt_register ORDER BY id DESC LIMIT 2")[::-1]
+    assert [(r["order_text"], r["line_text"], r["due_text"], r["year_no"]) for r in rows] == [
+        ("", f"{tag}-L1", "2026-03-01", 2025),
+        ("", "", "", 2024),
+    ]
+    assert rows[0]["remark"] == ""
+    # 导入的行没有订单也能再改
+    rid = rows[0]["id"]
+    upd = ok(api.put(f"/api/report/register/{rid}", m(order_text="", line_text=f"{tag}-L2", ver=rows[0]["ver"]), tok))
+    assert upd["line_text"] == f"{tag}-L2"
 
 
 def test_register_year_and_sort(w, api, sql):

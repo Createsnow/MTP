@@ -289,9 +289,12 @@ class ErrorCode(Enum):
     # ---------- 报表管理 · 登记表 ----------
     REPORT_REGISTER_NOT_FOUND = (404, "登记记录不存在（可能已被删除），请刷新")
     REPORT_REGISTER_CHANGED = (409, "这条登记记录已被其他人修改，请刷新后再改")
-    REPORT_REGISTER_ORDER_REQUIRED = (400, "订单必填")
+    REPORT_REGISTER_EMPTY = (400, "至少填写一列")
     REPORT_REGISTER_TOO_LONG = (400, "{field}不超过 {max} 字")
-    REPORT_REGISTER_HEADER = (400, "导入文件前 10 行里没有找到带「订单」列的表头")
+    REPORT_REGISTER_HEADER = (
+        400,
+        "导入文件前 10 行里没有找到认识的列名（订单、年度、打标贴日期等登记表的列名，或「列设置」里新增的列名）",
+    )
     REPORT_REGISTER_IMPORT_TOO_LONG = (400, "第 {row} 行的{field}超过 {max} 字，整个文件未导入")
     REPORT_REGISTER_YEAR = (400, "年度须为 {min}～{max} 的整数（可不填）")
     REPORT_REGISTER_IMPORT_YEAR = (400, "第 {row} 行的年度「{value}」不是 {min}～{max} 的整数，整个文件未导入")

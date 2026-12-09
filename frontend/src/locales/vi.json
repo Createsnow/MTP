@@ -1240,7 +1240,7 @@
     "deleted": "Đã xóa",
     "importTitle": "Nhập sổ đăng ký",
     "importDrop": "Kéo thả tệp xlsx vào đây hoặc bấm để chọn",
-    "importHelp": "Đọc trang tính đầu tiên; nhận cột theo tên: 订单 (bắt buộc), 年度 (hoặc 年份), 打标贴日期, 线别/楼层, 描述, 交期, 发品质, 品质OK, 跟单, 备注 (cột cuối “（注：…” của sổ thủ công gốc được đọc là ghi chú) và các cột thêm trong Thiết lập cột, thứ tự tùy ý; cột khác bỏ qua; dòng không có đơn hàng bị bỏ qua. Mọi dòng được thêm mới (nhập hai lần sẽ trùng), người tạo là bạn. Tệp xuất từ trang này có thể nhập lại nguyên trạng.",
+    "importHelp": "Đọc trang tính đầu tiên; nhận cột theo tên, nhận được cột nào thì nhập cột đó (không bắt buộc có cột đơn hàng; cột không có để trống): 订单, 年度 (hoặc 年份), 打标贴日期, 线别/楼层, 描述, 交期, 发品质, 品质OK, 跟单, 备注 (cột cuối “（注：…” của sổ thủ công gốc được đọc là ghi chú) và các cột thêm trong Thiết lập cột, thứ tự tùy ý; cột khác bỏ qua. Dòng tiêu đề được tìm trong 10 dòng đầu (dòng nhận được nhiều tên cột nhất); dòng mà các cột nhận được đều trống bị bỏ qua. Mọi dòng được thêm mới (nhập hai lần sẽ trùng), người tạo là bạn. Tệp xuất từ trang này có thể nhập lại nguyên trạng.",
     "importRun": "Nhập",
     "imported": "Đã nhập {n} dòng",
     "never": "Chưa sửa",

@@ -213,9 +213,9 @@ E = {
 # ---------- 报表管理 · 登记表 ----------
 "REPORT_REGISTER_NOT_FOUND": ("Register entry not found (it may have been deleted); please refresh", "Không tìm thấy dòng đăng ký (có thể đã bị xóa), vui lòng làm mới"),
 "REPORT_REGISTER_CHANGED": ("Someone else has changed this register entry; please refresh and edit again", "Dòng đăng ký này đã được người khác sửa, vui lòng làm mới rồi sửa lại"),
-"REPORT_REGISTER_ORDER_REQUIRED": ("Order is required", "Bắt buộc nhập đơn hàng"),
+"REPORT_REGISTER_EMPTY": ("Fill in at least one column", "Hãy nhập ít nhất một cột"),
 "REPORT_REGISTER_TOO_LONG": ("{field} must be at most {max} characters", "{field} tối đa {max} ký tự"),
-"REPORT_REGISTER_HEADER": ("No header row with an “订单” (Order) column was found in the first 10 rows", "Không tìm thấy dòng tiêu đề có cột “订单” (Đơn hàng) trong 10 dòng đầu"),
+"REPORT_REGISTER_HEADER": ("No known column names were found in the first 10 rows (register column names such as 订单 (Order), 年度 (Year), 打标贴日期 (Label date), or names of columns added in Column settings)", "Không tìm thấy tên cột nào được nhận dạng trong 10 dòng đầu (tên cột của sổ như 订单 (Đơn hàng), 年度 (Năm), 打标贴日期 (Ngày dán nhãn) hoặc tên cột đã thêm trong Thiết lập cột)"),
 "REPORT_REGISTER_IMPORT_TOO_LONG": ("Row {row}: {field} exceeds {max} characters; nothing was imported", "Dòng {row}: {field} vượt quá {max} ký tự; không nhập dòng nào"),
 "REPORT_REGISTER_YEAR": ("Year must be an integer from {min} to {max} (or left empty)", "Năm phải là số nguyên từ {min} đến {max} (có thể để trống)"),
 "REPORT_REGISTER_IMPORT_YEAR": ("Row {row}: year “{value}” is not an integer from {min} to {max}; nothing was imported", "Dòng {row}: năm “{value}” không phải số nguyên từ {min} đến {max}; không nhập dòng nào"),

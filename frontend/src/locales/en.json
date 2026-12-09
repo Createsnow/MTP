@@ -1240,7 +1240,7 @@
     "deleted": "Deleted",
     "importTitle": "Import register",
     "importDrop": "Drop an xlsx here or click to choose a file",
-    "importHelp": "Reads the first sheet; columns are matched by name: 订单 (required), 年度 (or 年份), 打标贴日期, 线别/楼层, 描述, 交期, 发品质, 品质OK, 跟单, 备注 (the last column “（注：…” of the original manual sheet is read as remark) and the columns added under Columns, in any order; other columns are ignored; rows without an order are skipped. All rows are appended (importing twice duplicates them) with you as creator. Files exported from this page can be imported as is.",
+    "importHelp": "Reads the first sheet; columns are matched by name and whichever are recognized are imported (an order column is not required; missing columns stay empty): 订单, 年度 (or 年份), 打标贴日期, 线别/楼层, 描述, 交期, 发品质, 品质OK, 跟单, 备注 (the last column “（注：…” of the original manual sheet is read as remark) and the columns added under Columns, in any order; other columns are ignored. The header is looked for in the first 10 rows (the row with the most recognized names); rows whose recognized columns are all empty are skipped. All rows are appended (importing twice duplicates them) with you as creator. Files exported from this page can be imported as is.",
     "importRun": "Import",
     "imported": "Imported {n} rows",
     "never": "Not changed",

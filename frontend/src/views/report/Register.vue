@@ -64,7 +64,7 @@
     <!-- 新增 / 修改 -->
     <el-dialog v-model="dlg.visible" :title="dlg.row ? t('register.editTitle') : t('register.createTitle')" width="760px" :close-on-click-modal="false" destroy-on-close>
       <el-form label-position="top" class="reg-form" @submit.prevent>
-        <el-form-item :label="t('register.order')" required class="span2">
+        <el-form-item :label="t('register.order')" class="span2">
           <el-input v-model="form.order_text" type="textarea" :autosize="{ minRows: 1, maxRows: 3 }" maxlength="500" />
         </el-form-item>
         <el-form-item :label="t('register.year')">
@@ -102,7 +102,7 @@
       </div>
       <template #footer>
         <el-button @click="dlg.visible = false">{{ t("common.cancel") }}</el-button>
-        <el-button type="primary" :loading="dlg.saving" :disabled="!form.order_text.trim()" @click="save">{{ t("common.save") }}</el-button>
+        <el-button type="primary" :loading="dlg.saving" :disabled="!hasValue" @click="save">{{ t("common.save") }}</el-button>
       </template>
     </el-dialog>
 
@@ -412,6 +412,10 @@ const year = ref<string>("");
 /** 新增列的值 */
 const ext = reactive<Record<string, string>>({});
 const dlg = reactive<{ visible: boolean; saving: boolean; row: Row | null }>({ visible: false, saving: false, row: null });
+/** 至少填一列才能保存（不要求订单；新增时年度默认当年，不算） */
+const hasValue = computed(
+  () => TEXT_KEYS.some((k) => form[k].trim()) || customCols.value.some((c) => (ext[c.key] || "").trim()) || (!!dlg.row && !!year.value),
+);
 
 function openEdit(row: Row | null) {
   dlg.row = row;

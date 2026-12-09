@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import re
 import zipfile
@@ -676,16 +677,20 @@ class Values:
         return json.dumps(self.ext, ensure_ascii=False, sort_keys=True) if self.ext else None
 
 
+def _titled(order: str, fmt: str = "：{}") -> str:
+    """提交说明里带上订单（订单可空，空时不带）。"""
+    return fmt.format(order) if order else ""
+
+
 def _values(body: dict, cols: list[dict]) -> Values:
-    """各文字列去首尾空白；订单必填；超长拒绝；年度可空；新增列只收现有的列（已删除的列忽略）。"""
+    """各文字列去首尾空白；超长拒绝；年度可空；新增列只收现有的列（已删除的列忽略）；
+    至少有一列有值（不要求订单：导入可以只有部分列，导入的行也要能再改）。"""
     out: dict[str, str] = {}
     for k, (label, n) in FIELDS.items():
         v = util.trim(body.get(k) if isinstance(body.get(k), str) else None)
         if len(v) > n:
             raise biz(ErrorCode.REPORT_REGISTER_TOO_LONG, field=label, max=n)
         out[k] = v
-    if not out["order_text"]:
-        raise biz(ErrorCode.REPORT_REGISTER_ORDER_REQUIRED)
     try:
         year = parse_year(body.get(YEAR_KEY))
     except ValueError:
@@ -699,6 +704,8 @@ def _values(body: dict, cols: list[dict]) -> Values:
             raise biz(ErrorCode.REPORT_REGISTER_TOO_LONG, field=c["label"], max=EXT_MAX)
         if v:
             ext[c["key"]] = v
+    if not any(out.values()) and year is None and not ext:
+        raise biz(ErrorCode.REPORT_REGISTER_EMPTY)
     return Values(out, year, ext)
 
 
@@ -747,7 +754,11 @@ def create(cu: CurrentUser, body: dict) -> dict:
         new_id = db.insert(INSERT_SQL, *_insert_args(v), cu.emp_no, util.cut(cu.name or "", 64), util.now())
         row = _must(new_id)
         record(
-            cu, "ROW_CREATE", f"新增 #{new_id}：{v.text['order_text']}", [("row", new_id, None, row_snap(row))], new_id
+            cu,
+            "ROW_CREATE",
+            f"新增 #{new_id}{_titled(v.text['order_text'])}",
+            [("row", new_id, None, row_snap(row))],
+            new_id,
         )
         audit.record(
             cu,
@@ -786,7 +797,7 @@ def update(cu: CurrentUser, row_id: int, body: dict) -> dict:
             record(
                 cu,
                 "ROW_UPDATE",
-                f"修改 #{row_id}（{old['order_text']}）：{info}",
+                f"修改 #{row_id}{_titled(old['order_text'], '（{}）')}：{info}",
                 [("row", row_id, row_snap(old), row_snap(_must(row_id)))],
                 row_id,
             )
@@ -799,7 +810,13 @@ def delete(cu: CurrentUser, row_id: int) -> dict:
         old = _must(row_id, lock=True)
         cols = layout()
         db.exec("DELETE FROM rpt_register WHERE id = %s", row_id)
-        record(cu, "ROW_DELETE", f"删除 #{row_id}：{old['order_text']}", [("row", row_id, row_snap(old), None)], row_id)
+        record(
+            cu,
+            "ROW_DELETE",
+            f"删除 #{row_id}{_titled(old['order_text'])}",
+            [("row", row_id, row_snap(old), None)],
+            row_id,
+        )
         audit.record(
             cu,
             audit.entry(audit.REPORT_REGISTER_DELETE)
@@ -830,8 +847,8 @@ def _header_key(v: object) -> str:
     return re.sub(r"[\s*＊]", "", str(v)) if v is not None else ""
 
 
-def _header(cells: list, custom: dict[str, str] | None = None) -> dict[str, int] | None:
-    """表头行：认出的列（字段 → 列下标）；没有「订单」列返回 None（不是表头行）。
+def _header(cells: list, custom: dict[str, str] | None = None) -> dict[str, int]:
+    """一行里认出的列名（字段 → 列下标，同一字段取最左边的一列）；一列都不认识返回空。
     custom：新增列，规范化的列名（_norm）→ c<id>。"""
     at: dict[str, int] = {}
     custom = custom or {}
@@ -844,7 +861,7 @@ def _header(cells: list, custom: dict[str, str] | None = None) -> dict[str, int]
             field = "remark"
         if field is not None and field not in at:
             at[field] = i
-    return at if "order_text" in at else None
+    return at
 
 
 def cell_text(v: object, as_date: bool) -> str:
@@ -865,7 +882,8 @@ def cell_text(v: object, as_date: bool) -> str:
 
 
 def read_rows(content: bytes, cols: list[dict] | None = None) -> list[Values]:
-    """读第一张表：前 HEADER_SCAN_ROWS 行里找带「订单」的表头行，其后逐行读；订单为空的行跳过。
+    """读第一张表：前 HEADER_SCAN_ROWS 行里认出列名最多的一行是表头（认出一列即可，不要求有「订单」；
+    一样多取靠上的），其后逐行读，只读认出的列；认出的列全为空的行跳过。
     cols：当前的列（layout()），新增列按列名认。"""
     custom_cols = _custom(cols or [])
     custom = {_norm(c["label"]): c["key"] for c in custom_cols}
@@ -884,19 +902,23 @@ def read_rows(content: bytes, cols: list[dict] | None = None) -> list[Values]:
         if ws is None:
             raise biz(ErrorCode.IMPORT_EMPTY)
         ws.reset_dimensions()
-        at: dict[str, int] | None = None
+        it = enumerate(ws.iter_rows(values_only=True), start=1)
+        head: list[tuple[int, list]] = []
+        for no, values in it:
+            head.append((no, list(values or ())))
+            if no >= HEADER_SCAN_ROWS:
+                break
+        best = max(head, key=lambda x: (len(_header(x[1], custom)), -x[0]), default=None)
+        at = _header(best[1], custom) if best else {}
+        if not at:
+            raise biz(ErrorCode.REPORT_REGISTER_HEADER)
+        rest = [x for x in head if x[0] > best[0]] if best else []
+        width = max(at.values()) + 1
         out: list[Values] = []
-        for no, values in enumerate(ws.iter_rows(values_only=True), start=1):
-            cells = list(values or ())
-            if at is None:
-                at = _header(cells, custom)
-                if at is None and no >= HEADER_SCAN_ROWS:
-                    raise biz(ErrorCode.REPORT_REGISTER_HEADER)
-                continue
-            if at:
-                cells += [None] * (max(at.values()) + 1 - len(cells))
+        for no, cells in itertools.chain(rest, ((n, list(v or ())) for n, v in it)):
+            cells += [None] * (width - len(cells))
             row = {k: cell_text(cells[i], k in DATE_FIELDS) for k, i in at.items() if k != YEAR_KEY}
-            if not row.get("order_text"):
+            if not any(row.values()) and (YEAR_KEY not in at or not cell_text(cells[at[YEAR_KEY]], False)):
                 continue
             for k, (label, n) in FIELDS.items():
                 if len(row.get(k, "")) > n:
@@ -924,8 +946,6 @@ def read_rows(content: bytes, cols: list[dict] | None = None) -> list[Values]:
             out.append(Values({k: row.get(k, "") for k in FIELDS}, year, ext))
             if len(out) > MAX_ROWS:
                 raise biz(ErrorCode.IMPORT_TOO_MANY, max=MAX_ROWS, rows=f"{MAX_ROWS}+")
-        if at is None:
-            raise biz(ErrorCode.REPORT_REGISTER_HEADER)
         if not out:
             raise biz(ErrorCode.IMPORT_EMPTY)
         return out
