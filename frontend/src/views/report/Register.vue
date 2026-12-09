@@ -35,7 +35,7 @@
       <div class="fill-body">
         <el-table v-loading="state.loading" :data="items" size="small" height="100%" border scrollbar-always-on class="reg-table" :empty-text="t('common.empty')"
           row-key="_key" :row-class-name="rowClass" @sort-change="onSort">
-          <el-table-column prop="id" :label="t('register.no')" width="72" align="right" fixed="left" sortable="custom">
+          <el-table-column prop="id" :label="t('register.no')" width="72" align="left" fixed="left" sortable="custom">
             <template #default="{ row }">
               <span v-if="row.id" class="num">{{ row.id }}</span>
               <el-tag v-else size="small" type="warning" disable-transitions>{{ t("register.draft") }}</el-tag>
@@ -67,13 +67,13 @@
           <el-table-column :label="t('register.createdBy')" width="120">
             <template #default="{ row }">{{ row.id ? who(row.created_by, row.created_name) : "" }}</template>
           </el-table-column>
-          <el-table-column prop="created_at" :label="t('register.createdAt')" width="160" sortable="custom">
+          <el-table-column prop="created_at" :label="t('register.createdAt')" width="160" align="center" sortable="custom">
             <template #default="{ row }"><span class="num">{{ row.created_at ? fmt(row.created_at) : "" }}</span></template>
           </el-table-column>
           <el-table-column :label="t('register.updatedBy')" width="120">
             <template #default="{ row }">{{ row.updated_by ? who(row.updated_by, row.updated_name) : "—" }}</template>
           </el-table-column>
-          <el-table-column prop="updated_at" :label="t('register.updatedAt')" width="160" sortable="custom">
+          <el-table-column prop="updated_at" :label="t('register.updatedAt')" width="160" align="center" sortable="custom">
             <template #default="{ row }"><span class="num">{{ row.updated_at ? fmt(row.updated_at) : "—" }}</span></template>
           </el-table-column>
           <el-table-column :label="t('common.actions')" width="110" fixed="right">
@@ -104,7 +104,7 @@
         </el-button>
       </div>
       <el-table :data="cols" size="small" border max-height="420" row-key="key">
-        <el-table-column type="index" :label="t('register.colOrder')" width="64" align="right" />
+        <el-table-column type="index" :label="t('register.colOrder')" width="64" align="left" />
         <el-table-column :label="t('register.colLabel')" min-width="200">
           <template #default="{ row }">{{ colLabel(row) }}</template>
         </el-table-column>
@@ -154,7 +154,7 @@
             <el-button type="primary" size="small" @click="openRelease"><el-icon><Flag /></el-icon><span>{{ t("register.release") }}</span></el-button>
           </div>
           <el-table v-loading="hist.loading" :data="hist.items" size="small" border max-height="440" row-key="id" :empty-text="t('common.empty')">
-            <el-table-column :label="t('register.commitNo')" width="88" align="right">
+            <el-table-column :label="t('register.commitNo')" width="88" align="left">
               <template #default="{ row }">
                 <span class="num">#{{ row.id }}</span>
                 <div v-for="n in row.releases" :key="n"><el-tag size="small" type="warning" disable-transitions>{{ n }}</el-tag></div>
@@ -173,7 +173,7 @@
             <el-table-column :label="t('register.commitBy')" width="140" show-overflow-tooltip>
               <template #default="{ row }">{{ who(row.created_by, row.created_name) }}</template>
             </el-table-column>
-            <el-table-column :label="t('register.commitAt')" width="170">
+            <el-table-column :label="t('register.commitAt')" width="170" align="center">
               <template #default="{ row }"><span class="num nowrap">{{ fmt(row.created_at) }}</span></template>
             </el-table-column>
             <el-table-column :label="t('common.actions')" width="190" fixed="right">
@@ -197,13 +197,13 @@
           <el-table v-loading="hist.loading" :data="hist.releases" size="small" border max-height="440" row-key="id" :empty-text="t('common.empty')">
             <el-table-column prop="name" :label="t('register.releaseName')" min-width="180" show-overflow-tooltip />
             <el-table-column prop="note" :label="t('register.releaseNote')" min-width="200" show-overflow-tooltip />
-            <el-table-column :label="t('register.releaseAt')" width="100" align="right">
+            <el-table-column :label="t('register.releaseAt')" width="100" align="left">
               <template #default="{ row }"><span class="num">#{{ row.commit_id }}</span></template>
             </el-table-column>
             <el-table-column :label="t('register.commitBy')" width="140" show-overflow-tooltip>
               <template #default="{ row }">{{ who(row.created_by, row.created_name) }}</template>
             </el-table-column>
-            <el-table-column :label="t('register.commitAt')" width="170">
+            <el-table-column :label="t('register.commitAt')" width="170" align="center">
               <template #default="{ row }"><span class="num nowrap">{{ fmt(row.created_at) }}</span></template>
             </el-table-column>
             <el-table-column :label="t('common.actions')" width="110" fixed="right">
@@ -252,7 +252,7 @@
     <el-dialog v-model="rh.visible" :title="t('register.rowHistoryTitle', { id: rh.rowId })" width="900px" append-to-body destroy-on-close>
       <p v-if="!rh.loading && !rh.items.length" class="muted help top">{{ t("register.rowHistoryEmpty") }}</p>
       <el-table v-loading="rh.loading" :data="rh.items" size="small" border max-height="480" row-key="id" :empty-text="t('common.empty')">
-        <el-table-column :label="t('register.commitNo')" width="80" align="right">
+        <el-table-column :label="t('register.commitNo')" width="80" align="left">
           <template #default="{ row }"><span class="num">#{{ row.commit_id }}</span></template>
         </el-table-column>
         <el-table-column :label="t('register.commitKind')" width="96">
@@ -266,7 +266,7 @@
         <el-table-column :label="t('register.commitBy')" width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ who(row.commit.created_by, row.commit.created_name) }}</template>
         </el-table-column>
-        <el-table-column :label="t('register.commitAt')" width="170">
+        <el-table-column :label="t('register.commitAt')" width="170" align="center">
           <template #default="{ row }"><span class="num nowrap">{{ fmt(row.commit.created_at) }}</span></template>
         </el-table-column>
         <el-table-column :label="t('common.actions')" width="120" fixed="right">
@@ -333,11 +333,12 @@ const BUILTIN_I18N: Record<string, string> = {
   description: "register.description", due_text: "register.due", qc_sent_text: "register.qcSent",
   qc_ok_text: "register.qcOk", follow_text: "register.follow", remark: "register.remark",
 };
-/** 列宽固定（不随窗口压缩，合计超出时左右滑动）；内容超出列宽时换行完整显示。新增列 160 */
+/** 列宽固定（不随窗口压缩，合计超出时左右滑动）；内容超出列宽时换行完整显示。新增列 160。
+ * 对齐（2026-12-10）：序号、文字居左，时间类（年度、交期 / 发品质 / 品质OK / 跟单、创建 / 修改时间）居中 */
 const BUILTIN_PROPS: Record<string, Record<string, unknown>> = {
   order_text: { width: 240, fixed: "left" }, label_text: { width: 200 }, line_text: { width: 130 }, description: { width: 200 },
-  due_text: { width: 116 }, qc_sent_text: { width: 116 }, qc_ok_text: { width: 116 }, follow_text: { width: 116 },
-  year_no: { width: 90, align: "right" }, factory_code: { width: 190 }, remark: { width: 220 },
+  due_text: { width: 116, align: "center" }, qc_sent_text: { width: 116, align: "center" }, qc_ok_text: { width: 116, align: "center" },
+  follow_text: { width: 116, align: "center" }, year_no: { width: 90, align: "center" }, factory_code: { width: 190 }, remark: { width: 220 },
 };
 type Factory = { code: string; name: string; enabled: boolean };
 
