@@ -448,6 +448,32 @@
       "FAILED": "Thất bại",
       "CANCELED": "Đã hủy",
       "REVOKED": "Đã thu hồi"
+    },
+    "rank": {
+      "title": "Bảng xếp hạng tạo SN",
+      "help": "Xếp hạng tổ chức sản xuất theo số SN đã tạo; bên phải là Top 10 PI. Bấm một tổ chức để chỉ xem PI của tổ chức đó.\nCùng cách tính với Tổng đã tạo trên trang này: số SN tạo thành công tại hệ thống (theo thời gian tạo) cộng SN nhập (theo thời gian nhập, không tính phiếu nhập đã xóa); xóa số, chuyển chứng từ, chuyển tổ chức sau đó không làm thay đổi.\nSố lần tạo = số tác vụ tạo thành công (nhập không tính là lần tạo); tổ chức là tổ chức sản xuất của lệnh lúc tạo.\nKhoảng thời gian (tuần bắt đầu từ thứ Hai) theo múi giờ của trang; liệt kê mọi tổ chức sản xuất, không chỉ tổ chức được ủy quyền.",
+      "period": {
+        "week": "Tuần này",
+        "month": "Tháng này",
+        "year": "Năm nay"
+      },
+      "since": "Từ {time} ({tz})",
+      "sumQty": "Số SN đã tạo",
+      "sumPis": "Số PI",
+      "sumJobs": "Số lần tạo",
+      "sumOrgs": "Số tổ chức sản xuất",
+      "byOrg": "Xếp hạng tổ chức sản xuất",
+      "orgHint": "Bấm tổ chức để xem PI",
+      "orgMeta": "{pis} PI · {jobs} lần tạo · {share}%",
+      "lastAt": "gần nhất {time}",
+      "byPi": "Top {n} PI",
+      "allOrgs": "Tất cả tổ chức",
+      "showAll": "Xem tất cả tổ chức",
+      "no": "Hạng",
+      "qty": "Đã tạo",
+      "last": "Tạo gần nhất",
+      "piMore": "Có {n} PI trong khoảng này; hiển thị top 10",
+      "empty": "Không có SN nào được tạo trong khoảng này"
     }
   },
   "export": {

@@ -448,6 +448,32 @@
       "FAILED": "Failed",
       "CANCELED": "Canceled",
       "REVOKED": "Revoked"
+    },
+    "rank": {
+      "title": "SN generation leaderboard",
+      "help": "Ranks production orgs by SNs generated; on the right, the top 10 PIs. Click an org to see only its PIs.\nSame basis as Total generated on this page: SNs generated successfully here (by generation time) plus imported SNs (by import time, excluding deleted imports); later deletions and transfers do not change it.\nGeneration runs = successful generation jobs (imports are not counted as runs); the org is the order's production org at generation.\nPeriods (weeks start on Monday) use the page time zone; every production org is listed, not only authorized ones.",
+      "period": {
+        "week": "This week",
+        "month": "This month",
+        "year": "This year"
+      },
+      "since": "Since {time} ({tz})",
+      "sumQty": "SNs generated",
+      "sumPis": "PIs",
+      "sumJobs": "Generation runs",
+      "sumOrgs": "Production orgs",
+      "byOrg": "Production org ranking",
+      "orgHint": "Click an org to see its PIs",
+      "orgMeta": "{pis} PI(s) · {jobs} run(s) · {share}%",
+      "lastAt": "last {time}",
+      "byPi": "Top {n} PIs",
+      "allOrgs": "All orgs",
+      "showAll": "Show all orgs",
+      "no": "Rank",
+      "qty": "Generated",
+      "last": "Last generated",
+      "piMore": "{n} PIs in this period; top 10 shown",
+      "empty": "Nothing generated in this period"
     }
   },
   "export": {

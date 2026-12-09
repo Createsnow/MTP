@@ -84,6 +84,8 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/register/{row_id}/restore", "register_row_restore"),
         )
     ),
+    # 首页 SN 生成排行榜（2026-12-09，只读，非 MES 接口）
+    ("/api/dashboard/rank", "app.modules.dashboard.routes.dashboard.dashboard_rank"),
 }
 
 

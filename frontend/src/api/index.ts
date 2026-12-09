@@ -176,6 +176,8 @@ export const api = {
   auditExportCheck: (params?: Q) => get("/audits/export-check", params),
   auditMeta: () => get("/audits/meta"),
   dashboard: () => get("/dashboard"),
+  /** 首页 SN 生成排行榜：period = today / week / month / year / all，factory_code 只影响 PI 排行。 */
+  dashboardRank: (params?: Q) => get("/dashboard/rank", params),
 
   // ---------------- 登记管理：SN号登记（原登记表，所有账户可维护）
   registerList: (params?: Q) => get("/report/register", params),

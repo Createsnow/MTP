@@ -19,6 +19,9 @@
       </div>
     </div>
 
+    <!-- SN 生成排行榜（管理层看）：放在在途数字之后、今日作业量之前 -->
+    <GenRank ref="rankRef" />
+
     <el-row :gutter="16">
       <el-col :md="12" :xs="24">
         <div class="surface">
@@ -150,12 +153,14 @@ import { BATCH_RESULT_TYPE, batchResultLabel, batchSourceLabel, batchTypeLabel, 
 import { tzLabel } from "@/utils/time";
 import { MENU, menuAllowed } from "@/router";
 import PageHead from "@/components/PageHead.vue";
+import GenRank from "@/views/dashboard/GenRank.vue";
 
 const { t } = useI18n();
 const router = useRouter();
 const store = useAuthStore();
 const { fmt } = useTime();
 const data = ref<any>(null);
+const rankRef = ref<InstanceType<typeof GenRank> | null>(null);
 
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString();
 // 统计范围与「在途数字可能有延迟」一起收进标题旁的问号
@@ -211,8 +216,12 @@ async function load() {
 }
 
 onMounted(load);
+// 刷新（页头按钮、切回页签、每 60 秒）时排行榜一起静默刷新；排行榜首次加载由它自己发起
+async function refresh() {
+  await Promise.all([load(), rankRef.value?.load()]);
+}
 // 首页不缓存（每次切回都重新加载）；在前台时每 60 秒静默刷新统计
-usePageRefresh(load, { interval: 60_000 });
+usePageRefresh(refresh, { interval: 60_000 });
 </script>
 
 <style scoped>
