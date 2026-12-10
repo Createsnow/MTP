@@ -13,7 +13,8 @@
   不填）。附件项次只能是数字（可带小数点，生成条件 ATTACH_NOT_NUMERIC 保证）：后连接符第一个字符不是数字、小数点时，
   前连接符之后连续的数字、小数点就是附件项次，项次长短不同也不撞号；后连接符不填（或以数字、小数点开头）时可能撞号
   （项次 1 + 流水 10001 与项次 11 + 流水 0001 都是 …110001），页面提示用户，撞上时号池唯一键拦下、整次生成回滚。
-  前连接符不影响撞号（它前面是固定的前缀，前缀之间又不能一个是另一个的开头）。同一前缀下带不带附件项次、前后连接符
+  前连接符不影响撞号（它前面是固定的前缀，前缀之间又不能一个是另一个的开头；可以共存的互为开头的前缀按前连接符
+  的第一个字符判断，见 lead_chars）。同一前缀下带不带附件项次、前后连接符
   锁定（见 rules.same_seq_format）。
 - 流水在前缀（及附件项次段）之后、定长，所以按版本可以把 SN 反解出十进制流水。
 - 上限自动突破（生成页自定义规则的开关）：流水用完规则位数后接着加位（4 位用到 9999 后 10000 起为 5 位，以此类推，
@@ -221,6 +222,15 @@ def format_sn(seq: int, s: Spec, length: str | None = None, unit: str | None = N
     mid = s.sep_before + pad_length(length, s) + s.sep_after if s.with_length else ""
     tail = (unit or "") if s.with_unit else ""
     return s.prefix + attach_part(attach, s) + encode_seq(seq, s) + mid + tail + s.suffix
+
+
+def lead_chars(s: Spec) -> frozenset[str]:
+    """SN 里紧跟在前缀之后的第一个字符可能是哪些：带附件项次时为前连接符的第一个字符（前连接符为空时为附件项次的
+    第一位，只能是数字）；不带时为流水的第一位（流水定长、至少 1 位，取字符表里的字符）。
+    用于判断两个一个是另一个开头的前缀能否共存（见 rules._overlap_safe）。"""
+    if s.with_attach:
+        return frozenset(s.attach_head[0]) if s.attach_head else frozenset("0123456789")
+    return frozenset(s.charset)
 
 
 def head_ends(sn: str, s: Spec, attach: str | None = None) -> list[int]:

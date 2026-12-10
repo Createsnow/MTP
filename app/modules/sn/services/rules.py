@@ -14,7 +14,9 @@
   后缀与规则不同时为本 PI 另出版本（不改规则的当前版本）。页面显示的版本号只按后缀区分（display_no）。
 - 同一前缀下进制、流水位数、字符表锁定（流水紧跟前缀、定长，前缀 + 流水才能唯一区分号）；米数（补 0、前后分隔符）、
   单位、后缀可各不相同。规则库保存时前缀不能与已有前缀相同。
-- 任何两个不同的前缀都不能一个是另一个的开头（如 SD 与 SDD：流水不同也可能拼出相同的号）。
+- 任何两个不同的前缀都不能一个是另一个的开头（如 SD 与 SDD：流水不同也可能拼出相同的号）；例外（2026-12-10）：
+  短前缀之后紧跟的第一个字符拼不出长前缀多出部分的第一个字符时可以共存（如 20190916 + 十进制流水与 20190916-SOP-，
+  见 _overlap_safe）。识别码前缀层不在此列。
   万一拼出的完整 SN 相同，仍由号池唯一约束拦下、整次生成回滚。
 
 自定义规则（前缀、进制、位数、米数及其补 0 位数与前后分隔符、是否带单位、后缀、起始号）：只登记在 PI 上，
@@ -542,7 +544,7 @@ def check_prefix(
       与 spec 相同，否则 RULE_PREFIX_CONFLICT（尚未归属的版本在用，或规则库保存时前缀已被用）/
       RULE_PREFIX_FORMAT_LOCKED（流水部分不同）。别的 PI 已用的前缀可共用：同一前缀下各 PI 共用一套流水
       （sn_prefix_counter、号上的 seq_prefix 唯一）。
-    - 与任何别的前缀一个是另一个的开头：RULE_PREFIX_OVERLAP。
+    - 与任何别的前缀一个是另一个的开头、可能编出相同的号（见 _overlap_safe）：RULE_PREFIX_OVERLAP。
     在事务内调用：先拿这个前缀的前缀锁（锁到事务结束），并发占用同一前缀时后到的等前一个提交。
     规则库保存等短事务另对同前缀的版本加锁（FOR UPDATE，没有时锁住索引间隙）。
     gen（生成事务内）：不加 FOR UPDATE，按本事务所见与最新已提交的数据各判断一次。生成事务长（写几千到几十万个号），
@@ -693,16 +695,22 @@ def _prefix_rules(
         if spec is None or free or same_seq_format(spec_of(b), spec) or _retired(b, currents):
             continue
         raise format_locked(prefix, spec_of(b), spec)
-    for v in _overlapping(prefix, pi):
-        # 不论是否同一 PI：不同前缀一个是另一个的开头时，流水不同也可能拼出相同的号（如 P1+03+后缀 5 与 P103+5）
+    for v in _overlapping(prefix, pi, spec, exclude_version):
+        # 不论是否同一 PI：不同前缀一个是另一个的开头时，流水不同也可能拼出相同的号（如 P1+03+后缀 5 与 P103+5）；
+        # 短前缀之后的第一个字符拼不出长前缀多出的部分时编不出相同的号，可以共存（见 _overlap_safe）
         raise biz(ErrorCode.RULE_PREFIX_OVERLAP, prefix=prefix, other=v["prefix"], pi=v["claimed_pi"] or "-")
 
 
-def _overlapping(prefix: str, pi: str | None = None) -> list[dict]:
-    """与 prefix 一个是另一个开头的别的前缀（最多一行，取最早建的版本，与原来整表扫描时报的是同一个）。
+def _overlapping(
+    prefix: str, pi: str | None = None, spec: codec.Spec | None = None, exclude_version: int | None = None
+) -> list[dict]:
+    """与 prefix 一个是另一个开头、可能编出相同的号的别的前缀（最多一行，每个前缀取最早建的版本、按建的先后逐个看，
+    没有可共存的前缀时与原来整表扫描时报的是同一个）。
     两头都走前缀索引 ix_rule_prefix，不随规则版本数变慢：以 prefix 开头的更长前缀按 LIKE 'prefix%' 取索引区间；
     是 prefix 开头的更短前缀就是 prefix 的各个真前缀，按等值查。
-    pi 给出时不算已腾空、只归 pi 的前缀（见 prefix_released：本 PI 号全删掉、没有别的 PI 用过或登记过的旧前缀；
+    不算可以共存的前缀（_overlap_safe：短前缀之后的第一个字符拼不出长前缀多出的部分，如 20190916 + 十进制流水
+    与 20190916-SOP-；spec 为本次要用的格式，exclude_version 不算）。
+    pi 给出时另不算已腾空、只归 pi 的前缀（见 prefix_released：本 PI 号全删掉、没有别的 PI 用过或登记过的旧前缀；
     识别码号段按前缀层，见 inc_head_released）。"""
     heads = [prefix[:k] for k in range(1, len(prefix))]
     cols = "id, prefix, claimed_pi, inc_head"
@@ -710,9 +718,7 @@ def _overlapping(prefix: str, pi: str | None = None) -> list[dict]:
     shorter = f" UNION ALL SELECT {cols} FROM sn_rule_version WHERE prefix IN ({marks(len(heads))})"
     args = [util.like_prefix(prefix), prefix, *heads]
     union = "(" + longer + (shorter if heads else "") + ") o"
-    if pi is None:
-        return db.all("SELECT prefix, claimed_pi FROM " + union + " ORDER BY id LIMIT 1", *args)
-    # 每个前缀取最早建的版本，按建的先后逐个看，第一个不是本 PI 已腾空的即冲突（没有已腾空的时与上面报的是同一个）
+    # 每个前缀取最早建的版本，按建的先后逐个看，第一个不能共存（pi 给出时另须不是本 PI 已腾空的）的即冲突
     for r in db.all(
         "SELECT o.prefix, o.claimed_pi, o.inc_head FROM "
         + union
@@ -723,11 +729,42 @@ def _overlapping(prefix: str, pi: str | None = None) -> list[dict]:
         *args,
     ):
         if r["inc_head"] is not None:
-            if not _inc_head_skip(r["inc_head"], pi):
+            # 识别码号段（版本前缀为前缀层 + 识别码 + 固定字符）照原规则：互为开头即冲突
+            if pi is None or not _inc_head_skip(r["inc_head"], pi):
                 return [r]
-        elif not _plain_skip(r["prefix"], pi):
+        elif _overlap_safe(prefix, r["prefix"], spec, exclude_version):
+            continue
+        elif pi is None or not _plain_skip(r["prefix"], pi):
             return [r]
     return []
+
+
+def _overlap_safe(prefix: str, other: str, spec: codec.Spec | None, exclude_version: int | None = None) -> bool:
+    """两个不同的普通前缀（prefix 为本次要用的、other 为已有的）一个是另一个的开头时能否共存：SN = 前缀 + …，
+    长前缀下的号都以长前缀开头；短前缀下的号紧跟短前缀的第一个字符（codec.lead_chars：流水第一位，带附件项次时为前
+    连接符第一个字符或项次第一位）都不是长前缀多出部分的第一个字符时，短前缀下的号不会以长前缀开头，两个前缀编不出
+    相同的号。如 20190916（十进制流水，之后只会是数字）与 20190916-SOP-（多出的部分以 - 开头）可以共存；
+    P1（十进制流水）与 P103 不能（P1 + 03… 可能等于 P103 + …）。
+    按短前缀的全部版本判断（除 exclude_version，同前缀下的格式本来就锁定，只有已腾空时可改），短前缀是本次要用的
+    prefix 时再加上本次的格式 spec（spec 不知道时按不能共存）；短前缀下有识别码号段、或没有任何格式可依据时按不能
+    共存。万一拼出相同的完整 SN，仍由号池唯一键与全公司 SN 登记（sn_registry）拦下、整次回滚。"""
+    if len(other) < len(prefix):
+        short, extra = other, prefix[len(other) :]
+    else:
+        short, extra = prefix, other[len(prefix) :]
+    if not extra:
+        return False
+    vs = [v for v in db.all("SELECT * FROM sn_rule_version WHERE prefix = %s", short) if v["id"] != exclude_version]
+    if any(v["inc_head"] is not None for v in vs):
+        return False
+    specs = [spec_of(v) for v in vs]
+    if short == prefix:
+        if spec is None:
+            return False
+        specs.append(spec)
+    if not specs:
+        return False
+    return all(extra[0] not in codec.lead_chars(s) for s in specs)
 
 
 def prefix_abandoned(prefix: str) -> bool:

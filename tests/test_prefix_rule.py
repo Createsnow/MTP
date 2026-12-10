@@ -201,11 +201,11 @@ def test_prefix_not_released_when_other_pi_used_or_registered(w, api, sql):
     ok(w.delete(p1, bills=[b1]))
     assert _ctx(api, w, p1)["prefix_locked"].get(pre), "别的 PI 登记过：仍锁定"
     assert w.select(p1, [(b1, 1)], custom=custom(pre, seq_len=6)).code == "RULE_PREFIX_FORMAT_LOCKED"
-    assert w.select(p1, [(b1, 1)], custom=custom(pre + "X")).code == "RULE_PREFIX_OVERLAP"
+    assert w.select(p1, [(b1, 1)], custom=custom(pre + "9")).code == "RULE_PREFIX_OVERLAP"
     # 别的 PI 生成了（号还在）
     w.generate(p2)
     assert w.select(p1, [(b1, 1)], custom=custom(pre, seq_len=6)).code == "RULE_PREFIX_FORMAT_LOCKED"
-    assert w.select(p1, [(b1, 1)], custom=custom(pre + "X")).code == "RULE_PREFIX_OVERLAP"
+    assert w.select(p1, [(b1, 1)], custom=custom(pre + "9")).code == "RULE_PREFIX_OVERLAP"
 
 
 def test_released_prefix_allows_overlapping_prefix(w, api, sql):
@@ -216,9 +216,9 @@ def test_released_prefix_allows_overlapping_prefix(w, api, sql):
     ok(w.select(pi, [(b, 1)], custom=custom(pre)))
     w.generate(pi)
     ok(w.delete(pi, bills=[b]))
-    ok(w.select(pi, [(b, 1)], custom=custom(pre + "X")))
+    ok(w.select(pi, [(b, 1)], custom=custom(pre + "9")))
     w.generate(pi)
-    assert sns(sql, pi) == [f"{pre}X0001", f"{pre}X0002"]
+    assert sns(sql, pi) == [f"{pre}90001", f"{pre}90002"]
     rid = sql.scalar("SELECT id FROM sn_rule WHERE prefix = %s", pre)
     _, p2, b2 = mk(w, ("M1", 1), org=org)
     assert w.select(p2, [(b2, 1)], rule_id=rid).code == "RULE_PREFIX_OVERLAP"
@@ -236,17 +236,17 @@ def test_abandoned_prefix_does_not_block_sharing_new_prefix(w, api, sql):
     ok(w.select(p1, [(b1, 1)], custom=custom(pre)))
     w.generate(p1)
     ok(w.delete(p1, bills=[b1]))
-    ok(w.select(p1, [(b1, 1)], custom=custom(pre + "X")))
+    ok(w.select(p1, [(b1, 1)], custom=custom(pre + "9")))
     w.generate(p1)
-    rid = sql.scalar("SELECT id FROM sn_rule WHERE prefix = %s", pre + "X")
+    rid = sql.scalar("SELECT id FROM sn_rule WHERE prefix = %s", pre + "9")
     _, p2, b2 = mk(w, ("M1", 1), org=org)
     ok(w.select(p2, [(b2, 1)], rule_id=rid))
     w.generate(p2)
-    assert sns(sql, p2) == [f"{pre}X0003"], "共用新前缀，流水接续"
+    assert sns(sql, p2) == [f"{pre}90003"], "共用新前缀，流水接续"
     _, p3, b3 = mk(w, ("M1", 1), org=org)
-    ok(w.select(p3, [(b3, 1)], custom=custom(pre + "X")))
+    ok(w.select(p3, [(b3, 1)], custom=custom(pre + "9")))
     w.generate(p3)
-    assert sns(sql, p3) == [f"{pre}X0004"]
+    assert sns(sql, p3) == [f"{pre}90004"]
     # 旧前缀仍不能给别的 PI 用
     old = sql.scalar("SELECT id FROM sn_rule WHERE prefix = %s", pre)
     _, p4, b4 = mk(w, ("M1", 1), org=org)

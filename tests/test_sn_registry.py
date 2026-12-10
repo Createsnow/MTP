@@ -138,7 +138,7 @@ def test_entry_inflight_generation_then_overlap(w, api, sql):
     p = ok(w.preview(p1))
     j = ok(api.post("/api/generate/run", m(token=p["token"]), w.admin))
     _, p2, b2 = mk(w, ("M1", 1))
-    r = w.select(p2, [(b2, 1)], custom=custom(pre + "X"))
+    r = w.select(p2, [(b2, 1)], custom=custom(pre + "9"))
     for _ in range(300):
         if sql.scalar("SELECT status FROM sn_gen_job WHERE gen_batch = %s", j["gen_batch"]) != "RUNNING":
             break

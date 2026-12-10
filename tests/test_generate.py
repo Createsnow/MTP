@@ -179,7 +179,8 @@ def test_length_uses_k3_value_and_must_be_filled_only_when_empty(w, api, sql):
 
 
 def test_prefix_conflicts_identical_or_one_starts_another(w, api):
-    """不同 PI（或尚未归属）的前缀不能相同，也不能一个是另一个的开头（如 SD 与 SDD 可能拼出相同的号）；区分大小写。"""
+    """不同 PI（或尚未归属）的前缀不能相同，也不能一个是另一个的开头（如 SD 与 SD5 可能拼出相同的号；可以共存的
+    例外见 test_prefix_overlap_safe）；区分大小写。"""
     stem = "AX" + uid("").replace("-", "")
     w.rule(stem)
 
@@ -191,7 +192,7 @@ def test_prefix_conflicts_identical_or_one_starts_another(w, api):
         )
 
     assert new(stem).code == "RULE_PREFIX_CONFLICT"
-    for p in (stem + "B", stem[:-1]):
+    for p in (stem + "7", stem[:-1]):
         assert new(p).code == "RULE_PREFIX_OVERLAP", f"{p}：一个是另一个的开头"
     assert new(stem.lower()).status == 200, "前缀区分大小写"
     assert new("BX" + stem[2:]).status == 200
