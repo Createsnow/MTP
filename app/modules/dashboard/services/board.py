@@ -3,7 +3,10 @@
 
 - 趋势：今日按小时、本周 / 本月按天、本年按月，按生产组织分开；
   另给上期同一格（昨天同一小时、上月同一天……）的合计作对照。
-  口径与排行榜相同（成功的生成任务 + 没整单删除的导入，按生成 / 导入时间）。
+  口径与排行榜相同（basis：gen 成功的生成任务 + 没整单删除的导入，按生成 / 导入时间；
+  alloc 成功的分配痕迹，按分配时间）。
+- 每日累计（cum，2026-12-10 补）：各组织从时段起点起逐格累加（本周 / 本月 / 本年按日，今日按时），
+  最后一格即排行榜上该组织的数；上期同期同样逐格累加作对照。不传 cum 时与原来相同（本年按月、只给每格新增）。
 - 订单生成覆盖（当前订单快照，不分时段）：按订单的生产组织，不算失效的物料行（line_void），
   每行应生成 = 数量的整数部分，已生成 = 本单生成数 + 导入到这一行的号（与生成页「可生成」同一口径，最多到应生成）；
   单据分为已生成完、部分生成、未生成。
@@ -38,8 +41,17 @@ def _names() -> dict[str, str]:
     }
 
 
-def _bucket_rows(start: datetime, end: datetime, tz: int, fmt: str) -> list[dict]:
-    """[start, end) 内按（生产组织，格）汇总的生成数（生成 + 导入）。"""
+def _bucket_rows(start: datetime, end: datetime, tz: int, fmt: str, basis: str = "gen") -> list[dict]:
+    """[start, end) 内按（生产组织，格）汇总的生成数（生成 + 导入），alloc 口径为分配数（分配痕迹）。"""
+    if basis == "alloc":
+        src, args = rank.alloc_src(start, end)
+        return db.all(
+            "SELECT COALESCE(a.factory_code, '') org_code, DATE_FORMAT(a.created_at + INTERVAL %s MINUTE, %s) b, "
+            f"SUM(a.qty) qty FROM {src} a GROUP BY COALESCE(a.factory_code, ''), b",
+            tz,
+            fmt,
+            *args,
+        )
     org = "COALESCE(NULLIF(t.org_code, ''), l.org_code, '')"
     gen = (
         f"SELECT {org} org_code, DATE_FORMAT(j.created_at + INTERVAL %s MINUTE, %s) b, SUM(COALESCE(t.qty, 0)) qty "
@@ -64,13 +76,18 @@ def _bucket_rows(start: datetime, end: datetime, tz: int, fmt: str) -> list[dict
     )
 
 
-def _buckets(period: str, local_start: datetime, local_now: datetime) -> list[tuple[str, str]]:
+def _daily(period: str, cum: bool) -> bool:
+    """按日分格：本周、本月；每日累计时本年也按日。"""
+    return period in ("week", "month") or (cum and period == "year")
+
+
+def _buckets(period: str, local_start: datetime, local_now: datetime, cum: bool = False) -> list[tuple[str, str]]:
     """本期的格：（格的键 = DATE_FORMAT 的结果，显示用的标签），到当前这一格为止。"""
     out: list[tuple[str, str]] = []
     if period == "today":
         for h in range(local_now.hour + 1):
             out.append((f"{h:02d}", f"{h:02d}"))
-    elif period in ("week", "month"):
+    elif _daily(period, cum):
         d = local_start
         while d.date() <= local_now.date():
             out.append((d.strftime("%Y-%m-%d"), d.strftime("%m-%d")))
@@ -81,26 +98,36 @@ def _buckets(period: str, local_start: datetime, local_now: datetime) -> list[tu
     return out
 
 
-def _prev_key(period: str, key: str, local_start: datetime, local_prev: datetime) -> str:
-    """本期一格对应的上期那一格（按格的序号对齐：上月同一天、上周同一星期、昨天同一小时、去年同一月）。"""
+def _prev_key(period: str, key: str, local_start: datetime, local_prev: datetime, cum: bool = False) -> str:
+    """本期一格对应的上期那一格（按格的序号对齐：上月同一天、上周同一星期、昨天同一小时、去年同一月；
+    每日累计的本年按日：去年起第同样多天）。"""
     if period == "today":
         return key
-    if period in ("week", "month"):
+    if _daily(period, cum):
         d = local_prev + (datetime.strptime(key, "%Y-%m-%d") - local_start)
         return d.strftime("%Y-%m-%d")
     return f"{local_prev.year}-{key[5:]}"
 
 
-def trend(period: str, tz: int, factory_code: str | None = None) -> dict:
+def _running(vals: list[int]) -> list[int]:
+    out, acc = [], 0
+    for v in vals:
+        acc += v
+        out.append(acc)
+    return out
+
+
+def trend(period: str, tz: int, factory_code: str | None = None, basis: str = "gen", cum: bool = False) -> dict:
+    rank.check_basis(basis)
     start, end, prev_start, _ = rank.period_range(period, tz)
     off = timedelta(minutes=tz)
     local_start, local_now, local_prev = start + off, end + off, prev_start + off
-    fmt = _BUCKET[period]
-    buckets = _buckets(period, local_start, local_now)
+    fmt = "%Y-%m-%d" if _daily(period, cum) else _BUCKET[period]
+    buckets = _buckets(period, local_start, local_now, cum)
     # 上期取到与本期格数相同的整格（如本月到 10 日：上月 1～10 日整天；上月不够 10 天时到月底）
-    prev_end = min(start, prev_start + (end - start) + _bucket_len(period, local_now))
-    cur = _bucket_rows(start, end + timedelta(seconds=1), tz, fmt)
-    prev = _bucket_rows(prev_start, prev_end, tz, fmt)
+    prev_end = min(start, prev_start + (end - start) + _bucket_len(period, local_now, cum))
+    cur = _bucket_rows(start, end + timedelta(seconds=1), tz, fmt, basis)
+    prev = _bucket_rows(prev_start, prev_end, tz, fmt, basis)
     fc = util.trim(factory_code)
     if fc:
         cur = [r for r in cur if (r["org_code"] or "") == fc]
@@ -123,27 +150,34 @@ def trend(period: str, tz: int, factory_code: str | None = None) -> dict:
         for c, v in by_org.items()
     ]
     series.sort(key=lambda x: (-x["total"], x["factory_code"]))
+    for s in series:
+        s["cum"] = _running(s["values"])
     totals = [sum(s["values"][i] for s in series) for i in range(len(keys))]
-    prev_vals = [prev_by_b.get(_prev_key(period, k, local_start, local_prev), 0) for k in keys]
+    prev_vals = [prev_by_b.get(_prev_key(period, k, local_start, local_prev, cum), 0) for k in keys]
     return {
         "period": period,
+        "basis": basis,
+        "cum": cum,
         "factory_code": fc or None,
         "labels": [lb for _, lb in buckets],
         "keys": keys,
         "series": series,
         "totals": totals,
         "prev": prev_vals,
+        # 每日累计：合计与上期同期逐格累加（各组织的在 series[].cum）
+        "totals_cum": _running(totals),
+        "prev_cum": _running(prev_vals),
         # 全部生产组织编码（排序）：页面按它固定给每个组织配色，换时段、选组织颜色不变
         "codes": sorted(names),
         "tz_offset_min": tz,
     }
 
 
-def _bucket_len(period: str, local_now: datetime) -> timedelta:
+def _bucket_len(period: str, local_now: datetime, cum: bool = False) -> timedelta:
     """当前这一格还没过完的部分也算进上期对照（上期取整格）。"""
     if period == "today":
         return timedelta(hours=1)
-    if period in ("week", "month"):
+    if _daily(period, cum):
         return timedelta(days=1)
     return timedelta(days=31)
 
@@ -313,9 +347,15 @@ def _p(v: float | None) -> str | None:
     return None if v is None else f"{v}%"
 
 
-def export(period: str, tz: int, factory_code: str | None = None) -> tuple[str, Iterator[bytes]]:
-    """排行榜导出：组织排行、PI 排行（全部）、客户排行（全部）、各组织状况，四张表。"""
-    d = rank.compute(period, tz, factory_code, top=None)
+BASIS_NAMES = {"alloc": "已分配", "gen": "已生成"}
+
+
+def export(period: str, tz: int, factory_code: str | None = None, basis: str = "gen") -> tuple[str, Iterator[bytes]]:
+    """排行榜导出：组织排行、PI 排行（全部）、客户排行（全部）、各组织状况，四张表；表头、文件名按口径。"""
+    d = rank.compute(period, tz, factory_code, top=None, basis=basis)
+    alloc = basis == "alloc"
+    qty_h, jobs_h, last_h = ("分配数", "分配次数", "最近分配") if alloc else ("生成数", "生成次数", "最近生成")
+    qty_share_h = "分配占比" if alloc else "生成占比"
     st = org_status()
     off = timedelta(minutes=tz)
 
@@ -393,30 +433,32 @@ def export(period: str, tz: int, factory_code: str | None = None) -> tuple[str, 
         for r in st["orgs"]
     ]
     pn = PERIOD_NAMES[period]
+    # 生成口径的表名、文件名与原来相同；分配口径在时段后标「·已分配」
+    bn = f"·{BASIS_NAMES[basis]}" if alloc else ""
     sheets = [
         (
-            f"组织排行（{pn}）",
+            f"组织排行（{pn}{bn}）",
             [
                 "名次",
                 "生产组织编码",
                 "生产组织",
-                "生成数",
-                "生成占比",
+                qty_h,
+                qty_share_h,
                 "PI 数",
                 "PI 占比",
-                "生成次数",
+                jobs_h,
                 "上期同期",
                 "环比",
                 "去年同期",
                 "同比",
                 "目标",
                 "达成率",
-                "最近生成",
+                last_h,
             ],
             org_rows,
         ),
-        (f"PI排行（{pn}）", ["名次", "PI", "生产组织", "生成数", "占比", "占本组织", "生成次数", "最近生成"], pi_rows),
-        (f"客户排行（{pn}）", ["名次", "客户编码", "生产组织", "生成数", "占比", "PI 数", "最近生成"], cus_rows),
+        (f"PI排行（{pn}{bn}）", ["名次", "PI", "生产组织", qty_h, "占比", "占本组织", jobs_h, last_h], pi_rows),
+        (f"客户排行（{pn}{bn}）", ["名次", "客户编码", "生产组织", qty_h, "占比", "PI 数", last_h], cus_rows),
         (
             "各组织状况（当前）",
             [
@@ -445,4 +487,4 @@ def export(period: str, tz: int, factory_code: str | None = None) -> tuple[str, 
         ),
     ]
     stamp = (util.now() + off).strftime("%Y%m%d")
-    return f"SN生成排行_{pn}_{stamp}", files.xlsx_sheets(sheets)
+    return f"SN{'分配' if alloc else '生成'}排行_{pn}_{stamp}", files.xlsx_sheets(sheets)

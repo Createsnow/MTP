@@ -1,12 +1,18 @@
 <template>
-  <!-- 首页「SN 生成排行榜」：给管理层看各生产组织、各 PI 的 SN 生成数（只读）。口径见后端 dashboard/services/rank.py -->
+  <!-- 首页「SN 生成排行榜」：给管理层看各生产组织、各 PI 的 SN 生成数（只读）。口径见后端 dashboard/services/rank.py；
+       口径可切换：按分配（分配后才算，默认）/ 按生成 -->
   <div class="surface rank" :class="{ big }">
     <div class="surface__title">
       <span class="rank-title">
         <el-icon class="trophy"><Trophy /></el-icon>{{ t("dashboard.rank.title") }}
-        <HelpTip :content="t('dashboard.rank.help')" />
+        <HelpTip :content="L('help')" />
       </span>
       <span class="rank-tools">
+        <el-tooltip :content="t('dashboard.rank.basisTip')" placement="top">
+          <el-radio-group v-model="basis" size="small" @change="onBasis">
+            <el-radio-button v-for="b in BASES" :key="b" :value="b">{{ t(`dashboard.rank.basis.${b}`) }}</el-radio-button>
+          </el-radio-group>
+        </el-tooltip>
         <el-radio-group v-model="period" size="small" @change="onPeriod">
           <el-radio-button v-for="p in PERIODS" :key="p" :value="p">{{ t(`dashboard.rank.period.${p}`) }}</el-radio-button>
         </el-radio-group>
@@ -52,7 +58,7 @@
           <span>{{ t("dashboard.rank.byOrg") }}</span>
           <span class="muted">{{ t("dashboard.rank.orgHint") }}</span>
         </div>
-        <el-empty v-if="!orgs.length" :image-size="60" :description="t('dashboard.rank.empty')" />
+        <el-empty v-if="!orgs.length" :image-size="60" :description="L('empty')" />
         <div v-for="o in orgs" :key="o.factory_code" class="org-row" :class="{ on: picked === o.factory_code, top: o.rank <= 3 }"
           role="button" tabindex="0" @click="pick(o.factory_code)" @keydown.enter="pick(o.factory_code)">
           <span class="medal" :class="`m${o.rank}`">{{ o.rank }}</span>
@@ -69,7 +75,7 @@
             </div>
             <div class="bar"><i :style="{ width: barWidth(o.qty) }" /></div>
             <div class="org-meta muted">
-              {{ t("dashboard.rank.orgMeta", { share: o.share, pis: num(o.pis), piShare: o.pi_share, jobs: num(o.jobs) }) }}
+              {{ L("orgMeta", { share: o.share, pis: num(o.pis), piShare: o.pi_share, jobs: num(o.jobs) }) }}
               <template v-if="o.last_at"> · {{ t("dashboard.rank.lastAt", { time: fmt(o.last_at) }) }}</template>
             </div>
             <div v-if="o.target" class="org-goal">
@@ -92,7 +98,7 @@
           </span>
           <el-button v-if="picked" link type="primary" @click="pick(picked)">{{ t("dashboard.rank.showAll") }}</el-button>
         </div>
-        <el-table v-if="side === 'customer'" :data="data?.customers || []" size="small" :empty-text="t('dashboard.rank.empty')">
+        <el-table v-if="side === 'customer'" :data="data?.customers || []" size="small" :empty-text="L('empty')">
           <el-table-column :label="t('dashboard.rank.no')" width="48" align="center">
             <template #default="{ row }"><span class="medal sm" :class="`m${row.rank}`">{{ row.rank }}</span></template>
           </el-table-column>
@@ -102,7 +108,7 @@
           <el-table-column :label="t('common.factory')" min-width="90" show-overflow-tooltip>
             <template #default="{ row }">{{ row.orgs.map((x: any) => x.factory_name).join("、") }}</template>
           </el-table-column>
-          <el-table-column :label="t('dashboard.rank.qty')" align="right" width="80">
+          <el-table-column :label="L('qty')" align="right" width="80">
             <template #default="{ row }"><span class="num strong">{{ num(row.qty) }}</span></template>
           </el-table-column>
           <el-table-column :label="t('dashboard.rank.share')" align="right" width="64">
@@ -112,7 +118,7 @@
             <template #default="{ row }"><span class="num">{{ num(row.pis) }}</span></template>
           </el-table-column>
         </el-table>
-        <el-table v-else :data="data?.pis || []" size="small" :empty-text="t('dashboard.rank.empty')">
+        <el-table v-else :data="data?.pis || []" size="small" :empty-text="L('empty')">
           <el-table-column :label="t('dashboard.rank.no')" width="48" align="center">
             <template #default="{ row }"><span class="medal sm" :class="`m${row.rank}`">{{ row.rank }}</span></template>
           </el-table-column>
@@ -125,7 +131,7 @@
           <el-table-column :label="t('common.factory')" min-width="90" show-overflow-tooltip>
             <template #default="{ row }">{{ row.orgs.map((x: any) => x.factory_name).join("、") }}</template>
           </el-table-column>
-          <el-table-column :label="t('dashboard.rank.qty')" align="right" width="80">
+          <el-table-column :label="L('qty')" align="right" width="80">
             <template #default="{ row }"><span class="num strong">{{ num(row.qty) }}</span></template>
           </el-table-column>
           <el-table-column :label="t('dashboard.rank.share')" align="right" width="64">
@@ -134,7 +140,7 @@
           <el-table-column v-if="picked" :label="t('dashboard.rank.orgShare')" align="right" width="76">
             <template #default="{ row }"><span class="num strong">{{ row.org_share }}%</span></template>
           </el-table-column>
-          <el-table-column :label="t('dashboard.rank.last')" width="100">
+          <el-table-column :label="L('last')" width="100">
             <!-- 只显示 月-日 时:分，完整时间放在悬停提示里 -->
             <template #default="{ row }"><span :title="fmt(row.last_at)">{{ shortTime(row.last_at) }}</span></template>
           </el-table-column>
@@ -146,7 +152,7 @@
       </el-col>
     </el-row>
 
-    <GenTrend ref="trendRef" :period="period" :factory-code="picked" :codes="orgs.map((o) => o.factory_code)" :big="big" />
+    <GenTrend ref="trendRef" :period="period" :basis="basis" :factory-code="picked" :codes="orgs.map((o) => o.factory_code)" :big="big" />
     <GenTargetDialog v-if="store.isSuperAdmin" ref="targetRef" @saved="fetchRank(false)" />
   </div>
 </template>
@@ -167,6 +173,9 @@ import GenTrend from "@/views/dashboard/GenTrend.vue";
 import GenTargetDialog from "@/views/dashboard/GenTargetDialog.vue";
 
 const PERIODS = ["today", "week", "month", "year"] as const;
+/** 口径：按分配（分配后才算，默认）/ 按生成；选过的记在本机 */
+const BASES = ["alloc", "gen"] as const;
+const KEY_BASIS = "sn.dashboard.rankBasis";
 const TOP = 10;
 /** 选过的时段记在本机，下次打开首页沿用；默认本月 */
 const KEY = "sn.dashboard.rankPeriod";
@@ -176,13 +185,20 @@ const ROTATE_MS = 30_000;
 const props = defineProps<{ big?: boolean }>();
 const emit = defineEmits<{ big: [on: boolean] }>();
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const router = useRouter();
 const store = useAuthStore();
 const { fmt } = useTime();
 
 const saved = localStorage.getItem(KEY);
 const period = ref<string>(PERIODS.includes(saved as any) ? (saved as string) : "month");
+const savedBasis = localStorage.getItem(KEY_BASIS);
+const basis = ref<string>(BASES.includes(savedBasis as any) ? (savedBasis as string) : "alloc");
+/** 随口径变的词条：按分配时取 dashboard.rank.alloc.*（有的话），否则取 dashboard.rank.* */
+function L(key: string, args?: Record<string, unknown>) {
+  const k = basis.value === "alloc" && te(`dashboard.rank.alloc.${key}`) ? `dashboard.rank.alloc.${key}` : `dashboard.rank.${key}`;
+  return args ? t(k, args) : t(k);
+}
 const picked = ref<string | null>(null);
 const data = ref<any>(null);
 const loading = ref(false);
@@ -221,10 +237,10 @@ function chg(cur: number, prev: number, change: number | null | undefined, none 
 const sums = computed(() => {
   const s = data.value?.summary || {};
   return [
-    { key: "qty", label: t("dashboard.rank.sumQty"), value: s.qty, chg: chg(s.qty, s.prev_qty, s.qty_change), yoy: showYoy.value ? chg(s.qty, s.ly_qty, s.qty_yoy, LY_NONE, YOY) : null },
+    { key: "qty", label: L("sumQty"), value: s.qty, chg: chg(s.qty, s.prev_qty, s.qty_change), yoy: showYoy.value ? chg(s.qty, s.ly_qty, s.qty_yoy, LY_NONE, YOY) : null },
     { key: "pis", label: t("dashboard.rank.sumPis"), value: s.pis, chg: chg(s.pis, s.prev_pis, s.pis_change), yoy: showYoy.value ? chg(s.pis, s.ly_pis, s.pis_yoy, LY_NONE, YOY) : null },
     { key: "customers", label: t("dashboard.rank.sumCustomers"), value: s.customers, chg: null, yoy: null },
-    { key: "jobs", label: t("dashboard.rank.sumJobs"), value: s.jobs, chg: null, yoy: null },
+    { key: "jobs", label: L("sumJobs"), value: s.jobs, chg: null, yoy: null },
     { key: "orgs", label: t("dashboard.rank.sumOrgs"), value: s.orgs, chg: null, yoy: null },
   ];
 });
@@ -237,15 +253,19 @@ async function load(silent = true) {
 async function fetchRank(silent: boolean) {
   if (!silent) loading.value = true;
   try {
-    data.value = await api.dashboardRank({ period: period.value, factory_code: picked.value });
+    data.value = await api.dashboardRank({ period: period.value, factory_code: picked.value, basis: basis.value });
     // 选中的组织在本时段没有生成了：回到全部组织
     if (picked.value && !orgs.value.some((o) => o.factory_code === picked.value)) {
       picked.value = null;
-      data.value = await api.dashboardRank({ period: period.value });
+      data.value = await api.dashboardRank({ period: period.value, basis: basis.value });
     }
   } finally {
     loading.value = false;
   }
+}
+function onBasis() {
+  localStorage.setItem(KEY_BASIS, basis.value);
+  fetchRank(false);
 }
 function onPeriod() {
   if (!props.big) localStorage.setItem(KEY, period.value);
@@ -254,7 +274,7 @@ function onPeriod() {
 async function doExport() {
   exporting.value = true;
   try {
-    await downloadWithToken(urls.rankExport({ period: period.value, factory_code: picked.value }), "rank.xlsx");
+    await downloadWithToken(urls.rankExport({ period: period.value, factory_code: picked.value, basis: basis.value }), "rank.xlsx");
   } catch (e: any) {
     ElMessage.error(e?.message || String(e));
   } finally {

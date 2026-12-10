@@ -500,7 +500,21 @@
       "customer": "Mã khách hàng",
       "noCustomer": "(không có khách hàng)",
       "piCount": "Số PI",
-      "customerMore": "Có {n} khách hàng trong khoảng này; hiển thị top 10"
+      "customerMore": "Có {n} khách hàng trong khoảng này; hiển thị top 10",
+      "basis": {
+        "alloc": "Đã phân bổ",
+        "gen": "Đã tạo"
+      },
+      "basisTip": "Cách tính. Đã phân bổ: SN chỉ được tính sau khi phân bổ cho tổ chức sản xuất (theo thời gian phân bổ và tổ chức nhận; giống mục Hôm nay · Đã phân bổ). Đã tạo: tính khi tạo (theo thời gian tạo, gồm SN nhập)",
+      "alloc": {
+        "help": "Xếp hạng tổ chức sản xuất theo số SN đã phân bổ (chỉ tính sau khi phân bổ); bên phải là top 10 PI / khách hàng. Bấm một tổ chức để chỉ xem PI, khách hàng của tổ chức đó, thêm cột «Trong tổ chức».\nTính số SN của các lần phân bổ thành công, theo thời gian phân bổ và tổ chức được phân bổ; SN đã tạo nhưng chưa phân bổ không tính, SN nhập cũng chỉ tính sau khi phân bổ. Giống mục Hôm nay · Đã phân bổ. Xóa, chuyển sau đó không làm thay đổi số liệu đã qua.\nTỷ trọng = số SN đã phân bổ của tổ chức (PI, khách hàng) ÷ tổng; tỷ trọng PI = số PI của tổ chức ÷ tổng số PI (một PI có thể thuộc nhiều tổ chức nên tổng có thể vượt 100%).\nSo kỳ trước = so với cùng khoảng thời gian của kỳ trước: (kỳ này − kỳ trước) ÷ kỳ trước; kỳ trước bằng 0 thì hiển thị «kỳ trước không có». Tổ chức kỳ này không có mà kỳ trước có được xếp cuối.\nCùng kỳ = so với cùng khoảng năm trước; với Năm nay thì trùng với so kỳ trước nên chỉ hiển thị một.\nĐạt mục tiêu = số đã phân bổ ÷ mục tiêu tháng (cả năm là tổng các tháng); vạch dọc là tiến độ thời gian. Hôm nay, Tuần này không hiển thị mục tiêu.\nSố lần phân bổ = số thao tác phân bổ (một lần phân bổ nhiều chứng từ tính một lần); khách hàng lấy theo chứng từ.\nKhoảng thời gian (tuần bắt đầu thứ Hai) theo múi giờ trang; liệt kê mọi tổ chức sản xuất, không giới hạn theo ủy quyền.",
+        "sumQty": "Số SN đã phân bổ",
+        "sumJobs": "Số lần phân bổ",
+        "orgMeta": "{share}% số SN · {pis} PI ({piShare}% số PI) · {jobs} lần phân bổ",
+        "qty": "Đã phân bổ",
+        "last": "Phân bổ gần nhất",
+        "empty": "Không có SN nào được phân bổ trong khoảng này"
+      }
     },
     "trend": {
       "title": "Xu hướng tạo SN (theo {unit})",
@@ -513,7 +527,20 @@
       "prev": "Tổng {prev}",
       "total": "Tổng",
       "wan": "×10k",
-      "aria": "Biểu đồ số SN đã tạo theo tổ chức sản xuất"
+      "aria": "Biểu đồ số SN đã tạo theo tổ chức sản xuất",
+      "mode": {
+        "cum": "Lũy kế",
+        "bar": "Mới"
+      },
+      "alloc": {
+        "title": "Xu hướng phân bổ (theo {unit})",
+        "cumTitle": "Lũy kế đã phân bổ theo tổ chức (theo {unit})"
+      },
+      "cumTitle": "Lũy kế đã tạo theo tổ chức (theo {unit})",
+      "cumNote": "Cộng dồn từ đầu khoảng thời gian; điểm cuối bằng số trên bảng xếp hạng",
+      "prevCum": "Lũy kế {prev}",
+      "inc": "+{n} trong mốc này",
+      "cumAria": "Biểu đồ lũy kế SN theo tổ chức sản xuất"
     },
     "ost": {
       "title": "Sản xuất và giao theo tổ chức",

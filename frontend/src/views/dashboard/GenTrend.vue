@@ -1,41 +1,68 @@
 <template>
-  <!-- 生成趋势：各组织按时段分格堆叠（今日按时、本周/本月按日、本年按月），虚线为上期同期合计。口径同排行榜 -->
+  <!-- 生成趋势（口径同排行榜：按分配 / 按生成）。两种看法：
+       新增 = 各组织按时段分格堆叠（今日按时、本周/本月按日、本年按月），虚线为上期同期合计；
+       每日累计 = 各组织一条折线，从时段起点逐格累加（本年也按日），最后一点即排行榜上的数；只看一个组织时虚线为上期同期累计 -->
   <div class="trend" :class="{ big }">
     <div class="trend-head">
-      <span class="trend-title">{{ t("dashboard.trend.title", { unit: t(`dashboard.trend.unit.${period}`) }) }}</span>
+      <span class="trend-title">
+        {{ title }}
+        <el-radio-group v-model="mode" size="small" class="mode" @change="onMode">
+          <el-radio-button value="cum">{{ t("dashboard.trend.mode.cum") }}</el-radio-button>
+          <el-radio-button value="bar">{{ t("dashboard.trend.mode.bar") }}</el-radio-button>
+        </el-radio-group>
+        <span v-if="cum" class="muted note">{{ t("dashboard.trend.cumNote") }}</span>
+      </span>
       <div class="legend">
-        <span v-for="s in legend" :key="s.code" class="lg"><i class="sw" :style="{ background: s.color }" />{{ s.name }}</span>
-        <span class="lg"><i class="sw line" />{{ t("dashboard.trend.prev", { prev: prevLabel }) }}</span>
+        <span v-for="s in legend" :key="s.code" class="lg"><i class="sw" :class="{ ln: cum }" :style="{ background: s.color }" />{{ s.name }}</span>
+        <span v-if="prevPts" class="lg"><i class="sw line" />{{ prevName }}</span>
       </div>
     </div>
     <div ref="box" class="plot" @mouseleave="hover = -1">
-      <svg v-if="w > 0" :width="w" :height="H" role="img" :aria-label="t('dashboard.trend.aria')">
+      <svg v-if="w > 0" :width="w" :height="H" role="img" :aria-label="cum ? t('dashboard.trend.cumAria') : t('dashboard.trend.aria')">
         <!-- 网格与纵轴刻度 -->
         <g v-for="g in grid" :key="g.v">
           <line :x1="ML" :x2="w - MR" :y1="g.y" :y2="g.y" class="grid" :class="{ base: g.v === 0 }" />
           <text :x="ML - 6" :y="g.y + 4" text-anchor="end" class="axis">{{ short(g.v) }}</text>
         </g>
-        <!-- 悬停列底色 -->
-        <rect v-if="hover >= 0" :x="x(hover) - step / 2" :y="MT" :width="step" :height="ph" class="hov" />
-        <!-- 堆叠柱：段间留 2px 白缝，顶端圆角 -->
-        <g v-for="(b, i) in bars" :key="i">
-          <path v-for="seg in b" :key="seg.code" :d="seg.d" :fill="seg.color" />
-        </g>
-        <!-- 上期同期合计 -->
+        <!-- 悬停列底色（新增）/ 十字竖线（每日累计） -->
+        <rect v-if="hover >= 0 && !cum" :x="x(hover) - step / 2" :y="MT" :width="step" :height="ph" class="hov" />
+        <line v-if="hover >= 0 && cum" :x1="x(hover)" :x2="x(hover)" :y1="MT" :y2="MT + ph" class="cross" />
+        <template v-if="!cum">
+          <!-- 堆叠柱：段间留 2px 白缝，顶端圆角 -->
+          <g v-for="(b, i) in bars" :key="i">
+            <path v-for="seg in b" :key="seg.code" :d="seg.d" :fill="seg.color" />
+          </g>
+        </template>
+        <!-- 上期同期（新增：合计；每日累计：只看一个组织时该组织的累计） -->
         <polyline v-if="prevPts" :points="prevPts" class="prev" />
-        <template v-for="(p, i) in prevDots" :key="'p' + i"><circle v-if="p.v > 0" :cx="p.x" :cy="p.y" r="3" class="prev-dot" /></template>
+        <template v-if="!cum">
+          <template v-for="(p, i) in prevDots" :key="'p' + i"><circle v-if="p.v > 0" :cx="p.x" :cy="p.y" r="3" class="prev-dot" /></template>
+        </template>
+        <template v-else>
+          <!-- 各组织累计折线：2px，颜色按组织固定；只有一格时画点 -->
+          <polyline v-for="l in lines" :key="l.code" :points="l.pts" class="cum-line" :stroke="l.color" />
+          <template v-if="n === 1">
+            <circle v-for="l in lines" :key="'o' + l.code" :cx="x(0)" :cy="y(l.cum[0])" r="4" :fill="l.color" class="dot" />
+          </template>
+          <template v-if="hover >= 0">
+            <circle v-for="l in lines" :key="'h' + l.code" :cx="x(hover)" :cy="y(l.cum[hover])" r="4.5" :fill="l.color" class="dot" />
+          </template>
+        </template>
         <!-- 横轴标签（格子密时隔几个显示一个） -->
-        <text v-for="(lb, i) in data?.labels || []" v-show="i % every === 0 || i === n - 1" :key="'x' + i" :x="x(i)" :y="H - 6"
-          text-anchor="middle" class="axis">{{ lb }}</text>
+        <text v-for="(lb, i) in ready ? data.labels : []" v-show="showTick(i)" :key="'x' + i" :x="x(i)" :y="H - 6"
+          :text-anchor="i === n - 1 && step < 30 ? 'end' : 'middle'" class="axis">{{ lb }}</text>
         <!-- 悬停命中区（整列） -->
         <rect v-for="i in n" :key="'h' + i" :x="x(i - 1) - step / 2" :y="MT" :width="step" :height="ph" fill="transparent"
           @mouseenter="hover = i - 1" />
       </svg>
       <div v-if="tip" class="tip" :style="tip.style">
         <div class="tip-t">{{ tip.label }}</div>
-        <div v-for="r in tip.rows" :key="r.code" class="tip-r"><i class="sw" :style="{ background: r.color }" />{{ r.name }}<b>{{ num(r.v) }}</b></div>
+        <div v-for="r in tip.rows" :key="r.code" class="tip-r">
+          <i class="sw" :style="{ background: r.color }" />{{ r.name }}
+          <b>{{ num(r.v) }}<small v-if="cum" class="inc">{{ t("dashboard.trend.inc", { n: num(r.inc) }) }}</small></b>
+        </div>
         <div class="tip-r sum">{{ t("dashboard.trend.total") }}<b>{{ num(tip.total) }}</b></div>
-        <div class="tip-r muted">{{ t("dashboard.trend.prev", { prev: prevLabel }) }}<b>{{ num(tip.prev) }}</b></div>
+        <div v-if="tip.prev !== null" class="tip-r muted">{{ prevName }}<b>{{ num(tip.prev) }}</b></div>
       </div>
       <div v-if="data && !hasAny" class="empty muted">{{ t("dashboard.rank.empty") }}</div>
     </div>
@@ -47,8 +74,15 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "@/api";
 
-const props = defineProps<{ period: string; factoryCode: string | null; codes: string[]; big?: boolean }>();
+const props = defineProps<{ period: string; basis: string; factoryCode: string | null; codes: string[]; big?: boolean }>();
 const { t } = useI18n();
+/** 看法：cum 每日累计（默认）/ bar 新增；选过的记在本机 */
+const KEY_MODE = "sn.dashboard.trendMode";
+const mode = ref<"cum" | "bar">(localStorage.getItem(KEY_MODE) === "bar" ? "bar" : "cum");
+const cum = computed(() => mode.value === "cum");
+function onMode() {
+  localStorage.setItem(KEY_MODE, mode.value);
+}
 
 /** 分类色按固定顺序给到组织（按全部组织编码排序后的位置），不随名次、时段变；第 9 个起为灰色 */
 const PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
@@ -68,6 +102,19 @@ const ph = computed(() => H.value - MT - MB);
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString();
 const short = (v: number) => (v >= 10000 ? `${+(v / 10000).toFixed(1)}${t("dashboard.trend.wan")}` : v.toLocaleString());
 const prevLabel = computed(() => t(`dashboard.rank.prev.${props.period}`));
+/** 数据是否与当前看法一致（切换看法时旧数据先不画，避免按月的格配上按日的标题） */
+const ready = computed(() => !!data.value && !!data.value.cum === cum.value);
+const title = computed(() => {
+  const alloc = props.basis === "alloc";
+  // 每日累计时本年也按日（unit.month 即「日」）
+  const unit = t(`dashboard.trend.unit.${cum.value && props.period === "year" ? "month" : props.period}`);
+  if (cum.value) return t(alloc ? "dashboard.trend.alloc.cumTitle" : "dashboard.trend.cumTitle", { unit });
+  return t(alloc ? "dashboard.trend.alloc.title" : "dashboard.trend.title", { unit });
+});
+/** 上期对照：新增时为上期同期合计；每日累计只在只看一个组织时显示（全部组织时合计与单个组织量级不同，不放在一起） */
+const showPrev = computed(() => !cum.value || series.value.length === 1);
+const prevName = computed(() => (cum.value ? t("dashboard.trend.prevCum", { prev: prevLabel.value }) : t("dashboard.trend.prev", { prev: prevLabel.value })));
+const prevArr = computed<number[]>(() => (!ready.value || !showPrev.value ? [] : (cum.value ? data.value.prev_cum : data.value.prev) || []));
 
 const colorOf = computed(() => {
   // 按全部生产组织的编码顺序配色（后端给 codes），不随时段里有哪些组织、名次变化
@@ -78,17 +125,21 @@ const colorOf = computed(() => {
   all.forEach((c, i) => (m[c] = PALETTE[i] || OTHER));
   return m;
 });
-const series = computed<any[]>(() => data.value?.series || []);
+const series = computed<any[]>(() => (ready.value ? data.value?.series || [] : []));
 const legend = computed(() => series.value.map((s) => ({ code: s.factory_code, name: s.factory_name, color: colorOf.value[s.factory_code] })));
-const n = computed(() => (data.value?.labels || []).length);
-const hasAny = computed(() => (data.value?.totals || []).some((v: number) => v > 0) || (data.value?.prev || []).some((v: number) => v > 0));
+const n = computed(() => (ready.value ? data.value?.labels || [] : []).length);
+const hasAny = computed(() => (data.value?.totals || []).some((v: number) => v > 0) || prevArr.value.some((v: number) => v > 0));
 const step = computed(() => (n.value ? (w.value - ML - MR) / n.value : 0));
 const every = computed(() => Math.max(1, Math.ceil(40 / Math.max(1, step.value))));
 const x = (i: number) => ML + step.value * (i + 0.5);
+/** 横轴标签：每隔 every 个显示一个，最后一格总显示；离最后一格太近的那个让位，免得重叠（本年按日累计时格子很密） */
+const showTick = (i: number) => i === n.value - 1 || (i % every.value === 0 && n.value - 1 - i >= every.value * 0.8);
 
 /** 纵轴上限取「好看」的整数：1、2、2.5、5 × 10^k */
 const yMax = computed(() => {
-  const m = Math.max(1, ...(data.value?.totals || [0]), ...(data.value?.prev || [0]));
+  // 新增：堆叠后的合计；每日累计：各组织累计的最大值（折线不堆叠）
+  const tops = cum.value ? series.value.map((s) => s.cum[s.cum.length - 1] || 0) : ready.value ? data.value.totals : [];
+  const m = Math.max(1, ...tops, ...prevArr.value);
   const p = 10 ** Math.floor(Math.log10(m));
   for (const f of [1, 2, 2.5, 5, 10]) if (f * p >= m) return f * p;
   return 10 * p;
@@ -118,21 +169,32 @@ const bars = computed(() => {
     });
   });
 });
-const prevDots = computed(() => (data.value?.prev || []).map((v: number, i: number) => ({ x: x(i), y: y(v), v })));
-const prevPts = computed(() => ((data.value?.prev || []).some((v: number) => v > 0) ? prevDots.value.map((p: any) => `${p.x},${p.y}`).join(" ") : ""));
+const prevDots = computed(() => prevArr.value.map((v: number, i: number) => ({ x: x(i), y: y(v), v })));
+const prevPts = computed(() => (prevArr.value.some((v: number) => v > 0) ? prevDots.value.map((p: any) => `${p.x},${p.y}`).join(" ") : ""));
+/** 每日累计的折线 */
+const lines = computed(() =>
+  series.value.map((s) => ({
+    code: s.factory_code,
+    color: colorOf.value[s.factory_code],
+    cum: s.cum as number[],
+    pts: (s.cum as number[]).map((v, i) => `${x(i)},${y(v)}`).join(" "),
+  })),
+);
 
 const tip = computed(() => {
   const i = hover.value;
-  if (i < 0 || !data.value) return null;
+  if (i < 0 || !ready.value) return null;
+  // 新增：当格有数的组织；每日累计：到当格已有累计的组织，累计多的在前，附当格新增
   const rows = series.value
-    .filter((s) => s.values[i] > 0)
-    .map((s) => ({ code: s.factory_code, name: s.factory_name, color: colorOf.value[s.factory_code], v: s.values[i] }));
+    .filter((s) => (cum.value ? s.cum[i] : s.values[i]) > 0)
+    .map((s) => ({ code: s.factory_code, name: s.factory_name, color: colorOf.value[s.factory_code], v: cum.value ? s.cum[i] : s.values[i], inc: s.values[i] }))
+    .sort((a, b) => (cum.value ? b.v - a.v : 0));
   const left = x(i) > w.value * 0.6;
   return {
     label: data.value.labels[i],
     rows,
-    total: data.value.totals[i],
-    prev: data.value.prev[i],
+    total: cum.value ? data.value.totals_cum[i] : data.value.totals[i],
+    prev: showPrev.value ? prevArr.value[i] ?? 0 : null,
     style: left ? { right: `${w.value - x(i) + step.value / 2 + 6}px` } : { left: `${x(i) + step.value / 2 + 6}px` },
   };
 });
@@ -145,16 +207,22 @@ onMounted(() => {
 onBeforeUnmount(() => ro?.disconnect());
 
 async function load() {
-  data.value = await api.dashboardTrend({ period: props.period, factory_code: props.factoryCode });
+  data.value = await api.dashboardTrend({ period: props.period, factory_code: props.factoryCode, basis: props.basis, cum: cum.value ? 1 : undefined });
 }
-watch(() => [props.period, props.factoryCode], load, { immediate: true });
+watch(() => [props.period, props.factoryCode, props.basis, mode.value], load, { immediate: true });
 defineExpose({ load });
 </script>
 
 <style scoped>
 .trend { margin-top: 18px; }
 .trend-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 16px; margin-bottom: 6px; }
-.trend-title { font-weight: 600; font-size: 13px; }
+.trend-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-weight: 600; font-size: 13px; }
+.trend-title .note { font-weight: 400; font-size: 12px; }
+.sw.ln { height: 2px; width: 14px; border-radius: 1px; }
+.cross { stroke: #94a3b8; stroke-width: 1; }
+.cum-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dot { stroke: #fff; stroke-width: 2; pointer-events: none; }
+.inc { margin-left: 6px; font-weight: 400; color: #64748b; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--app-text, #334155); }
 .lg { display: inline-flex; align-items: center; gap: 5px; }
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }

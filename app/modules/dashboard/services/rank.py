@@ -13,8 +13,16 @@
   （今日比昨日同一时刻前；本月到 12-10 10:00 比 11-01 0 点到 11-10 10:00）；上月更短时截到本时段起点。
   环比 = (本期 − 上期) ÷ 上期，上期为 0 时不给百分比。
   汇总的生成数、PI 数与每个组织的生成数都给环比；本期没有、上期有的组织排在最后（生成数 0）。
+- 口径（basis，2026-12-10 补）：gen = 上面的「生成」口径（接口默认，原有调用不变）；
+  alloc = 分配后才算（首页默认）：取成功的分配操作痕迹
+  （sn_audit / sn_audit_archive，action = SN_ALLOCATE、result = OK），
+  按分配时间落在时段内，生产组织取分配到的组织，PI、单据取分配时的；客户取单据台账（sn_bill_ledger）。
+  与首页「今日 · 分配」同一来源同一口径（今日的分配合计 = 今日作业量里的分配数）；SN 导入的号也要分配后才算。
+  分配只会从待分配到已分配，不会撤回；之后删号、转单、转组织不回改（历史记录）。生成次数在此口径下为分配次数（一次分配操作算一次）。
+  读痕迹走 (action, created_at) / created_at 索引，不扫号池（号池的 allocated_at 没有索引）。
 - 全局可看（2026-12-09 确认）：所有页面账户都看全部生产组织的排行，不按授权组织过滤；只有汇总枚数，不含 SN 明细。
-- 只读 sn_gen_job、sn_import_item、sn_bill_ledger、sn_factory，不读号池，不改任何数据，与 MES 接口无关。
+- 只读 sn_gen_job、sn_import_item、sn_audit、sn_audit_archive、sn_bill_ledger、sn_factory，不读号池，
+  不改任何数据，与 MES 接口无关。
 """
 
 from __future__ import annotations
@@ -28,6 +36,8 @@ from app.db.session import db
 from app.modules.org.services import factories
 
 PERIODS = ("today", "week", "month", "year")
+#: 口径：alloc 分配后才算 / gen 生成（接口默认 gen，与原有调用一致）
+BASES = ("alloc", "gen")
 #: PI 排行列出的条数
 PI_TOP = 10
 
@@ -104,7 +114,44 @@ def year_ago_range(period: str, tz_offset_min: int, now: datetime | None = None)
     return ly - off, min(ly + (now - start), ly_end) - off
 
 
-def _rows(start: datetime, end: datetime) -> list[dict]:
+def check_basis(basis: str) -> str:
+    if basis not in BASES:
+        raise biz(ErrorCode.VALIDATION, detail="basis")
+    return basis
+
+
+_ALLOC_COLS = "id, created_at, trace_id, pi_no, factory_code, bill_no, qty"
+
+
+def alloc_src(start: datetime, end: datetime) -> tuple[str, list]:
+    """[start, end) 内成功的分配痕迹（在线表 + 归档表；归档过程中两边可能短暂各有一份，UNION 去重）。
+    返回（可放在 FROM 后的子查询，参数）。"""
+    w = " WHERE action = 'SN_ALLOCATE' AND result = 'OK' AND qty > 0 AND created_at >= %s AND created_at < %s"
+    sql = f"(SELECT {_ALLOC_COLS} FROM sn_audit{w} UNION SELECT {_ALLOC_COLS} FROM sn_audit_archive{w})"
+    return sql, [start, end, start, end]
+
+
+def _alloc_rows(start: datetime, end: datetime) -> list[dict]:
+    """[start, end) 内的分配：（分配操作，PI，生产组织，客户）一行；
+    job_id 为请求号（一次分配操作涉及多张单据时算一次）。"""
+    src, args = alloc_src(start, end)
+    job = "COALESCE(a.trace_id, CONCAT('#', a.id))"
+    cus = "COALESCE(l.customer_code, '')"
+    return db.all(
+        f"SELECT {job} job_id, a.pi_no, COALESCE(a.factory_code, '') org_code, {cus} customer_code, SUM(a.qty) qty, "
+        f"MAX(a.created_at) at FROM {src} a LEFT JOIN sn_bill_ledger l ON l.bill_no = a.bill_no "
+        f"GROUP BY {job}, a.pi_no, COALESCE(a.factory_code, ''), {cus}",
+        *args,
+    )
+
+
+def _rows(start: datetime, end: datetime, basis: str = "gen") -> list[dict]:
+    if basis == "alloc":
+        return _alloc_rows(start, end)
+    return _gen_rows(start, end)
+
+
+def _gen_rows(start: datetime, end: datetime) -> list[dict]:
     """[start, end) 内的生成与导入。生成：（生成任务，PI，生产组织，客户）一行，job_id 为任务 id；
     导入：（生产组织，PI，客户）一行，job_id 为空（导入不算生成次数）。
     客户取计划物料行的客户（早先的计划没有时取台账）。"""
@@ -181,15 +228,18 @@ def _targets(period: str, start: datetime, tz: int) -> dict[str, int] | None:
     }
 
 
-def compute(period: str, tz: int, factory_code: str | None = None, top: int | None = PI_TOP) -> dict:
-    """排行榜数据；top = PI、客户排行列出的条数（None = 全部，导出用）。"""
+def compute(
+    period: str, tz: int, factory_code: str | None = None, top: int | None = PI_TOP, basis: str = "gen"
+) -> dict:
+    """排行榜数据；top = PI、客户排行列出的条数（None = 全部，导出用）；basis = 口径（alloc / gen）。"""
+    check_basis(basis)
     start, end, prev_start, prev_end = period_range(period, tz)
     ly_start, ly_end = year_ago_range(period, tz, end)
     # 截止取现在后一秒：本秒内刚完成的生成也算进来
-    rows = _rows(start, end + timedelta(seconds=1))
-    prev_rows = _rows(prev_start, prev_end) if prev_end > prev_start else []
+    rows = _rows(start, end + timedelta(seconds=1), basis)
+    prev_rows = _rows(prev_start, prev_end, basis) if prev_end > prev_start else []
     # 本年的同比就是环比（去年同期），不再查一次
-    ly_rows = prev_rows if period == "year" else (_rows(ly_start, ly_end) if ly_end > ly_start else [])
+    ly_rows = prev_rows if period == "year" else (_rows(ly_start, ly_end, basis) if ly_end > ly_start else [])
     names = {
         r["factory_code"]: r["factory_name"] or "" for r in db.all("SELECT factory_code, factory_name FROM sn_factory")
     }
@@ -284,6 +334,7 @@ def compute(period: str, tz: int, factory_code: str | None = None, top: int | No
         elapsed = round((end - start) * 100 / length, 1)
     return {
         "period": period,
+        "basis": basis,
         "start": util.fmt(start),
         "prev_start": util.fmt(prev_start),
         "prev_end": util.fmt(prev_end),
@@ -317,5 +368,5 @@ def compute(period: str, tz: int, factory_code: str | None = None, top: int | No
     }
 
 
-def load(cu: CurrentUser, period: str = "month", factory_code: str | None = None) -> dict:
-    return compute(period, factories.tz_offset(cu.factories), factory_code)
+def load(cu: CurrentUser, period: str = "month", factory_code: str | None = None, basis: str = "gen") -> dict:
+    return compute(period, factories.tz_offset(cu.factories), factory_code, basis=basis)
