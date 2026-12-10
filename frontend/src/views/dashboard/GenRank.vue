@@ -1,5 +1,5 @@
 <template>
-  <!-- 首页「SN 生成排行榜」（给管理层看，只读）：只排生产组织，列 SN 数（分配后才算）与 PI 数。口径见后端 dashboard/services/rank.py。
+  <!-- 首页「排行榜」（原名 SN 生成排行榜；给管理层看，只读）：只排生产组织，列 SN 数（分配后才算）与 PI 数。口径见后端 dashboard/services/rank.py。
        2026-12-10：客户排行、PI 排行、按生成口径、占比 / 环比 / 同比 / 目标达成都已移除 -->
   <div class="surface rank" :class="{ big }">
     <div class="surface__title">

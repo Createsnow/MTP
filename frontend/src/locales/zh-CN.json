@@ -448,7 +448,7 @@
       "REVOKED": "已撤销"
     },
     "rank": {
-      "title": "SN 生成排行榜",
+      "title": "排行榜",
       "period": {
         "today": "今日",
         "week": "本周",

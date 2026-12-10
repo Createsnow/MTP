@@ -39,7 +39,7 @@ M = {
 "dashboard.jobStatus.CANCELED": ("已取消", "Canceled", "Đã hủy"),
 "dashboard.jobStatus.REVOKED": ("已撤销", "Revoked", "Đã thu hồi"),
 # SN 生成排行榜（2026-12-09，给管理层看）
-"dashboard.rank.title": ("SN 生成排行榜", "SN generation leaderboard", "Bảng xếp hạng tạo SN"),
+"dashboard.rank.title": ("排行榜", "Leaderboard", "Bảng xếp hạng"),
 "dashboard.rank.period.today": ("今日", "Today", "Hôm nay"),
 "dashboard.rank.period.week": ("本周", "This week", "Tuần này"),
 "dashboard.rank.period.month": ("本月", "This month", "Tháng này"),

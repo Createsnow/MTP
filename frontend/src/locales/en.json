@@ -448,7 +448,7 @@
       "REVOKED": "Revoked"
     },
     "rank": {
-      "title": "SN generation leaderboard",
+      "title": "Leaderboard",
       "period": {
         "today": "Today",
         "week": "This week",
