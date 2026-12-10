@@ -451,7 +451,7 @@
     },
     "rank": {
       "title": "Bảng xếp hạng tạo SN",
-      "help": "Xếp hạng tổ chức sản xuất theo số SN đã tạo; bên phải là Top 10 PI. Bấm một tổ chức để chỉ xem PI của tổ chức đó.\nCùng cách tính với Tổng đã tạo trên trang này: số SN tạo thành công tại hệ thống (theo thời gian tạo) cộng SN nhập (theo thời gian nhập, không tính phiếu nhập đã xóa); xóa số, chuyển chứng từ, chuyển tổ chức sau đó không làm thay đổi.\nSố lần tạo = số tác vụ tạo thành công (nhập không tính là lần tạo); tổ chức là tổ chức sản xuất của lệnh lúc tạo.\nKhoảng thời gian (tuần bắt đầu từ thứ Hai) theo múi giờ của trang; liệt kê mọi tổ chức sản xuất, không chỉ tổ chức được ủy quyền.",
+      "help": "Xếp hạng tổ chức sản xuất theo số SN đã tạo; bên phải là Top 10 PI. Bấm một tổ chức để chỉ xem PI của tổ chức đó, có thêm cột Trong tổ chức.\nCùng cách tính với Tổng đã tạo trên trang này: số SN tạo thành công tại hệ thống (theo thời gian tạo) cộng SN nhập (theo thời gian nhập, không tính phiếu nhập đã xóa); xóa số, chuyển chứng từ, chuyển tổ chức sau đó không làm thay đổi.\nTỷ trọng = số SN của tổ chức (PI) ÷ tổng số SN; tỷ trọng PI = số PI của tổ chức ÷ tổng số PI (một PI có thể thuộc nhiều tổ chức nên tổng có thể vượt 100%).\nSo sánh = với cùng khoảng thời gian của kỳ trước (hôm nay so với hôm qua đến cùng giờ, tháng này so với cùng kỳ tháng trước...): (kỳ này − kỳ trước) ÷ kỳ trước; kỳ trước bằng 0 thì hiện kỳ trước không có. Tổ chức kỳ này không có mà kỳ trước có được xếp cuối.\nSố lần tạo = số tác vụ tạo thành công (nhập không tính là lần tạo); tổ chức là tổ chức sản xuất của lệnh lúc tạo.\nKhoảng thời gian (tuần bắt đầu từ thứ Hai) theo múi giờ của trang; liệt kê mọi tổ chức sản xuất, không chỉ tổ chức được ủy quyền.",
       "period": {
         "today": "Hôm nay",
         "week": "Tuần này",
@@ -465,7 +465,18 @@
       "sumOrgs": "Số tổ chức sản xuất",
       "byOrg": "Xếp hạng tổ chức sản xuất",
       "orgHint": "Bấm tổ chức để xem PI",
-      "orgMeta": "{pis} PI · {jobs} lần tạo · {share}%",
+      "orgMeta": "{share}% số SN · {pis} PI ({piShare}% số PI) · {jobs} lần tạo",
+      "share": "Tỷ trọng",
+      "orgShare": "Trong tổ chức",
+      "prev": {
+        "today": "cùng kỳ hôm qua",
+        "week": "cùng kỳ tuần trước",
+        "month": "cùng kỳ tháng trước",
+        "year": "cùng kỳ năm trước"
+      },
+      "compare": "So với {prev} ({from} – {to})",
+      "prevQty": "{prev}: {n}",
+      "new": "kỳ trước không có",
       "lastAt": "gần nhất {time}",
       "byPi": "Top {n} PI",
       "allOrgs": "Tất cả tổ chức",

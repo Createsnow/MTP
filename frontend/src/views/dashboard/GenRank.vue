@@ -14,15 +14,19 @@
     <div class="rank-sum">
       <div v-for="s in sums" :key="s.key" class="rank-sum__item">
         <div class="v num">{{ num(s.value) }}</div>
-        <div class="l">{{ s.label }}</div>
+        <div class="l">
+          {{ s.label }}
+          <span v-if="s.chg" class="chg" :class="s.chg.cls">{{ s.chg.text }}</span>
+        </div>
       </div>
       <div class="rank-sum__since muted">
-        {{ data?.start ? t("dashboard.rank.since", { time: fmt(data.start, false), tz: tzLabel(data.tz_offset_min) }) : "" }}
+        <div v-if="data?.start">{{ t("dashboard.rank.since", { time: fmt(data.start, false), tz: tzLabel(data.tz_offset_min) }) }}</div>
+        <div v-if="data?.prev_start">{{ t("dashboard.rank.compare", { prev: prevLabel, from: fmt(data.prev_start), to: fmt(data.prev_end) }) }}</div>
       </div>
     </div>
 
     <el-row :gutter="20" v-loading="loading">
-      <el-col :md="13" :xs="24">
+      <el-col :md="12" :xs="24">
         <div class="rank-sub">
           <span>{{ t("dashboard.rank.byOrg") }}</span>
           <span class="muted">{{ t("dashboard.rank.orgHint") }}</span>
@@ -34,39 +38,50 @@
           <div class="org-main">
             <div class="org-line">
               <span class="org-name" :title="o.factory_code">{{ o.factory_name }}</span>
-              <span class="org-qty num">{{ num(o.qty) }}</span>
+              <span class="org-right">
+                <span v-if="chg(o.qty, o.prev_qty, o.change)" class="chg" :class="chg(o.qty, o.prev_qty, o.change)!.cls"
+                  :title="t('dashboard.rank.prevQty', { prev: prevLabel, n: num(o.prev_qty) })">{{ chg(o.qty, o.prev_qty, o.change)!.text }}</span>
+                <span class="org-qty num">{{ num(o.qty) }}</span>
+              </span>
             </div>
             <div class="bar"><i :style="{ width: barWidth(o.qty) }" /></div>
             <div class="org-meta muted">
-              {{ t("dashboard.rank.orgMeta", { pis: num(o.pis), jobs: num(o.jobs), share: o.share }) }}
+              {{ t("dashboard.rank.orgMeta", { share: o.share, pis: num(o.pis), piShare: o.pi_share, jobs: num(o.jobs) }) }}
               <template v-if="o.last_at"> · {{ t("dashboard.rank.lastAt", { time: fmt(o.last_at) }) }}</template>
             </div>
           </div>
         </div>
       </el-col>
-      <el-col :md="11" :xs="24">
+      <el-col :md="12" :xs="24">
         <div class="rank-sub">
           <span>{{ t("dashboard.rank.byPi", { n: TOP }) }}<span class="muted"> · {{ pickedName || t("dashboard.rank.allOrgs") }}</span></span>
           <el-button v-if="picked" link type="primary" @click="pick(picked)">{{ t("dashboard.rank.showAll") }}</el-button>
         </div>
         <el-table :data="data?.pis || []" size="small" :empty-text="t('dashboard.rank.empty')">
-          <el-table-column :label="t('dashboard.rank.no')" width="56" align="center">
+          <el-table-column :label="t('dashboard.rank.no')" width="48" align="center">
             <template #default="{ row }"><span class="medal sm" :class="`m${row.rank}`">{{ row.rank }}</span></template>
           </el-table-column>
-          <el-table-column label="PI" min-width="110" show-overflow-tooltip>
+          <el-table-column label="PI" min-width="96" show-overflow-tooltip>
             <template #default="{ row }">
               <el-button v-if="canOpen(row)" link type="primary" @click="router.push({ path: '/generate', query: { pi: row.pi_no } })">{{ row.pi_no }}</el-button>
               <span v-else>{{ row.pi_no }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('common.factory')" min-width="120" show-overflow-tooltip>
+          <el-table-column :label="t('common.factory')" min-width="90" show-overflow-tooltip>
             <template #default="{ row }">{{ row.orgs.map((x: any) => x.factory_name).join("、") }}</template>
           </el-table-column>
-          <el-table-column :label="t('dashboard.rank.qty')" align="right" width="96">
+          <el-table-column :label="t('dashboard.rank.qty')" align="right" width="80">
             <template #default="{ row }"><span class="num strong">{{ num(row.qty) }}</span></template>
           </el-table-column>
-          <el-table-column :label="t('dashboard.rank.last')" width="140">
-            <template #default="{ row }">{{ fmt(row.last_at) }}</template>
+          <el-table-column :label="t('dashboard.rank.share')" align="right" width="64">
+            <template #default="{ row }"><span class="num">{{ row.share }}%</span></template>
+          </el-table-column>
+          <el-table-column v-if="picked" :label="t('dashboard.rank.orgShare')" align="right" width="76">
+            <template #default="{ row }"><span class="num strong">{{ row.org_share }}%</span></template>
+          </el-table-column>
+          <el-table-column :label="t('dashboard.rank.last')" width="100">
+            <!-- 只显示 月-日 时:分，完整时间放在悬停提示里 -->
+            <template #default="{ row }"><span :title="fmt(row.last_at)">{{ shortTime(row.last_at) }}</span></template>
           </el-table-column>
         </el-table>
         <div v-if="(data?.pi_total || 0) > TOP" class="muted more">{{ t("dashboard.rank.piMore", { n: num(data?.pi_total) }) }}</div>
@@ -109,12 +124,21 @@ const canOpen = (row: any) =>
 const orgs = computed<any[]>(() => data.value?.orgs || []);
 const pickedName = computed(() => orgs.value.find((o) => o.factory_code === picked.value)?.factory_name || picked.value);
 const maxQty = computed(() => Math.max(1, ...orgs.value.map((o) => o.qty)));
-const barWidth = (q: number) => `${Math.max(2, (q * 100) / maxQty.value)}%`;
+const shortTime = (v: string | null) => (v ? String(fmt(v)).slice(5, 16) : "—");
+const barWidth = (q: number) => (q ? `${Math.max(2, (q * 100) / maxQty.value)}%` : "0");
+/** 上期名称：昨日 / 上周 / 上月 / 去年（同期） */
+const prevLabel = computed(() => t(`dashboard.rank.prev.${data.value?.period || period.value}`));
+/** 环比标记：上期为 0 时本期有数显示「新增」，都为 0 不显示 */
+function chg(cur: number, prev: number, change: number | null | undefined) {
+  if (change === null || change === undefined) return cur > 0 && !prev ? { text: t("dashboard.rank.new"), cls: "up" } : null;
+  if (change === 0) return { text: "0%", cls: "flat" };
+  return { text: `${change > 0 ? "↑" : "↓"} ${Math.abs(change)}%`, cls: change > 0 ? "up" : "down" };
+}
 const sums = computed(() => {
   const s = data.value?.summary || {};
   return [
-    { key: "qty", label: t("dashboard.rank.sumQty"), value: s.qty },
-    { key: "pis", label: t("dashboard.rank.sumPis"), value: s.pis },
+    { key: "qty", label: t("dashboard.rank.sumQty"), value: s.qty, chg: chg(s.qty, s.prev_qty, s.qty_change) },
+    { key: "pis", label: t("dashboard.rank.sumPis"), value: s.pis, chg: chg(s.pis, s.prev_pis, s.pis_change) },
     { key: "jobs", label: t("dashboard.rank.sumJobs"), value: s.jobs },
     { key: "orgs", label: t("dashboard.rank.sumOrgs"), value: s.orgs },
   ];
@@ -163,6 +187,12 @@ load(false);
 .org-line { display: flex; justify-content: space-between; gap: 8px; }
 .org-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .org-qty { font-weight: 700; font-size: 16px; }
+.org-right { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.chg { display: inline-block; font-size: 12px; font-weight: 600; padding: 0 6px; border-radius: 4px; line-height: 18px; white-space: nowrap; }
+.chg.up { color: #15803d; background: #dcfce7; }
+.chg.down { color: #b91c1c; background: #fee2e2; }
+.chg.flat { color: #64748b; background: #f1f5f9; }
+.rank-sum__since { text-align: right; line-height: 1.7; }
 .bar { height: 8px; border-radius: 4px; background: var(--el-fill-color); margin: 6px 0 4px; overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #60a5fa, #1d4ed8); }
 .org-row:not(.top) .bar i { background: #93c5fd; }

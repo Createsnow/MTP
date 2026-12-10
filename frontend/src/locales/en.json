@@ -451,7 +451,7 @@
     },
     "rank": {
       "title": "SN generation leaderboard",
-      "help": "Ranks production orgs by SNs generated; on the right, the top 10 PIs. Click an org to see only its PIs.\nSame basis as Total generated on this page: SNs generated successfully here (by generation time) plus imported SNs (by import time, excluding deleted imports); later deletions and transfers do not change it.\nGeneration runs = successful generation jobs (imports are not counted as runs); the org is the order's production org at generation.\nPeriods (weeks start on Monday) use the page time zone; every production org is listed, not only authorized ones.",
+      "help": "Ranks production orgs by SNs generated; on the right, the top 10 PIs. Click an org to see only its PIs, with an extra Of org column.\nSame basis as Total generated on this page: SNs generated successfully here (by generation time) plus imported SNs (by import time, excluding deleted imports); later deletions and transfers do not change it.\nShare = SNs of the org (PI) ÷ all SNs; PI share = PIs of the org ÷ all PIs (a PI can span several orgs, so org PI shares may add up to over 100%).\nChange = compared with the same span of the previous period (today vs yesterday up to the same time, this month vs the same days last month, etc.): (current − previous) ÷ previous; shows new when the previous period had none. Orgs with nothing now but some last period are listed last.\nGeneration runs = successful generation jobs (imports are not counted as runs); the org is the order's production org at generation.\nPeriods (weeks start on Monday) use the page time zone; every production org is listed, not only authorized ones.",
       "period": {
         "today": "Today",
         "week": "This week",
@@ -465,7 +465,18 @@
       "sumOrgs": "Production orgs",
       "byOrg": "Production org ranking",
       "orgHint": "Click an org to see its PIs",
-      "orgMeta": "{pis} PI(s) · {jobs} run(s) · {share}%",
+      "orgMeta": "{share}% of SNs · {pis} PI(s) ({piShare}% of PIs) · {jobs} run(s)",
+      "share": "Share",
+      "orgShare": "Of org",
+      "prev": {
+        "today": "same time yesterday",
+        "week": "same time last week",
+        "month": "same time last month",
+        "year": "same time last year"
+      },
+      "compare": "Compared with {prev} ({from} – {to})",
+      "prevQty": "{prev}: {n}",
+      "new": "new",
       "lastAt": "last {time}",
       "byPi": "Top {n} PIs",
       "allOrgs": "All orgs",
