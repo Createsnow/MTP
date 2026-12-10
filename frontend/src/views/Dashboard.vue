@@ -3,22 +3,49 @@
     <!-- 页头「刷新」按钮由 usePageRefresh 提供；页面在前台时每 60 秒自动刷新 -->
     <PageHead :title="t('dashboard.title', { name: store.profile?.name || '' })" :desc="scopeDesc" />
 
-    <div class="kpi-grid">
-      <div v-for="k in kpis" :key="k.key" class="kpi" :class="{ link: !!k.to, alarm: k.alarm && (k.value || 0) > 0 }" @click="k.to && router.push(k.to)">
-        <div class="v">{{ num(k.value) }}</div>
-        <div class="l">{{ k.label }}</div>
+    <!-- 概览：一行三张分组卡片（在途 / 今日作业 / 异常），每个数字只出现一次；可点的数字跳到对应页面 -->
+    <div class="ov">
+      <div class="ov-card">
+        <div class="ov-h">{{ t("dashboard.ov.flow") }}</div>
+        <div class="ov-nums">
+          <div v-for="k in flowKpis" :key="k.key" class="ov-n" :class="{ link: !!k.to }" @click="go(k.to)">
+            <div class="v num">{{ num(k.value) }}</div>
+            <div class="l">{{ k.label }}</div>
+          </div>
+        </div>
       </div>
-    </div>
 
-    <!-- 今日作业量：一行小数字（订单变更提醒已在上方卡片，不再另起横幅） -->
-    <div class="surface">
-      <div class="surface__title">
-        <span>{{ t("dashboard.today") }}</span>
-        <span class="muted">{{ t("dashboard.todaySince", { time: fmt(data?.today_start, false), tz: tzLabel(data?.tz_offset_min) }) }}</span>
+      <div class="ov-card">
+        <div class="ov-h">
+          <span>{{ t("dashboard.today") }}</span>
+          <span class="muted ov-since">{{ t("dashboard.todaySince", { time: fmt(data?.today_start, false), tz: tzLabel(data?.tz_offset_min) }) }}</span>
+        </div>
+        <div class="ov-nums">
+          <div v-for="r in todayRows" :key="r.key" class="ov-n">
+            <div class="v num">{{ num(r.qty) }}</div>
+            <div class="l">{{ r.label }}</div>
+          </div>
+        </div>
+        <div v-if="footKpis.length" class="ov-foot muted">
+          <span v-for="k in footKpis" :key="k.key" :class="{ link: !!k.to }" @click="go(k.to)">{{ k.label }} <b class="num">{{ num(k.value) }}</b></span>
+        </div>
       </div>
-      <div class="today">
-        <div v-for="r in todayRows" :key="r.key" class="today-i">
-          <span class="num">{{ num(r.qty) }}</span><span class="muted">{{ r.label }}</span>
+
+      <div class="ov-card" :class="{ bad: alarmOn.length }">
+        <div class="ov-h">
+          <span>{{ t("dashboard.ov.alarm") }}</span>
+          <span v-if="alarmOn.length" class="ov-badge num">{{ alarmOn.length }}</span>
+        </div>
+        <div v-if="!alarmOn.length" class="ov-ok">
+          <el-icon><CircleCheckFilled /></el-icon>{{ t("dashboard.ov.allOk") }}
+        </div>
+        <div v-else class="ov-alarms">
+          <span v-for="k in alarmOn" :key="k.key" class="ov-chip" :class="{ link: !!k.to }" @click="go(k.to)">
+            {{ k.label }}<b class="num">{{ num(k.value) }}</b>
+          </span>
+        </div>
+        <div v-if="alarmOn.length < alarmKpis.length" class="ov-foot muted">
+          {{ t("dashboard.ov.zeroOthers", { items: alarmKpis.filter((k) => !(k.value || 0)).map((k) => k.label).join("、") }) }}
         </div>
       </div>
     </div>
@@ -136,6 +163,7 @@ import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import { BATCH_RESULT_TYPE, batchResultLabel, batchSourceLabel, batchTypeLabel, statusLabel } from "@/constants";
 import { tzLabel } from "@/utils/time";
+import { CircleCheckFilled } from "@element-plus/icons-vue";
 import PageHead from "@/components/PageHead.vue";
 import GenRank from "@/views/dashboard/GenRank.vue";
 import OrgStatus from "@/views/dashboard/OrgStatus.vue";
@@ -176,6 +204,17 @@ const kpis = computed<Kpi[]>(() => {
   // 审计员只有 SN 查询（明细页签，可导出）：已分配跳 SN 查询，其他跳转不给
   return store.canAct ? rows : rows.map((r) => (r.to?.startsWith("/query") || r.key === "ALLOCATED" ? { ...r, to: "/query" } : { ...r, to: undefined }));
 });
+
+/** 概览三张卡片的分组：在途（号池状态）、今日卡片底部（累计生成、生成中任务）、异常（不为 0 的才醒目列出） */
+const FLOW = ["PENDING_ALLOC", "TO_PUSH", "ALLOCATED"];
+const FOOT = ["total", "running"];
+const flowKpis = computed(() => kpis.value.filter((k) => FLOW.includes(k.key)));
+const footKpis = computed(() => kpis.value.filter((k) => FOOT.includes(k.key)));
+const alarmKpis = computed(() => kpis.value.filter((k) => k.alarm));
+const alarmOn = computed(() => alarmKpis.value.filter((k) => (k.value || 0) > 0));
+function go(to?: string) {
+  if (to) router.push(to);
+}
 
 /** 今日：生成、分配、推送（按确认方式分列）、MES 拉取、转单。 */
 const TODAY_KEYS = ["SN_GENERATE", "SN_ALLOCATE", "CONFIRM_RECEIPT", "CONFIRM_MANUAL", "SN_PULL", "TRANSFER_BILL"];
@@ -245,10 +284,25 @@ usePageRefresh(refresh, { interval: 60_000 });
 </script>
 
 <style scoped>
-.today { display: flex; flex-wrap: wrap; gap: 8px 28px; }
-.today-i { display: inline-flex; align-items: baseline; gap: 6px; }
-.today-i .num { font-size: 18px; font-weight: 700; color: var(--el-color-primary); }
-.today-i .muted { font-size: 12px; }
+.ov { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 1100px) { .ov { grid-template-columns: 1fr; } }
+.ov-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; background: var(--app-surface); border: 1px solid var(--app-line); border-radius: 10px; }
+.ov-card.bad { border-color: #fecaca; background: linear-gradient(180deg, #fff5f5, var(--app-surface) 60%); }
+.ov-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 14px; }
+.ov-since { font-weight: 400; font-size: 12px; }
+.ov-nums { display: flex; flex-wrap: wrap; gap: 10px 28px; }
+.ov-n .v { font-size: 22px; font-weight: 700; color: var(--el-color-primary); line-height: 1.2; }
+.ov-n .l { font-size: 12px; color: var(--app-muted); margin-top: 2px; }
+.ov-foot { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 12px; margin-top: auto; padding-top: 10px; border-top: 1px dashed var(--app-line); }
+.ov-foot b { color: var(--el-text-color-primary); margin-left: 2px; }
+.ov-ok { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 700; color: #16a34a; flex: 1; }
+.ov-ok .el-icon { font-size: 24px; }
+.ov-badge { min-width: 20px; padding: 0 6px; line-height: 20px; border-radius: 10px; text-align: center; font-size: 12px; color: #fff; background: var(--el-color-danger); }
+.ov-alarms { display: flex; flex-wrap: wrap; gap: 8px; }
+.ov-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 6px; font-size: 13px; color: #b91c1c; background: #fee2e2; }
+.ov-chip b { font-size: 16px; }
+.link { cursor: pointer; }
+.ov-n.link:hover .v, .ov-foot .link:hover, .ov-chip.link:hover { text-decoration: underline; }
 .board { display: flex; flex-direction: column; gap: 16px; }
 .board.big { position: fixed; inset: 0; z-index: 2000; overflow: auto; padding: 18px 24px; background: #eef2f7; }
 .board-head { display: flex; justify-content: space-between; align-items: baseline; }
@@ -256,7 +310,4 @@ usePageRefresh(refresh, { interval: 60_000 });
 .board-clock { font-size: 18px; color: #475569; }
 .pend-tabs :deep(.el-tabs__header) { margin-bottom: 8px; }
 .cnt { margin-left: 6px; padding: 0 6px; line-height: 18px; border-radius: 9px; font-size: 12px; color: #b91c1c; background: #fee2e2; }
-.kpi.link { cursor: pointer; transition: border-color 0.15s; }
-.kpi.link:hover { border-color: var(--el-color-primary); }
-.kpi.alarm .v { color: var(--el-color-danger); }
 </style>

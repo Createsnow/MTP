@@ -414,6 +414,12 @@
     "orderAlertKpi": "Order change alerts",
     "runningJobs": "Running generation jobs",
     "totalGenerated": "Total generated",
+    "ov": {
+      "flow": "In progress",
+      "alarm": "Issues",
+      "allOk": "All clear",
+      "zeroOthers": "None: {items}"
+    },
     "today": "Today",
     "todaySince": "Since {time} ({tz})",
     "todayItem": {

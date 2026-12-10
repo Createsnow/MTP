@@ -414,6 +414,12 @@
     "orderAlertKpi": "Cảnh báo thay đổi lệnh",
     "runningJobs": "Tác vụ đang tạo",
     "totalGenerated": "Tổng đã tạo",
+    "ov": {
+      "flow": "Đang xử lý",
+      "alarm": "Bất thường",
+      "allOk": "Tất cả bình thường",
+      "zeroOthers": "Không có: {items}"
+    },
     "today": "Hôm nay",
     "todaySince": "Từ {time} ({tz})",
     "todayItem": {

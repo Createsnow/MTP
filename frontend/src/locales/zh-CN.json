@@ -414,7 +414,13 @@
     "orderAlertKpi": "订单变更提醒",
     "runningJobs": "生成中的任务",
     "totalGenerated": "累计生成",
-    "today": "今日作业量",
+    "ov": {
+      "flow": "在途",
+      "alarm": "异常",
+      "allOk": "全部正常",
+      "zeroOthers": "无异常：{items}"
+    },
+    "today": "今日作业",
     "todaySince": "自 {time}（{tz}）起",
     "todayItem": {
       "SN_GENERATE": "生成",
