@@ -94,6 +94,7 @@ REPORT_REGISTER_REVERT = "REPORT_REGISTER_REVERT"
 REPORT_REGISTER_ROLLBACK = "REPORT_REGISTER_ROLLBACK"
 REPORT_REGISTER_RESTORE = "REPORT_REGISTER_RESTORE"
 REPORT_REGISTER_RELEASE = "REPORT_REGISTER_RELEASE"
+REPORT_GEN_TARGET = "REPORT_GEN_TARGET"
 OTHER = "OTHER"
 
 
@@ -275,6 +276,7 @@ _PATH_ACTIONS = (
     (r"/api/delivery/alerts/\d+/handle", SN_ALERT_HANDLE),
     (r"/api/transfers/bill.*", TRANSFER_BILL),
     (r"/api/transfers/org/direct", TRANSFER_DIRECT),
+    (r"/api/report/gen-target", REPORT_GEN_TARGET),
     (r"/api/report/register/undo", REPORT_REGISTER_UNDO),
     (r"/api/report/register/redo", REPORT_REGISTER_REDO),
     (r"/api/report/register/rollback", REPORT_REGISTER_ROLLBACK),

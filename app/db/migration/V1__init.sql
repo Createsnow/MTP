@@ -1051,3 +1051,15 @@ CREATE TABLE rpt_register_release (
   PRIMARY KEY (id),
   KEY ix_rpt_release_commit (commit_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登记表发布版本';
+
+-- 首页 SN 生成排行榜的月度生成目标（2026-12-10）：每个生产组织每月一行，系统管理员维护；达成率 = 生成数 ÷ 目标
+CREATE TABLE rpt_gen_target (
+  factory_code  VARCHAR(64)   NOT NULL COMMENT '生产组织编码',
+  ym            CHAR(7)       NOT NULL COMMENT '月份 YYYY-MM（按页面时区的自然月）',
+  target_qty    BIGINT        NOT NULL COMMENT '目标生成枚数（> 0；不设目标即没有这一行）',
+  updated_by    VARCHAR(32)   NOT NULL,
+  updated_name  VARCHAR(64)   NOT NULL DEFAULT '',
+  updated_at    DATETIME      NOT NULL,
+  PRIMARY KEY (factory_code, ym),
+  KEY ix_rpt_target_ym (ym)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='月度生成目标';

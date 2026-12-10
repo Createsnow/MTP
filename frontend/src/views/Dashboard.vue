@@ -3,15 +3,6 @@
     <!-- 页头「刷新」按钮由 usePageRefresh 提供；页面在前台时每 60 秒自动刷新 -->
     <PageHead :title="t('dashboard.title', { name: store.profile?.name || '' })" :desc="scopeDesc" />
 
-    <!-- 平台名称与定位 -->
-    <div class="surface hero">
-      <el-icon :size="28" class="hero-icon"><Stamp /></el-icon>
-      <div class="hero-text">
-        <div class="hero-name">{{ t("app.title") }}</div>
-        <p class="hero-desc">{{ t("app.desc") }}</p>
-      </div>
-    </div>
-
     <div class="kpi-grid">
       <div v-for="k in kpis" :key="k.key" class="kpi" :class="{ link: !!k.to, alarm: k.alarm && (k.value || 0) > 0 }" @click="k.to && router.push(k.to)">
         <div class="v">{{ num(k.value) }}</div>
@@ -19,39 +10,30 @@
       </div>
     </div>
 
-    <!-- SN 生成排行榜（管理层看）：放在在途数字之后、今日作业量之前 -->
-    <GenRank ref="rankRef" />
+    <!-- 管理看板：SN 生成排行榜 + 各组织状况；「大屏」时整块全屏、字号放大、时段自动轮换 -->
+    <div ref="boardRef" class="board" :class="{ big }">
+      <div v-if="big" class="board-head">
+        <span class="board-name">{{ t("dashboard.big.title") }}</span>
+        <span class="num board-clock">{{ clock }}</span>
+      </div>
+      <GenRank ref="rankRef" :big="big" @big="setBig" />
+      <OrgStatus ref="statusRef" :big="big" />
+    </div>
 
-    <el-row :gutter="16">
-      <el-col :md="12" :xs="24">
-        <div class="surface">
-          <div class="surface__title">
-            <span>{{ t("dashboard.today") }}</span>
-            <span class="muted">{{ t("dashboard.todaySince", { time: fmt(data?.today_start, false), tz: tzLabel(data?.tz_offset_min) }) }}</span>
-          </div>
-          <el-table :data="todayRows" size="small" :empty-text="t('common.empty')">
-            <el-table-column :label="t('dashboard.item')">
-              <template #default="{ row }">{{ row.label }}</template>
-            </el-table-column>
-            <el-table-column :label="t('common.qty')" align="right" width="120">
-              <template #default="{ row }"><span class="num">{{ num(row.qty) }}</span></template>
-            </el-table-column>
-          </el-table>
+    <!-- 今日作业量：一行小数字（原来的表格 + 快捷入口去掉，快捷入口与左侧菜单重复） -->
+    <div class="surface">
+      <div class="surface__title">
+        <span>{{ t("dashboard.today") }}</span>
+        <span class="muted">{{ t("dashboard.todaySince", { time: fmt(data?.today_start, false), tz: tzLabel(data?.tz_offset_min) }) }}</span>
+      </div>
+      <div class="today">
+        <div v-for="r in todayRows" :key="r.key" class="today-i">
+          <span class="num">{{ num(r.qty) }}</span><span class="muted">{{ r.label }}</span>
         </div>
-      </el-col>
-      <el-col :md="12" :xs="24">
-        <div class="surface">
-          <div class="surface__title">{{ t("dashboard.shortcuts") }}</div>
-          <div class="shortcuts">
-            <el-button v-for="s in shortcuts" :key="s.path" @click="router.push(s.path)">
-              <el-icon><component :is="s.icon" /></el-icon><span>{{ t(s.title) }}</span>
-            </el-button>
-          </div>
-          <el-alert v-if="(data?.order_alerts || 0) > 0" type="warning" :closable="false" show-icon class="mt"
-            :title="t('dashboard.orderAlerts', { n: data?.order_alerts })" />
-        </div>
-      </el-col>
-    </el-row>
+      </div>
+      <el-alert v-if="(data?.order_alerts || 0) > 0" type="warning" :closable="false" show-icon class="mt"
+        :title="t('dashboard.orderAlerts', { n: data?.order_alerts })" />
+    </div>
 
     <div v-if="store.canAct" class="surface">
       <div class="surface__title">
@@ -142,7 +124,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { api } from "@/api";
@@ -151,9 +133,9 @@ import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import { BATCH_RESULT_TYPE, batchResultLabel, batchSourceLabel, batchTypeLabel, statusLabel } from "@/constants";
 import { tzLabel } from "@/utils/time";
-import { MENU, menuAllowed } from "@/router";
 import PageHead from "@/components/PageHead.vue";
 import GenRank from "@/views/dashboard/GenRank.vue";
+import OrgStatus from "@/views/dashboard/OrgStatus.vue";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -161,6 +143,10 @@ const store = useAuthStore();
 const { fmt } = useTime();
 const data = ref<any>(null);
 const rankRef = ref<InstanceType<typeof GenRank> | null>(null);
+const statusRef = ref<InstanceType<typeof OrgStatus> | null>(null);
+const boardRef = ref<HTMLElement | null>(null);
+const big = ref(false);
+const clock = ref("");
 
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString();
 // 统计范围与「在途数字可能有延迟」一起收进标题旁的问号
@@ -201,11 +187,30 @@ function todayLabel(k: string) {
   return s === key ? k : s;
 }
 
-const shortcuts = computed(() =>
-  MENU.flatMap((g) => g.items)
-    .filter((m) => m.path !== "/" && menuAllowed(m, store))
-    .slice(0, 6),
-);
+/** 大屏：看板整块进浏览器全屏（不支持全屏时铺满窗口）；按 Esc 或「退出大屏」回来 */
+async function setBig(on: boolean) {
+  big.value = on;
+  try {
+    if (on && boardRef.value?.requestFullscreen && !document.fullscreenElement) await boardRef.value.requestFullscreen();
+    if (!on && document.fullscreenElement) await document.exitFullscreen();
+  } catch {
+    /* 浏览器拒绝全屏：仍按铺满窗口显示 */
+  }
+}
+function onFullscreen() {
+  if (!document.fullscreenElement && big.value) big.value = false;
+}
+let clockTimer: ReturnType<typeof setInterval> | null = null;
+const tick = () => (clock.value = fmt(new Date().toISOString()) || "");
+onMounted(() => {
+  document.addEventListener("fullscreenchange", onFullscreen);
+  tick();
+  clockTimer = setInterval(tick, 1000);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("fullscreenchange", onFullscreen);
+  if (clockTimer) clearInterval(clockTimer);
+});
 
 function openBatch(batchNo: string) {
   router.push({ path: "/query", query: { tab: "delivery", batch_no: batchNo } });
@@ -218,24 +223,24 @@ async function load() {
 onMounted(load);
 // 刷新（页头按钮、切回页签、每 60 秒）时排行榜一起静默刷新；排行榜首次加载由它自己发起
 async function refresh() {
-  await Promise.all([load(), rankRef.value?.load()]);
+  await Promise.all([load(), rankRef.value?.load(), statusRef.value?.load()]);
 }
 // 首页不缓存（每次切回都重新加载）；在前台时每 60 秒静默刷新统计
 usePageRefresh(refresh, { interval: 60_000 });
 </script>
 
 <style scoped>
-.shortcuts { display: flex; flex-wrap: wrap; gap: 8px; }
-.shortcuts .el-button { margin: 0; }
-.shortcuts span { margin-left: 4px; }
+.today { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+.today-i { display: inline-flex; align-items: baseline; gap: 6px; }
+.today-i .num { font-size: 18px; font-weight: 700; color: var(--el-color-primary); }
+.today-i .muted { font-size: 12px; }
+.board { display: flex; flex-direction: column; gap: 16px; }
+.board.big { position: fixed; inset: 0; z-index: 2000; overflow: auto; padding: 18px 24px; background: #eef2f7; }
+.board-head { display: flex; justify-content: space-between; align-items: baseline; }
+.board-name { font-size: 24px; font-weight: 700; color: #0f172a; letter-spacing: 0.04em; }
+.board-clock { font-size: 18px; color: #475569; }
 .mt { margin-top: 12px; }
 .kpi.link { cursor: pointer; transition: border-color 0.15s; }
 .kpi.link:hover { border-color: var(--el-color-primary); }
 .kpi.alarm .v { color: var(--el-color-danger); }
-.el-col { margin-bottom: 16px; }
-.hero { display: flex; gap: 14px; align-items: flex-start; background: linear-gradient(120deg, #0f172a, #1e4a8a); border: none; color: #fff; }
-.hero-icon { flex: none; margin-top: 2px; color: #93c5fd; }
-.hero-text { min-width: 0; }
-.hero-name { font-size: 17px; font-weight: 700; letter-spacing: 0.02em; }
-.hero-desc { margin: 6px 0 0; font-size: 12px; line-height: 1.8; color: #cbd5e1; }
 </style>

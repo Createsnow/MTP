@@ -3,9 +3,6 @@
 M = {
 # ---------------- app ----------------
 "app.title": ("爱德泰·溯码中台", "Adtek Traceability Hub", "Adtek · Nền tảng truy xuất mã"),
-"app.desc": ("溯码中台作为集团级中心化序列号（SN）可信管控底座，面向多生产组织分布式制造场景，构建统一的 SN 全生命周期治理体系，统筹集团内各工厂、产线订单的序列号资源分配、规则下发、生成分发、校验拦截与追溯闭环，从源头规避 SN 重码、错码、漏码风险，实现跨厂区 SN 资源标准化、集中化、可信化管控，赋能集团制造质量合规与供应链数字化协同。",
-             "As the group-level, centralized and trusted serial number (SN) control foundation, the Traceability Hub serves distributed manufacturing across production orgs. It builds one SN lifecycle governance system that coordinates SN resource allocation, rule distribution, generation and delivery, validation and interception, and closed-loop traceability for every factory and line order in the group, preventing duplicate, wrong and missing SNs at the source. SN resources across plants are standardized, centralized and trusted, supporting manufacturing quality compliance and digital supply-chain collaboration.",
-             "Là nền tảng quản lý số sê-ri (SN) tập trung, tin cậy cấp tập đoàn, Nền tảng truy xuất mã phục vụ sản xuất phân tán giữa các tổ chức sản xuất. Hệ thống quản trị vòng đời SN thống nhất điều phối phân bổ tài nguyên SN, ban hành quy tắc, tạo và phân phối, kiểm tra chặn lỗi và truy xuất khép kín cho mọi nhà máy, đơn hàng dây chuyền trong tập đoàn, ngăn trùng mã, sai mã, thiếu mã ngay từ nguồn; tài nguyên SN liên nhà máy được chuẩn hóa, tập trung và tin cậy, hỗ trợ tuân thủ chất lượng sản xuất và cộng tác số hóa chuỗi cung ứng."),
 "app.short": ("溯码中台", "Traceability Hub", "Truy xuất mã"),
 "app.subtitle": ("爱德泰 · 集团 SN 可信管控", "Adtek · group SN control", "Adtek · quản lý SN tập đoàn"),
 "app.empNo": ("工号", "Employee No.", "Mã NV"),
@@ -257,6 +254,7 @@ M = {
 "actions.REPORT_REGISTER_ROLLBACK": ("SN号登记回滚", "Register: roll back", "Sổ đăng ký: quay về"),
 "actions.REPORT_REGISTER_RESTORE": ("SN号登记单行恢复", "Register: restore row", "Sổ đăng ký: khôi phục dòng"),
 "actions.REPORT_REGISTER_RELEASE": ("SN号登记发布版本", "Register: release version", "Sổ đăng ký: phát hành phiên bản"),
+"actions.REPORT_GEN_TARGET": ("设置月度生成目标", "Set monthly generation targets", "Đặt mục tiêu tạo SN hằng tháng"),
 "actions.OTHER": ("其他", "Other", "Khác"),
 # ---------------- login / password ----------------
 "login.title": ("登录", "Sign in", "Đăng nhập"),

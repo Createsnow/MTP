@@ -51,3 +51,17 @@ class RegisterColIn(In):
     label: str | None = None
     after_key: str | None = None
     ver: int | None = None
+
+
+class GenTargetItemIn(In):
+    factory_code: str | None = None
+    month: int | None = None
+    #: 目标枚数；0 或空 = 清除
+    target_qty: int | None = None
+
+
+class GenTargetIn(In):
+    """月度生成目标：一年内若干（组织，月份）的目标。"""
+
+    year: int | None = None
+    items: list[GenTargetItemIn] | None = None

@@ -1,7 +1,6 @@
 {
   "app": {
     "title": "Adtek Traceability Hub",
-    "desc": "As the group-level, centralized and trusted serial number (SN) control foundation, the Traceability Hub serves distributed manufacturing across production orgs. It builds one SN lifecycle governance system that coordinates SN resource allocation, rule distribution, generation and delivery, validation and interception, and closed-loop traceability for every factory and line order in the group, preventing duplicate, wrong and missing SNs at the source. SN resources across plants are standardized, centralized and trusted, supporting manufacturing quality compliance and digital supply-chain collaboration.",
     "short": "Traceability Hub",
     "subtitle": "Adtek · group SN control",
     "empNo": "Employee No.",
@@ -288,6 +287,7 @@
     "REPORT_REGISTER_ROLLBACK": "Register: roll back",
     "REPORT_REGISTER_RESTORE": "Register: restore row",
     "REPORT_REGISTER_RELEASE": "Register: release version",
+    "REPORT_GEN_TARGET": "Set monthly generation targets",
     "OTHER": "Other"
   },
   "login": {
@@ -417,7 +417,6 @@
     "orderAlerts": "{n} order change alert(s) open",
     "today": "Today",
     "todaySince": "Since {time} ({tz})",
-    "item": "Item",
     "todayItem": {
       "SN_GENERATE": "Generated",
       "SN_ALLOCATE": "Allocated",
@@ -426,7 +425,6 @@
       "SN_PULL": "Pulled by MES",
       "TRANSFER_BILL": "Bill transfer"
     },
-    "shortcuts": "Shortcuts",
     "recentFailures": "Recent push failures and missing receipts",
     "toBatches": "Handle",
     "batchKind": "Kind",
@@ -451,7 +449,7 @@
     },
     "rank": {
       "title": "SN generation leaderboard",
-      "help": "Ranks production orgs by SNs generated; on the right, the top 10 PIs. Click an org to see only its PIs, with an extra Of org column.\nSame basis as Total generated on this page: SNs generated successfully here (by generation time) plus imported SNs (by import time, excluding deleted imports); later deletions and transfers do not change it.\nShare = SNs of the org (PI) ÷ all SNs; PI share = PIs of the org ÷ all PIs (a PI can span several orgs, so org PI shares may add up to over 100%).\nChange = compared with the same span of the previous period (today vs yesterday up to the same time, this month vs the same days last month, etc.): (current − previous) ÷ previous; shows new when the previous period had none. Orgs with nothing now but some last period are listed last.\nGeneration runs = successful generation jobs (imports are not counted as runs); the org is the order's production org at generation.\nPeriods (weeks start on Monday) use the page time zone; every production org is listed, not only authorized ones.",
+      "help": "Ranks production orgs by SNs generated; on the right, the top 10 PIs or customers. Click an org to see only its PIs and customers, with an extra Of org column.\nSame basis as Total generated on this page: SNs generated successfully here (by generation time) plus imported SNs (by import time, excluding deleted imports); later deletions and transfers do not change it.\nShare = SNs of the org (PI, customer) ÷ all SNs; PI share = PIs of the org ÷ all PIs (a PI can span several orgs, so org PI shares may add up to over 100%).\nChange = compared with the same span of the previous period (today vs yesterday up to the same time, this month vs the same days last month, etc.): (current − previous) ÷ previous; shows new when the previous period had none. Orgs with nothing now but some last period are listed last.\nYoY = compared with the same span last year (today vs the same day last year, this week vs 52 weeks ago, this month vs the same days of that month last year); for this year the two are the same, so only one is shown.\nTarget achieved = SNs generated ÷ monthly target (for the year, the sum of the monthly targets); the tick marks elapsed time. Green when at or ahead of elapsed time, amber when behind, red when under half of it. Targets are set by the system administrator and are not shown for today or this week.\nGeneration runs = successful generation jobs (imports are not counted as runs); the org and customer are those on the order at generation.\nPeriods (weeks start on Monday) use the page time zone; every production org is listed, not only authorized ones.",
       "period": {
         "today": "Today",
         "week": "This week",
@@ -485,7 +483,76 @@
       "qty": "Generated",
       "last": "Last generated",
       "piMore": "{n} PIs in this period; top 10 shown",
-      "empty": "Nothing generated in this period"
+      "empty": "Nothing generated in this period",
+      "yoy": "YoY",
+      "mom": "vs prev",
+      "lyNone": "none last year",
+      "chgTip": "Change vs {prev}",
+      "yoyTip": "Change vs the same span last year",
+      "compareYoy": "YoY against last year ({from} – {to})",
+      "lyQty": "Same span last year: {n}",
+      "sumCustomers": "Customers",
+      "achieve": "Target achieved",
+      "goalOf": "of {n} target",
+      "elapsed": "{p}% of time elapsed",
+      "orgGoal": "Target {n}",
+      "byCustomer": "Top {n} customers",
+      "customer": "Customer code",
+      "noCustomer": "(no customer)",
+      "piCount": "PIs",
+      "customerMore": "{n} customers in this period; top 10 shown"
+    },
+    "trend": {
+      "title": "Generation trend (by {unit})",
+      "unit": {
+        "today": "hour",
+        "week": "day",
+        "month": "day",
+        "year": "month"
+      },
+      "prev": "Total, {prev}",
+      "total": "Total",
+      "wan": "×10k",
+      "aria": "Chart of SNs generated by production org over time"
+    },
+    "ost": {
+      "title": "Production and delivery by org",
+      "now": "Now",
+      "help": "Order coverage: of the SNs the production orders need (void lines and lines under 1 excluded), how many are generated; bills are counted as done / partly / not generated, and orgs with the most left come first.\nDelivery: existing SNs (not deleted) → allocated → delivered (pushed to MES, or allocated to an org without MES); both rates are shares of existing SNs.\nIssues: interrupted push batches, pulls without a receipt in time, open delivery and order change alerts, SNs with delivery suspended.\nEvery production org is listed, not only authorized ones; figures may lag by a few seconds.",
+      "coverage": "Order coverage",
+      "covLine": "{done} of {need} generated, {left} left",
+      "billLine": "Bills: done {done} · partly {part} · not yet {none}",
+      "covShort": "{left} left · {none} bill(s) not started · {part} partly",
+      "funnel": "Delivery progress",
+      "fQty": "Existing",
+      "fAlloc": "Allocated",
+      "fDelivered": "Delivered",
+      "funLine": "Awaiting allocation {pending} · to push {toPush}",
+      "alerts": "Issues",
+      "allOk": "OK",
+      "a": {
+        "push_interrupted": "Push interrupted",
+        "pull_unconfirmed": "Pull no receipt",
+        "delivery_alerts": "Delivery alerts",
+        "order_alerts": "Order alerts",
+        "suspended": "Suspended"
+      }
+    },
+    "target": {
+      "btn": "Set targets",
+      "title": "Monthly generation targets",
+      "year": "Year",
+      "hint": "In SNs; leave blank for no target; changed cells are highlighted and only they are saved",
+      "fill": "Fill year with first value",
+      "month": "M{m}",
+      "total": "Year total",
+      "changed": "{n} cell(s) changed",
+      "saved": "Saved; {n} cell(s) changed"
+    },
+    "big": {
+      "enter": "Big screen",
+      "exit": "Exit big screen",
+      "title": "SN generation board"
     }
   },
   "export": {

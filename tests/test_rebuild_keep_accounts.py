@@ -188,6 +188,7 @@ def test_only_report_keeps_sn_tables_and_carries_register(report_cur) -> None:
     assert plan.drop == ["rpt_old", "rpt_register"] and plan.carry == ["rpt_register"]
     assert plan.obsolete == ["rpt_old"] and plan.seq_rows == []
     assert sorted(plan.create) == [
+        "rpt_gen_target",  # 首页月度生成目标（2026-12-10）：库里没有，按 V1 新建
         "rpt_register",
         "rpt_register_change",
         "rpt_register_col",

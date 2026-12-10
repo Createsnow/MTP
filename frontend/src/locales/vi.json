@@ -1,7 +1,6 @@
 {
   "app": {
     "title": "Adtek · Nền tảng truy xuất mã",
-    "desc": "Là nền tảng quản lý số sê-ri (SN) tập trung, tin cậy cấp tập đoàn, Nền tảng truy xuất mã phục vụ sản xuất phân tán giữa các tổ chức sản xuất. Hệ thống quản trị vòng đời SN thống nhất điều phối phân bổ tài nguyên SN, ban hành quy tắc, tạo và phân phối, kiểm tra chặn lỗi và truy xuất khép kín cho mọi nhà máy, đơn hàng dây chuyền trong tập đoàn, ngăn trùng mã, sai mã, thiếu mã ngay từ nguồn; tài nguyên SN liên nhà máy được chuẩn hóa, tập trung và tin cậy, hỗ trợ tuân thủ chất lượng sản xuất và cộng tác số hóa chuỗi cung ứng.",
     "short": "Truy xuất mã",
     "subtitle": "Adtek · quản lý SN tập đoàn",
     "empNo": "Mã NV",
@@ -288,6 +287,7 @@
     "REPORT_REGISTER_ROLLBACK": "Sổ đăng ký: quay về",
     "REPORT_REGISTER_RESTORE": "Sổ đăng ký: khôi phục dòng",
     "REPORT_REGISTER_RELEASE": "Sổ đăng ký: phát hành phiên bản",
+    "REPORT_GEN_TARGET": "Đặt mục tiêu tạo SN hằng tháng",
     "OTHER": "Khác"
   },
   "login": {
@@ -417,7 +417,6 @@
     "orderAlerts": "Có {n} cảnh báo thay đổi lệnh chưa xử lý",
     "today": "Hôm nay",
     "todaySince": "Từ {time} ({tz})",
-    "item": "Hạng mục",
     "todayItem": {
       "SN_GENERATE": "Đã tạo",
       "SN_ALLOCATE": "Đã phân bổ",
@@ -426,7 +425,6 @@
       "SN_PULL": "MES đã kéo",
       "TRANSFER_BILL": "Chuyển chứng từ"
     },
-    "shortcuts": "Lối tắt",
     "recentFailures": "Lần đẩy thất bại và biên nhận quá hạn gần đây",
     "toBatches": "Xử lý",
     "batchKind": "Kiểu",
@@ -451,7 +449,7 @@
     },
     "rank": {
       "title": "Bảng xếp hạng tạo SN",
-      "help": "Xếp hạng tổ chức sản xuất theo số SN đã tạo; bên phải là Top 10 PI. Bấm một tổ chức để chỉ xem PI của tổ chức đó, có thêm cột Trong tổ chức.\nCùng cách tính với Tổng đã tạo trên trang này: số SN tạo thành công tại hệ thống (theo thời gian tạo) cộng SN nhập (theo thời gian nhập, không tính phiếu nhập đã xóa); xóa số, chuyển chứng từ, chuyển tổ chức sau đó không làm thay đổi.\nTỷ trọng = số SN của tổ chức (PI) ÷ tổng số SN; tỷ trọng PI = số PI của tổ chức ÷ tổng số PI (một PI có thể thuộc nhiều tổ chức nên tổng có thể vượt 100%).\nSo sánh = với cùng khoảng thời gian của kỳ trước (hôm nay so với hôm qua đến cùng giờ, tháng này so với cùng kỳ tháng trước...): (kỳ này − kỳ trước) ÷ kỳ trước; kỳ trước bằng 0 thì hiện kỳ trước không có. Tổ chức kỳ này không có mà kỳ trước có được xếp cuối.\nSố lần tạo = số tác vụ tạo thành công (nhập không tính là lần tạo); tổ chức là tổ chức sản xuất của lệnh lúc tạo.\nKhoảng thời gian (tuần bắt đầu từ thứ Hai) theo múi giờ của trang; liệt kê mọi tổ chức sản xuất, không chỉ tổ chức được ủy quyền.",
+      "help": "Xếp hạng tổ chức sản xuất theo số SN đã tạo; bên phải là Top 10 PI hoặc khách hàng. Bấm một tổ chức để chỉ xem PI, khách hàng của tổ chức đó, có thêm cột Trong tổ chức.\nCùng cách tính với Tổng đã tạo trên trang này: số SN tạo thành công tại hệ thống (theo thời gian tạo) cộng SN nhập (theo thời gian nhập, không tính phiếu nhập đã xóa); xóa số, chuyển chứng từ, chuyển tổ chức sau đó không làm thay đổi.\nTỷ trọng = số SN của tổ chức (PI, khách hàng) ÷ tổng số SN; tỷ trọng PI = số PI của tổ chức ÷ tổng số PI (một PI có thể thuộc nhiều tổ chức nên tổng có thể vượt 100%).\nSo sánh = với cùng khoảng thời gian của kỳ trước (hôm nay so với hôm qua đến cùng giờ, tháng này so với cùng kỳ tháng trước...): (kỳ này − kỳ trước) ÷ kỳ trước; kỳ trước bằng 0 thì hiện kỳ trước không có. Tổ chức kỳ này không có mà kỳ trước có được xếp cuối.\nCùng kỳ = so với cùng khoảng thời gian năm trước (hôm nay với cùng ngày năm trước, tuần này với 52 tuần trước, tháng này với cùng kỳ tháng đó năm trước); với năm nay hai cách so sánh là một nên chỉ hiện một.\nĐạt mục tiêu = số SN đã tạo ÷ mục tiêu tháng (cả năm là tổng mục tiêu các tháng); vạch dọc là tiến độ thời gian. Xanh khi không chậm hơn tiến độ thời gian, cam khi chậm hơn, đỏ khi chưa đến một nửa. Mục tiêu do quản trị hệ thống đặt; không hiển thị cho hôm nay và tuần này.\nSố lần tạo = số tác vụ tạo thành công (nhập không tính là lần tạo); tổ chức và khách hàng lấy theo lệnh lúc tạo.\nKhoảng thời gian (tuần bắt đầu từ thứ Hai) theo múi giờ của trang; liệt kê mọi tổ chức sản xuất, không chỉ tổ chức được ủy quyền.",
       "period": {
         "today": "Hôm nay",
         "week": "Tuần này",
@@ -485,7 +483,76 @@
       "qty": "Đã tạo",
       "last": "Tạo gần nhất",
       "piMore": "Có {n} PI trong khoảng này; hiển thị top 10",
-      "empty": "Không có SN nào được tạo trong khoảng này"
+      "empty": "Không có SN nào được tạo trong khoảng này",
+      "yoy": "Cùng kỳ",
+      "mom": "So kỳ trước",
+      "lyNone": "năm trước không có",
+      "chgTip": "So với {prev}",
+      "yoyTip": "So với cùng kỳ năm trước",
+      "compareYoy": "Cùng kỳ năm trước ({from} – {to})",
+      "lyQty": "Cùng kỳ năm trước: {n}",
+      "sumCustomers": "Số khách hàng",
+      "achieve": "Đạt mục tiêu",
+      "goalOf": "mục tiêu {n}",
+      "elapsed": "Đã qua {p}% thời gian",
+      "orgGoal": "Mục tiêu {n}",
+      "byCustomer": "Top {n} khách hàng",
+      "customer": "Mã khách hàng",
+      "noCustomer": "(không có khách hàng)",
+      "piCount": "Số PI",
+      "customerMore": "Có {n} khách hàng trong khoảng này; hiển thị top 10"
+    },
+    "trend": {
+      "title": "Xu hướng tạo SN (theo {unit})",
+      "unit": {
+        "today": "giờ",
+        "week": "ngày",
+        "month": "ngày",
+        "year": "tháng"
+      },
+      "prev": "Tổng {prev}",
+      "total": "Tổng",
+      "wan": "×10k",
+      "aria": "Biểu đồ số SN đã tạo theo tổ chức sản xuất"
+    },
+    "ost": {
+      "title": "Sản xuất và giao theo tổ chức",
+      "now": "Hiện tại",
+      "help": "Độ phủ lệnh: trong số SN lệnh sản xuất cần (không tính dòng đã hủy và dòng dưới 1), đã tạo bao nhiêu; chứng từ được đếm theo đã tạo đủ / tạo một phần / chưa tạo, tổ chức còn nhiều chưa tạo xếp trước.\nTiến độ giao: SN hiện có (chưa xóa) → đã phân bổ → đã giao (đã đẩy cho MES hoặc đã phân bổ cho tổ chức không kết nối MES); hai tỷ lệ đều tính trên SN hiện có.\nBất thường: lô đẩy bị gián đoạn, đã kéo nhưng quá hạn chưa biên nhận, cảnh báo giao và cảnh báo thay đổi lệnh chưa xử lý, SN tạm dừng giao.\nLiệt kê mọi tổ chức sản xuất, không chỉ tổ chức được ủy quyền; số liệu có thể trễ vài giây.",
+      "coverage": "Độ phủ lệnh",
+      "covLine": "Đã tạo {done} / cần {need}, còn thiếu {left}",
+      "billLine": "Chứng từ: đủ {done} · một phần {part} · chưa tạo {none}",
+      "covShort": "Còn thiếu {left} · {none} chứng từ chưa tạo · {part} một phần",
+      "funnel": "Tiến độ giao",
+      "fQty": "Hiện có",
+      "fAlloc": "Đã phân bổ",
+      "fDelivered": "Đã giao",
+      "funLine": "Chờ phân bổ {pending} · chờ đẩy {toPush}",
+      "alerts": "Bất thường",
+      "allOk": "Bình thường",
+      "a": {
+        "push_interrupted": "Đẩy gián đoạn",
+        "pull_unconfirmed": "Kéo quá hạn",
+        "delivery_alerts": "Cảnh báo giao",
+        "order_alerts": "Cảnh báo lệnh",
+        "suspended": "Tạm dừng"
+      }
+    },
+    "target": {
+      "btn": "Đặt mục tiêu",
+      "title": "Mục tiêu tạo SN hằng tháng",
+      "year": "Năm",
+      "hint": "Đơn vị: SN; để trống = không đặt mục tiêu; ô đã sửa được tô vàng và chỉ lưu các ô đó",
+      "fill": "Điền cả năm bằng giá trị đầu",
+      "month": "T{m}",
+      "total": "Tổng năm",
+      "changed": "Đã sửa {n} ô",
+      "saved": "Đã lưu; {n} ô thay đổi"
+    },
+    "big": {
+      "enter": "Màn hình lớn",
+      "exit": "Thoát màn hình lớn",
+      "title": "Bảng theo dõi tạo SN"
     }
   },
   "export": {

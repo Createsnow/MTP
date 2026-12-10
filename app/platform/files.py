@@ -59,3 +59,31 @@ def to_bytes(chunks: Iterable[bytes]) -> bytes:
     for c in chunks:
         out.write(c)
     return out.getvalue()
+
+
+def xlsx_sheets(sheets: Iterable[tuple[str, list[str], Iterable[list[Any]]]]) -> Iterator[bytes]:
+    """多个工作表（标题，表头，行）写进一个文件（2026-12-10，首页排行榜导出用）；写法同 xlsx_bytes。"""
+    wb = Workbook(write_only=True)
+    for title, headers, rows in sheets:
+        ws = wb.create_sheet(title[:31] or "Sheet1")
+        ws.freeze_panes = "A2"
+        ws.append([_text_cell(ws, h) for h in headers])
+        for r in rows:
+            ws.append(
+                [
+                    v
+                    if _num(v) and not (isinstance(v, int) and abs(v) > _BIG)
+                    else None
+                    if v is None
+                    else _text_cell(ws, v)
+                    for v in r
+                ]
+            )
+    with tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024) as tmp:
+        wb.save(tmp)
+        tmp.seek(0)
+        while True:
+            chunk = tmp.read(1024 * 1024)
+            if not chunk:
+                break
+            yield chunk

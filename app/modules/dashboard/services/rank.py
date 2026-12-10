@@ -36,6 +36,7 @@ _ITEMS = (
     "JSON_TABLE(j.plan_json, '$.items[*]' COLUMNS ("
     "bill_no VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$.bill_no', "
     "org_code VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$.org_code', "
+    "customer_code VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$.customer_code', "
     "qty BIGINT PATH '$.qty')) t"
 )
 
@@ -70,20 +71,55 @@ def period_range(
     return start, now, prev_start, prev_end
 
 
+def _shift_year(d: datetime, years: int) -> datetime:
+    try:
+        return d.replace(year=d.year + years)
+    except ValueError:  # 2 月 29 日
+        return d.replace(year=d.year + years, day=28)
+
+
+def _next_month(d: datetime) -> datetime:
+    return (d.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
+def year_ago_range(period: str, tz_offset_min: int, now: datetime | None = None) -> tuple[datetime, datetime]:
+    """同比：去年同期（起点，截止），均为 UTC。今日 = 去年同一天，本周 = 52 周前的同一周（星期对齐），
+    本月 = 去年同月，本年 = 去年（与环比相同）；都截到与本期相同的时长，且不超出去年那一期。"""
+    now = now or util.now()
+    start = period_range(period, tz_offset_min, now)[0]
+    off = timedelta(minutes=tz_offset_min)
+    cur = start + off
+    if period == "today":
+        ly = _shift_year(cur, -1)
+        ly_end = ly + timedelta(days=1)
+    elif period == "week":
+        ly = cur - timedelta(days=364)
+        ly_end = ly + timedelta(days=7)
+    elif period == "month":
+        ly = _shift_year(cur, -1)
+        ly_end = _next_month(ly)
+    else:
+        ly = _shift_year(cur, -1)
+        ly_end = _shift_year(ly, 1)
+    return ly - off, min(ly + (now - start), ly_end) - off
+
+
 def _rows(start: datetime, end: datetime) -> list[dict]:
-    """[start, end) 内的生成与导入。生成：（生成任务，PI，生产组织）一行，job_id 为任务 id；
-    导入：（生产组织，PI）一行，job_id 为空（导入不算生成次数）。"""
+    """[start, end) 内的生成与导入。生成：（生成任务，PI，生产组织，客户）一行，job_id 为任务 id；
+    导入：（生产组织，PI，客户）一行，job_id 为空（导入不算生成次数）。
+    客户取计划物料行的客户（早先的计划没有时取台账）。"""
     gw = " WHERE j.status = 'SUCCESS' AND j.created_at >= %s AND j.created_at < %s"
     iw = " WHERE i.deleted_at IS NULL AND i.created_at >= %s AND i.created_at < %s"
     org = "COALESCE(NULLIF(t.org_code, ''), l.org_code, '')"
+    cus = "COALESCE(t.customer_code, l.customer_code, '')"
     gen = (
-        f"SELECT j.id job_id, j.pi_no, {org} org_code, SUM(COALESCE(t.qty, 0)) qty, j.created_at at "
-        f"FROM sn_gen_job j CROSS JOIN {_ITEMS} LEFT JOIN sn_bill_ledger l ON l.bill_no = t.bill_no"
-        f"{gw} GROUP BY j.id, j.pi_no, {org}, j.created_at"
+        f"SELECT j.id job_id, j.pi_no, {org} org_code, {cus} customer_code, SUM(COALESCE(t.qty, 0)) qty, "
+        f"j.created_at at FROM sn_gen_job j CROSS JOIN {_ITEMS} LEFT JOIN sn_bill_ledger l ON l.bill_no = t.bill_no"
+        f"{gw} GROUP BY j.id, j.pi_no, {org}, {cus}, j.created_at"
     )
     imp = (
-        "SELECT NULL job_id, i.pi_no, i.factory_code org_code, COUNT(*) qty, MAX(i.created_at) at "
-        f"FROM sn_import_item i{iw} GROUP BY i.factory_code, i.pi_no"
+        "SELECT NULL job_id, i.pi_no, i.factory_code org_code, i.customer_code, COUNT(*) qty, MAX(i.created_at) at "
+        f"FROM sn_import_item i{iw} GROUP BY i.factory_code, i.pi_no, i.customer_code"
     )
     return db.all(f"SELECT x.* FROM ({gen} UNION ALL {imp}) x WHERE x.qty > 0", start, end, start, end)
 
@@ -119,56 +155,99 @@ def _add(groups: dict[str, dict], key: str, r: dict) -> dict:
     return g
 
 
-def load(cu: CurrentUser, period: str = "month", factory_code: str | None = None) -> dict:
-    tz = factories.tz_offset(cu.factories)
+def _sum_by_org(rows: list[dict]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for r in rows:
+        code = r["org_code"] or ""
+        out[code] = out.get(code, 0) + int(r["qty"] or 0)
+    return out
+
+
+def _targets(period: str, start: datetime, tz: int) -> dict[str, int] | None:
+    """各组织的生成目标（rpt_gen_target，登记管理模块维护，这里只读）：本月 = 该月目标，本年 = 当年各月目标之和；
+    今日、本周没有目标（None）。"""
+    local = start + timedelta(minutes=tz)
+    if period == "month":
+        where, arg = "ym = %s", local.strftime("%Y-%m")
+    elif period == "year":
+        where, arg = "ym LIKE %s", f"{local.year}-%"
+    else:
+        return None
+    return {
+        r["factory_code"]: int(r["q"])
+        for r in db.all(
+            f"SELECT factory_code, SUM(target_qty) q FROM rpt_gen_target WHERE {where} GROUP BY factory_code", arg
+        )
+    }
+
+
+def compute(period: str, tz: int, factory_code: str | None = None, top: int | None = PI_TOP) -> dict:
+    """排行榜数据；top = PI、客户排行列出的条数（None = 全部，导出用）。"""
     start, end, prev_start, prev_end = period_range(period, tz)
+    ly_start, ly_end = year_ago_range(period, tz, end)
     # 截止取现在后一秒：本秒内刚完成的生成也算进来
     rows = _rows(start, end + timedelta(seconds=1))
     prev_rows = _rows(prev_start, prev_end) if prev_end > prev_start else []
+    # 本年的同比就是环比（去年同期），不再查一次
+    ly_rows = prev_rows if period == "year" else (_rows(ly_start, ly_end) if ly_end > ly_start else [])
     names = {
         r["factory_code"]: r["factory_name"] or "" for r in db.all("SELECT factory_code, factory_name FROM sn_factory")
     }
     total = sum(int(r["qty"] or 0) for r in rows)
     total_pis = len({r["pi_no"] for r in rows})
-    prev_total = sum(int(r["qty"] or 0) for r in prev_rows)
-    prev_pis = len({r["pi_no"] for r in prev_rows})
+    prev_total, ly_total = sum(int(r["qty"] or 0) for r in prev_rows), sum(int(r["qty"] or 0) for r in ly_rows)
+    prev_pis, ly_pis = len({r["pi_no"] for r in prev_rows}), len({r["pi_no"] for r in ly_rows})
+    prev_orgs, ly_orgs = _sum_by_org(prev_rows), _sum_by_org(ly_rows)
+    targets = _targets(period, start, tz)
 
     orgs: dict[str, dict] = {}
     for r in rows:
         _add(orgs, r["org_code"] or "", r)
-    prev_orgs: dict[str, int] = {}
-    for r in prev_rows:
-        code = r["org_code"] or ""
-        prev_orgs[code] = prev_orgs.get(code, 0) + int(r["qty"] or 0)
     ranked = _ranked(orgs)
     # 本期没有、上期有的组织：排在最后（生成数 0，环比 -100%）
     gone = sorted((c for c in prev_orgs if c not in orgs), key=lambda c: (-prev_orgs[c], c))
     ranked += [{"key": c, "qty": 0, "jobs": set(), "pis": set(), "orgs": {}, "last_at": None} for c in gone]
-    org_out = [
-        {
-            "rank": i + 1,
-            "factory_code": g["key"],
-            "factory_name": names.get(g["key"]) or g["key"],
-            "qty": g["qty"],
-            "pis": len(g["pis"]),
-            "jobs": len(g["jobs"]),
-            "share": _pct(g["qty"], total),
-            "pi_share": _pct(len(g["pis"]), total_pis),
-            "prev_qty": prev_orgs.get(g["key"], 0),
-            "change": _change(g["qty"], prev_orgs.get(g["key"], 0)),
-            "last_at": util.jv(g["last_at"]),
-        }
-        for i, g in enumerate(ranked)
-    ]
+    org_out = []
+    for i, g in enumerate(ranked):
+        code = g["key"]
+        target = None if targets is None else targets.get(code)
+        org_out.append(
+            {
+                "rank": i + 1,
+                "factory_code": code,
+                "factory_name": names.get(code) or code,
+                "qty": g["qty"],
+                "pis": len(g["pis"]),
+                "jobs": len(g["jobs"]),
+                "share": _pct(g["qty"], total),
+                "pi_share": _pct(len(g["pis"]), total_pis),
+                "prev_qty": prev_orgs.get(code, 0),
+                "change": _change(g["qty"], prev_orgs.get(code, 0)),
+                "ly_qty": ly_orgs.get(code, 0),
+                "yoy": _change(g["qty"], ly_orgs.get(code, 0)),
+                "target": target,
+                "achieve": _pct(g["qty"], target) if target else None,
+                "last_at": util.jv(g["last_at"]),
+            }
+        )
 
     # PI 排行：选了生产组织时只算该组织的；一张 PI 的单据可能分在多个组织，列出全部组织（枚数多的在前）
     fc = util.trim(factory_code)
     org_qty = orgs[fc]["qty"] if fc and fc in orgs else 0
     pis: dict[str, dict] = {}
+    customers: dict[str, dict] = {}
     for r in rows:
         if not fc or (r["org_code"] or "") == fc:
             _add(pis, r["pi_no"], r)
-    pi_list = _ranked(pis)
+            _add(customers, r["customer_code"] or "", r)
+
+    def org_list(g: dict) -> list[dict]:
+        return [
+            {"factory_code": c, "factory_name": names.get(c) or c}
+            for c, _ in sorted(g["orgs"].items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+
+    pi_list, cus_list = _ranked(pis), _ranked(customers)
     pi_out = [
         {
             "rank": i + 1,
@@ -177,32 +256,66 @@ def load(cu: CurrentUser, period: str = "month", factory_code: str | None = None
             "jobs": len(g["jobs"]),
             "share": _pct(g["qty"], total),
             "org_share": _pct(g["qty"], org_qty) if fc else None,
-            "orgs": [
-                {"factory_code": c, "factory_name": names.get(c) or c}
-                for c, _ in sorted(g["orgs"].items(), key=lambda kv: (-kv[1], kv[0]))
-            ],
+            "orgs": org_list(g),
             "last_at": util.jv(g["last_at"]),
         }
-        for i, g in enumerate(pi_list[:PI_TOP])
+        for i, g in enumerate(pi_list if top is None else pi_list[:top])
     ]
+    cus_out = [
+        {
+            "rank": i + 1,
+            "customer_code": g["key"],
+            "qty": g["qty"],
+            "pis": len(g["pis"]),
+            "share": _pct(g["qty"], total),
+            "org_share": _pct(g["qty"], org_qty) if fc else None,
+            "orgs": org_list(g),
+            "last_at": util.jv(g["last_at"]),
+        }
+        for i, g in enumerate(cus_list if top is None else cus_list[:top])
+    ]
+    target_total = None if targets is None else sum(targets.values())
+    # 时间进度：本期已过去的比例（本月、本年才有，和达成率对照）
+    span_end = {"month": _next_month, "year": lambda d: _shift_year(d, 1)}.get(period)
+    elapsed = None
+    if span_end:
+        local = start + timedelta(minutes=tz)
+        length = span_end(local) - local
+        elapsed = round((end - start) * 100 / length, 1)
     return {
         "period": period,
         "start": util.fmt(start),
         "prev_start": util.fmt(prev_start),
         "prev_end": util.fmt(prev_end),
+        "ly_start": util.fmt(ly_start),
+        "ly_end": util.fmt(ly_end),
         "tz_offset_min": tz,
         "factory_code": fc or None,
         "summary": {
             "qty": total,
             "pis": total_pis,
             "orgs": len(orgs),
+            "customers": len({r["customer_code"] or "" for r in rows}),
             "jobs": len({r["job_id"] for r in rows if r["job_id"] is not None}),
             "prev_qty": prev_total,
             "prev_pis": prev_pis,
             "qty_change": _change(total, prev_total),
             "pis_change": _change(total_pis, prev_pis),
+            "ly_qty": ly_total,
+            "ly_pis": ly_pis,
+            "qty_yoy": _change(total, ly_total),
+            "pis_yoy": _change(total_pis, ly_pis),
+            "target": target_total or None,
+            "achieve": _pct(total, target_total) if target_total else None,
+            "elapsed": elapsed,
         },
         "orgs": org_out,
         "pis": pi_out,
         "pi_total": len(pi_list),
+        "customers": cus_out,
+        "customer_total": len(cus_list),
     }
+
+
+def load(cu: CurrentUser, period: str = "month", factory_code: str | None = None) -> dict:
+    return compute(period, factories.tz_offset(cu.factories), factory_code)
