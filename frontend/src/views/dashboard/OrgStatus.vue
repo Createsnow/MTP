@@ -1,41 +1,19 @@
 <template>
   <!-- 各生产组织当前状况（只读，全局可看）：交付进度、异常数。口径见后端 dashboard/services/board.py。
-       2026-12-10：按单据维度的订单生成覆盖已移除 -->
+       2026-12-10：按单据维度的订单生成覆盖已移除；顶部两张合计卡片（异常、待分配 / 待推送与首页上方卡片重复）去掉，合计改为表格首行 -->
   <div class="surface ost" :class="{ big }">
     <div class="surface__title">
       <span class="ost-title">{{ t("dashboard.ost.title") }}<HelpTip :content="t('dashboard.ost.help')" /></span>
       <span class="muted">{{ t("dashboard.ost.now") }}</span>
     </div>
 
-    <div class="ost-sum">
-      <div class="ost-card">
-        <div class="l">{{ t("dashboard.ost.funnel") }}</div>
-        <div class="fun">
-          <div v-for="s in funnelSteps(tot.funnel)" :key="s.key" class="fun-step">
-            <div class="fun-v num">{{ num(s.v) }}</div>
-            <div class="fun-l">{{ s.label }}<span v-if="s.rate !== undefined" class="muted"> · {{ s.rate }}%</span></div>
-          </div>
-        </div>
-        <div class="s muted">{{ t("dashboard.ost.funLine", { pending: num(tot.funnel.pending), toPush: num(tot.funnel.to_push) }) }}</div>
-      </div>
-      <div class="ost-card">
-        <div class="l">{{ t("dashboard.ost.alerts") }}</div>
-        <div class="v num" :class="{ bad: tot.alerts.total > 0, ok: !tot.alerts.total }">
-          {{ tot.alerts.total ? num(tot.alerts.total) : t("dashboard.ost.allOk") }}
-        </div>
-        <div class="alr">
-          <span v-for="a in alertItems(tot.alerts)" :key="a.key" class="alr-i" :class="{ on: a.v > 0 }">{{ a.label }} {{ num(a.v) }}</span>
-        </div>
-      </div>
-    </div>
-
-    <el-table :data="data?.orgs || []" size="small" :empty-text="t('common.empty')" v-loading="loading">
+    <el-table :data="rows" size="small" :empty-text="t('common.empty')" :row-class-name="rowClass" v-loading="loading">
       <el-table-column :label="t('common.factory')" min-width="130" show-overflow-tooltip>
-        <template #default="{ row }"><span class="strong" :title="row.factory_code">{{ row.factory_name }}</span></template>
+        <template #default="{ row }"><span class="strong" :title="row.factory_code || undefined">{{ row.factory_name }}</span></template>
       </el-table-column>
       <el-table-column :label="t('dashboard.ost.funnel')" min-width="330">
         <template #default="{ row }">
-          <div class="fun sm">
+          <div class="fun">
             <template v-for="(s, i) in funnelSteps(row.funnel)" :key="s.key">
               <span v-if="i" class="arrow">→</span>
               <span class="fun-step"><span class="muted">{{ s.label }}</span> <b class="num">{{ num(s.v) }}</b><span v-if="s.rate !== undefined" class="muted num">（{{ s.rate }}%）</span></span>
@@ -69,11 +47,14 @@ const data = ref<any>(null);
 const loading = ref(false);
 
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString();
-const EMPTY = {
-  funnel: { qty: 0, allocated: 0, delivered: 0, pending: 0, to_push: 0, alloc_rate: 0, deliver_rate: 0 },
-  alerts: { total: 0 },
-};
-const tot = computed<any>(() => data.value?.total || EMPTY);
+/** 表格行：首行为合计（只有一个组织时不加，合计与该行相同），其后每个组织一行（后端已排好：异常多的在前） */
+const TOTAL = "__total__";
+const rows = computed<any[]>(() => {
+  const orgs: any[] = data.value?.orgs || [];
+  if (orgs.length < 2 || !data.value?.total) return orgs;
+  return [{ factory_code: TOTAL, factory_name: t("dashboard.ost.total"), ...data.value.total }, ...orgs];
+});
+const rowClass = ({ row }: { row: any }) => (row.factory_code === TOTAL ? "total-row" : "");
 function funnelSteps(f: any) {
   return [
     { key: "qty", label: t("dashboard.ost.fQty"), v: f.qty },
@@ -98,23 +79,14 @@ load(false);
 
 <style scoped>
 .ost-title { display: inline-flex; align-items: center; gap: 6px; }
-.ost-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 12px; }
-.ost-card { padding: 10px 14px; border-radius: 8px; background: #f8fafc; border: 1px solid var(--app-line); }
-.ost-card .l { font-size: 12px; color: var(--app-muted); margin-bottom: 2px; }
-.ost-card .v { font-size: 22px; font-weight: 700; color: var(--el-color-primary); margin-bottom: 4px; }
-.ost-card .v.bad { color: var(--el-color-danger); }
-.ost-card .v.ok { color: #16a34a; font-size: 18px; }
-.s { font-size: 12px; line-height: 1.7; }
-.fun { display: flex; gap: 18px; margin: 2px 0 4px; }
-.fun-v { font-size: 20px; font-weight: 700; color: var(--el-color-primary); }
-.fun-l { font-size: 12px; color: var(--app-muted); }
-.fun.sm { gap: 6px; flex-wrap: wrap; align-items: baseline; font-size: 12px; margin: 0; white-space: nowrap; }
-.fun.sm .arrow { color: #94a3b8; }
+.fun { display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; font-size: 12px; white-space: nowrap; }
+.fun .arrow { color: #94a3b8; }
 .alr { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .alr-i { font-size: 12px; padding: 0 6px; line-height: 20px; border-radius: 4px; color: #64748b; background: #f1f5f9; white-space: nowrap; }
 .alr-i.on { color: #b91c1c; background: #fee2e2; font-weight: 600; }
 .ok-tag { font-size: 12px; color: #15803d; background: #dcfce7; padding: 0 6px; line-height: 20px; border-radius: 4px; }
 .strong { font-weight: 600; }
-.big .ost-card .v { font-size: 28px; }
-.big .fun-v { font-size: 26px; }
+/* 合计行：浅底加粗，与各组织行区分 */
+:deep(.total-row) td.el-table__cell { background: #f8fafc; font-weight: 600; }
+.big .fun, .big .alr-i, .big .ok-tag { font-size: 14px; }
 </style>

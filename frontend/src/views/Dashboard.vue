@@ -10,17 +10,7 @@
       </div>
     </div>
 
-    <!-- 管理看板：SN 生成排行榜 + 各组织状况；「大屏」时整块全屏、字号放大、时段自动轮换 -->
-    <div ref="boardRef" class="board" :class="{ big }">
-      <div v-if="big" class="board-head">
-        <span class="board-name">{{ t("dashboard.big.title") }}</span>
-        <span class="num board-clock">{{ clock }}</span>
-      </div>
-      <GenRank ref="rankRef" :big="big" @big="setBig" />
-      <OrgStatus ref="statusRef" :big="big" />
-    </div>
-
-    <!-- 今日作业量：一行小数字（原来的表格 + 快捷入口去掉，快捷入口与左侧菜单重复） -->
+    <!-- 今日作业量：一行小数字（订单变更提醒已在上方卡片，不再另起横幅） -->
     <div class="surface">
       <div class="surface__title">
         <span>{{ t("dashboard.today") }}</span>
@@ -31,71 +21,84 @@
           <span class="num">{{ num(r.qty) }}</span><span class="muted">{{ r.label }}</span>
         </div>
       </div>
-      <el-alert v-if="(data?.order_alerts || 0) > 0" type="warning" :closable="false" show-icon class="mt"
-        :title="t('dashboard.orderAlerts', { n: data?.order_alerts })" />
     </div>
 
-    <div v-if="store.canAct" class="surface">
+    <!-- 待处理：推送失败与超时未回执、交付告警合成一张卡片按页签切换；两边都没有时整块不显示（上方卡片已显示 0） -->
+    <div v-if="store.canAct && (failures.length || dAlerts.length)" class="surface">
       <div class="surface__title">
-        <span>{{ t("dashboard.recentFailures") }}</span>
-        <el-button link type="primary" @click="router.push({ path: '/query', query: { tab: 'delivery' } })">{{ t("dashboard.toBatches") }}</el-button>
+        <span>{{ t("dashboard.pending") }}</span>
+        <el-button link type="primary" @click="router.push({ path: '/query', query: { tab: pendTab === 'alerts' ? 'alerts' : 'delivery' } })">
+          {{ t("dashboard.toBatches") }}
+        </el-button>
       </div>
-      <el-table :data="data?.recent_failures || []" size="small" :empty-text="t('common.empty')">
-        <el-table-column :label="t('common.batchNo')" min-width="200">
-          <template #default="{ row }">
-            <el-button link type="primary" class="sn-mono" @click="openBatch(row.batch_no)">{{ row.batch_no }}</el-button>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('dashboard.batchKind')" width="120">
-          <template #default="{ row }">{{ batchSourceLabel(row.source) }} · {{ batchTypeLabel(row.batch_type) }}</template>
-        </el-table-column>
-        <el-table-column prop="factory_code" :label="t('common.factory')" min-width="110" show-overflow-tooltip />
-        <el-table-column prop="pi_no" label="PI" min-width="120" show-overflow-tooltip />
-        <el-table-column :label="t('common.qty')" align="right" width="70">
-          <template #default="{ row }"><span class="num">{{ row.qty }}</span></template>
-        </el-table-column>
-        <el-table-column :label="t('common.status')" width="110">
-          <template #default="{ row }">
-            <el-tag size="small" :type="BATCH_RESULT_TYPE[row.result] || 'warning'">{{ batchResultLabel(row.result) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('dashboard.failReason')" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.fail_reason || (row.source === 'PULL' ? t("dashboard.pullNoReceipt") : "—") }}</template>
-        </el-table-column>
-        <el-table-column :label="t('common.time')" width="150">
-          <template #default="{ row }">{{ fmt(row.last_push_at || row.pulled_at || row.created_at) }}</template>
-        </el-table-column>
-      </el-table>
+      <el-tabs v-model="pendTab" class="pend-tabs">
+        <el-tab-pane name="failures">
+          <template #label>{{ t("dashboard.recentFailures") }}<span class="cnt num">{{ failures.length }}</span></template>
+          <el-table :data="failures" size="small" :empty-text="t('common.empty')">
+            <el-table-column :label="t('common.batchNo')" min-width="200">
+              <template #default="{ row }">
+                <el-button link type="primary" class="sn-mono" @click="openBatch(row.batch_no)">{{ row.batch_no }}</el-button>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('dashboard.batchKind')" width="120">
+              <template #default="{ row }">{{ batchSourceLabel(row.source) }} · {{ batchTypeLabel(row.batch_type) }}</template>
+            </el-table-column>
+            <el-table-column prop="factory_code" :label="t('common.factory')" min-width="110" show-overflow-tooltip />
+            <el-table-column prop="pi_no" label="PI" min-width="120" show-overflow-tooltip />
+            <el-table-column :label="t('common.qty')" align="right" width="70">
+              <template #default="{ row }"><span class="num">{{ row.qty }}</span></template>
+            </el-table-column>
+            <el-table-column :label="t('common.status')" width="110">
+              <template #default="{ row }">
+                <el-tag size="small" :type="BATCH_RESULT_TYPE[row.result] || 'warning'">{{ batchResultLabel(row.result) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('dashboard.failReason')" min-width="200" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.fail_reason || (row.source === 'PULL' ? t("dashboard.pullNoReceipt") : "—") }}</template>
+            </el-table-column>
+            <el-table-column :label="t('common.time')" width="150">
+              <template #default="{ row }">{{ fmt(row.last_push_at || row.pulled_at || row.created_at) }}</template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane name="alerts">
+          <template #label>{{ t("dashboard.deliveryAlerts") }}<span class="cnt num">{{ dAlerts.length }}</span></template>
+          <el-table :data="dAlerts" size="small" :empty-text="t('common.empty')">
+            <el-table-column :label="t('dashboard.alertType')" width="130">
+              <template #default="{ row }"><el-tag size="small" type="danger">{{ t(`dashboard.dalert.${row.alert_type}`) }}</el-tag></template>
+            </el-table-column>
+            <el-table-column prop="factory_code" :label="t('common.factory')" min-width="110" show-overflow-tooltip />
+            <el-table-column :label="t('common.batchNo')" min-width="190">
+              <template #default="{ row }">
+                <el-button v-if="row.batch_no" link type="primary" class="sn-mono" @click="openBatch(row.batch_no)">{{ row.batch_no }}</el-button>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('common.sn')" min-width="170">
+              <template #default="{ row }"><span class="sn-mono">{{ row.sn || "—" }}</span></template>
+            </el-table-column>
+            <el-table-column prop="detail" :label="t('dashboard.alertDetail')" min-width="220" show-overflow-tooltip />
+            <el-table-column :label="t('common.time')" width="150">
+              <template #default="{ row }">{{ fmt(row.created_at) }}</template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
     </div>
 
-    <div v-if="store.canAct" class="surface">
-      <div class="surface__title">
-        <span>{{ t("dashboard.deliveryAlerts") }}</span>
-        <el-button link type="primary" @click="router.push({ path: '/query', query: { tab: 'alerts' } })">{{ t("dashboard.toAlerts") }}</el-button>
+    <!-- 管理看板：排行榜 + 各组织状况；「大屏」时整块全屏、字号放大、时段自动轮换 -->
+    <div ref="boardRef" class="board" :class="{ big }">
+      <div v-if="big" class="board-head">
+        <span class="board-name">{{ t("dashboard.big.title") }}</span>
+        <span class="num board-clock">{{ clock }}</span>
       </div>
-      <el-table :data="data?.open_delivery_alerts || []" size="small" :empty-text="t('common.empty')">
-        <el-table-column :label="t('dashboard.alertType')" width="130">
-          <template #default="{ row }"><el-tag size="small" type="danger">{{ t(`dashboard.dalert.${row.alert_type}`) }}</el-tag></template>
-        </el-table-column>
-        <el-table-column prop="factory_code" :label="t('common.factory')" min-width="110" show-overflow-tooltip />
-        <el-table-column :label="t('common.batchNo')" min-width="190">
-          <template #default="{ row }">
-            <el-button v-if="row.batch_no" link type="primary" class="sn-mono" @click="openBatch(row.batch_no)">{{ row.batch_no }}</el-button>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('common.sn')" min-width="170">
-          <template #default="{ row }"><span class="sn-mono">{{ row.sn || "—" }}</span></template>
-        </el-table-column>
-        <el-table-column prop="detail" :label="t('dashboard.alertDetail')" min-width="220" show-overflow-tooltip />
-        <el-table-column :label="t('common.time')" width="150">
-          <template #default="{ row }">{{ fmt(row.created_at) }}</template>
-        </el-table-column>
-      </el-table>
+      <GenRank ref="rankRef" :big="big" @big="setBig" />
+      <OrgStatus ref="statusRef" :big="big" />
     </div>
 
-    <div v-if="store.canAct" class="surface">
+    <!-- 最近生成任务：没有时不显示 -->
+    <div v-if="store.canAct && data?.recent_jobs?.length" class="surface">
       <div class="surface__title">{{ t("dashboard.recentJobs") }}</div>
-      <el-table :data="data?.recent_jobs || []" size="small" :empty-text="t('common.empty')">
+      <el-table :data="data.recent_jobs" size="small">
         <el-table-column prop="gen_batch" :label="t('dashboard.genBatch')" min-width="200" show-overflow-tooltip />
         <el-table-column label="PI" min-width="130">
           <template #default="{ row }">
@@ -124,7 +127,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { api } from "@/api";
@@ -212,6 +215,18 @@ onBeforeUnmount(() => {
   if (clockTimer) clearInterval(clockTimer);
 });
 
+/** 待处理卡片：两个页签；默认停在有内容的那一个（推送失败优先），用户切过的保持不动 */
+const failures = computed<any[]>(() => data.value?.recent_failures || []);
+const dAlerts = computed<any[]>(() => data.value?.open_delivery_alerts || []);
+const pendTab = ref<"failures" | "alerts">("failures");
+watch(
+  () => [failures.value.length, dAlerts.value.length],
+  ([f, a]) => {
+    if (pendTab.value === "failures" && !f && a) pendTab.value = "alerts";
+    else if (pendTab.value === "alerts" && !a && f) pendTab.value = "failures";
+  },
+);
+
 function openBatch(batchNo: string) {
   router.push({ path: "/query", query: { tab: "delivery", batch_no: batchNo } });
 }
@@ -239,7 +254,8 @@ usePageRefresh(refresh, { interval: 60_000 });
 .board-head { display: flex; justify-content: space-between; align-items: baseline; }
 .board-name { font-size: 24px; font-weight: 700; color: #0f172a; letter-spacing: 0.04em; }
 .board-clock { font-size: 18px; color: #475569; }
-.mt { margin-top: 12px; }
+.pend-tabs :deep(.el-tabs__header) { margin-bottom: 8px; }
+.cnt { margin-left: 6px; padding: 0 6px; line-height: 18px; border-radius: 9px; font-size: 12px; color: #b91c1c; background: #fee2e2; }
 .kpi.link { cursor: pointer; transition: border-color 0.15s; }
 .kpi.link:hover { border-color: var(--el-color-primary); }
 .kpi.alarm .v { color: var(--el-color-danger); }

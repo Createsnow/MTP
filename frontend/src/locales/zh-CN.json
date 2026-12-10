@@ -414,7 +414,6 @@
     "orderAlertKpi": "订单变更提醒",
     "runningJobs": "生成中的任务",
     "totalGenerated": "累计生成",
-    "orderAlerts": "有 {n} 条订单变更提醒未处理",
     "today": "今日作业量",
     "todaySince": "自 {time}（{tz}）起",
     "todayItem": {
@@ -425,13 +424,13 @@
       "SN_PULL": "MES 拉取",
       "TRANSFER_BILL": "转单"
     },
+    "pending": "待处理",
     "recentFailures": "最近的推送失败与超时未回执",
     "toBatches": "去处理",
     "batchKind": "方式",
     "failReason": "原因",
     "pullNoReceipt": "MES 拉取后超过告警时长仍未回执",
     "deliveryAlerts": "交付告警",
-    "toAlerts": "去处理",
     "alertType": "告警类型",
     "alertDetail": "说明",
     "dalert": {
@@ -457,7 +456,6 @@
       },
       "since": "自 {time}（{tz}）起",
       "sumPis": "PI 数",
-      "sumOrgs": "生产组织数",
       "byOrg": "生产组织排行",
       "prev": {
         "today": "昨日同期",
@@ -480,7 +478,6 @@
       }
     },
     "trend": {
-      "title": "生成趋势（按{unit}）",
       "unit": {
         "today": "小时",
         "week": "日",
@@ -490,7 +487,7 @@
       "prev": "{prev}合计",
       "total": "合计",
       "wan": "万",
-      "aria": "各生产组织 SN 生成数趋势图",
+      "aria": "各生产组织 SN 分配数趋势图",
       "mode": {
         "cum": "每日累计",
         "bar": "新增"
@@ -499,7 +496,6 @@
         "title": "分配趋势（按{unit}）",
         "cumTitle": "各组织累计分配（逐{unit}）"
       },
-      "cumTitle": "各组织累计生成（逐{unit}）",
       "cumNote": "自时段起点起累计，最后一点即排行榜上的数",
       "prevCum": "{prev}累计",
       "inc": "当格新增 {n}",
@@ -508,13 +504,13 @@
     "ost": {
       "title": "各组织生产与交付状况",
       "now": "当前",
-      "help": "交付进度：现有号（未删除）→ 已分配 → 已交付（已推送给 MES，或已分配给不对接 MES 的组织）；分配率、交付率均为占现有号的比例。\n异常：推送中断的批次、拉取后超时未回执、未处理的交付告警与订单变更提醒、暂停交付的枚数；异常多的组织排在前面。\n全部生产组织都列出，不限授权组织；数字可能有数秒延迟。",
+      "help": "交付进度：现有号（未删除）→ 已分配 → 已交付（已推送给 MES，或已分配给不对接 MES 的组织）；分配率、交付率均为占现有号的比例。\n异常：推送中断的批次、拉取后超时未回执、未处理的交付告警与订单变更提醒、暂停交付的枚数；首行为全部组织合计，其后异常多的组织排在前面。\n全部生产组织都列出，不限授权组织；数字可能有数秒延迟。",
       "funnel": "交付进度",
       "fQty": "现有号",
       "fAlloc": "已分配",
       "fDelivered": "已交付",
-      "funLine": "待分配 {pending} · 待推送 {toPush}",
       "alerts": "异常",
+      "total": "合计",
       "allOk": "正常",
       "a": {
         "push_interrupted": "推送中断",

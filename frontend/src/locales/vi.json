@@ -414,7 +414,6 @@
     "orderAlertKpi": "Cảnh báo thay đổi lệnh",
     "runningJobs": "Tác vụ đang tạo",
     "totalGenerated": "Tổng đã tạo",
-    "orderAlerts": "Có {n} cảnh báo thay đổi lệnh chưa xử lý",
     "today": "Hôm nay",
     "todaySince": "Từ {time} ({tz})",
     "todayItem": {
@@ -425,13 +424,13 @@
       "SN_PULL": "MES đã kéo",
       "TRANSFER_BILL": "Chuyển chứng từ"
     },
+    "pending": "Cần xử lý",
     "recentFailures": "Lần đẩy thất bại và biên nhận quá hạn gần đây",
     "toBatches": "Xử lý",
     "batchKind": "Kiểu",
     "failReason": "Lý do",
     "pullNoReceipt": "MES đã kéo nhưng quá thời gian cảnh báo chưa biên nhận",
     "deliveryAlerts": "Cảnh báo giao",
-    "toAlerts": "Xử lý",
     "alertType": "Loại cảnh báo",
     "alertDetail": "Chi tiết",
     "dalert": {
@@ -457,7 +456,6 @@
       },
       "since": "Từ {time} ({tz})",
       "sumPis": "Số PI",
-      "sumOrgs": "Số tổ chức sản xuất",
       "byOrg": "Xếp hạng tổ chức sản xuất",
       "prev": {
         "today": "cùng kỳ hôm qua",
@@ -480,7 +478,6 @@
       }
     },
     "trend": {
-      "title": "Xu hướng tạo SN (theo {unit})",
       "unit": {
         "today": "giờ",
         "week": "ngày",
@@ -490,7 +487,7 @@
       "prev": "Tổng {prev}",
       "total": "Tổng",
       "wan": "×10k",
-      "aria": "Biểu đồ số SN đã tạo theo tổ chức sản xuất",
+      "aria": "Biểu đồ số SN đã phân bổ theo tổ chức sản xuất",
       "mode": {
         "cum": "Lũy kế",
         "bar": "Mới"
@@ -499,7 +496,6 @@
         "title": "Xu hướng phân bổ (theo {unit})",
         "cumTitle": "Lũy kế đã phân bổ theo tổ chức (theo {unit})"
       },
-      "cumTitle": "Lũy kế đã tạo theo tổ chức (theo {unit})",
       "cumNote": "Cộng dồn từ đầu khoảng thời gian; điểm cuối bằng số trên bảng xếp hạng",
       "prevCum": "Lũy kế {prev}",
       "inc": "+{n} trong mốc này",
@@ -508,13 +504,13 @@
     "ost": {
       "title": "Sản xuất và giao theo tổ chức",
       "now": "Hiện tại",
-      "help": "Tiến độ giao: SN hiện có (chưa xóa) → đã phân bổ → đã giao (đã đẩy cho MES, hoặc đã phân bổ cho tổ chức không kết nối MES); tỷ lệ phân bổ, tỷ lệ giao đều tính trên SN hiện có.\nBất thường: lô đẩy bị gián đoạn, lô đã kéo quá hạn chưa biên nhận, cảnh báo giao và cảnh báo thay đổi lệnh chưa xử lý, SN tạm dừng giao; tổ chức có nhiều bất thường xếp trước.\nLiệt kê mọi tổ chức sản xuất, không giới hạn theo ủy quyền; số liệu có thể trễ vài giây.",
+      "help": "Tiến độ giao: SN hiện có (chưa xóa) → đã phân bổ → đã giao (đã đẩy cho MES, hoặc đã phân bổ cho tổ chức không kết nối MES); tỷ lệ phân bổ, tỷ lệ giao đều tính trên SN hiện có.\nBất thường: lô đẩy bị gián đoạn, lô đã kéo quá hạn chưa biên nhận, cảnh báo giao và cảnh báo thay đổi lệnh chưa xử lý, SN tạm dừng giao; dòng đầu là tổng của mọi tổ chức, sau đó tổ chức có nhiều bất thường xếp trước.\nLiệt kê mọi tổ chức sản xuất, không giới hạn theo ủy quyền; số liệu có thể trễ vài giây.",
       "funnel": "Tiến độ giao",
       "fQty": "Hiện có",
       "fAlloc": "Đã phân bổ",
       "fDelivered": "Đã giao",
-      "funLine": "Chờ phân bổ {pending} · chờ đẩy {toPush}",
       "alerts": "Bất thường",
+      "total": "Tổng cộng",
       "allOk": "Bình thường",
       "a": {
         "push_interrupted": "Đẩy gián đoạn",

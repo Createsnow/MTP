@@ -1,5 +1,5 @@
 <template>
-  <!-- 生成趋势（口径同排行榜：按分配 / 按生成）。两种看法：
+  <!-- 分配趋势（口径同排行榜：按分配，分配后才算）。两种看法：
        新增 = 各组织按时段分格堆叠（今日按时、本周/本月按日、本年按月），虚线为上期同期合计；
        每日累计 = 各组织一条折线，从时段起点逐格累加（本年也按日），最后一点即排行榜上的数；只看一个组织时虚线为上期同期累计 -->
   <div class="trend" :class="{ big }">
@@ -74,7 +74,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "@/api";
 
-const props = defineProps<{ period: string; basis: string; factoryCode: string | null; codes: string[]; big?: boolean }>();
+const props = defineProps<{ period: string; factoryCode: string | null; codes: string[]; big?: boolean }>();
+/** 口径固定按分配（与排行榜相同）；接口另支持 gen，首页不用 */
+const BASIS = "alloc";
 const { t } = useI18n();
 /** 看法：cum 每日累计（默认）/ bar 新增；选过的记在本机 */
 const KEY_MODE = "sn.dashboard.trendMode";
@@ -105,11 +107,9 @@ const prevLabel = computed(() => t(`dashboard.rank.prev.${props.period}`));
 /** 数据是否与当前看法一致（切换看法时旧数据先不画，避免按月的格配上按日的标题） */
 const ready = computed(() => !!data.value && !!data.value.cum === cum.value);
 const title = computed(() => {
-  const alloc = props.basis === "alloc";
   // 每日累计时本年也按日（unit.month 即「日」）
   const unit = t(`dashboard.trend.unit.${cum.value && props.period === "year" ? "month" : props.period}`);
-  if (cum.value) return t(alloc ? "dashboard.trend.alloc.cumTitle" : "dashboard.trend.cumTitle", { unit });
-  return t(alloc ? "dashboard.trend.alloc.title" : "dashboard.trend.title", { unit });
+  return t(cum.value ? "dashboard.trend.alloc.cumTitle" : "dashboard.trend.alloc.title", { unit });
 });
 /** 上期对照：新增时为上期同期合计；每日累计只在只看一个组织时显示（全部组织时合计与单个组织量级不同，不放在一起） */
 const showPrev = computed(() => !cum.value || series.value.length === 1);
@@ -207,9 +207,9 @@ onMounted(() => {
 onBeforeUnmount(() => ro?.disconnect());
 
 async function load() {
-  data.value = await api.dashboardTrend({ period: props.period, factory_code: props.factoryCode, basis: props.basis, cum: cum.value ? 1 : undefined });
+  data.value = await api.dashboardTrend({ period: props.period, factory_code: props.factoryCode, basis: BASIS, cum: cum.value ? 1 : undefined });
 }
-watch(() => [props.period, props.factoryCode, props.basis, mode.value], load, { immediate: true });
+watch(() => [props.period, props.factoryCode, mode.value], load, { immediate: true });
 defineExpose({ load });
 </script>
 

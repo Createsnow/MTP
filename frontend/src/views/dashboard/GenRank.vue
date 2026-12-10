@@ -61,7 +61,7 @@
       </template>
     </div>
 
-    <GenTrend ref="trendRef" :period="period" basis="alloc" :factory-code="picked" :codes="orgs.map((o) => o.factory_code)" :big="big" />
+    <GenTrend ref="trendRef" :period="period" :factory-code="picked" :codes="orgs.map((o) => o.factory_code)" :big="big" />
   </div>
 </template>
 
@@ -78,7 +78,7 @@ import HelpTip from "@/components/HelpTip.vue";
 import GenTrend from "@/views/dashboard/GenTrend.vue";
 
 const PERIODS = ["today", "week", "month", "year"] as const;
-/** 口径固定为按分配（SN 分配到生产组织后才算） */
+/** 口径固定为按分配（SN 分配到生产组织后才算）；下方趋势图同一口径 */
 const BASIS = "alloc";
 /** 组织排行的页签：按 PI 数 / 按 SN 号分配数排名；选过的记在本机，默认 PI 数 */
 const METRICS = ["pis", "qty"] as const;
@@ -126,7 +126,6 @@ const sums = computed(() => {
   return [
     { key: "qty", label: t("dashboard.rank.alloc.sumQty"), value: s.qty },
     { key: "pis", label: t("dashboard.rank.sumPis"), value: s.pis },
-    { key: "orgs", label: t("dashboard.rank.sumOrgs"), value: s.orgs },
   ];
 });
 
