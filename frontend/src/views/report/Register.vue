@@ -31,10 +31,10 @@
         <el-button type="primary" @click="load(1)">{{ t("common.search") }}</el-button>
         <el-button @click="reset">{{ t("common.reset") }}</el-button>
       </div>
-      <!-- 像 xlsx 一样：列宽固定、不压缩，超出时左右滑动（所有数据列都随表格滑动）；长内容换行完整显示；单击单元格直接修改 -->
+      <!-- 像 xlsx 一样：列宽固定、不压缩，超出时左右滑动（所有列都随表格滑动，含末尾「操作」列）；长内容换行完整显示；双击行（单元格）修改 -->
       <div class="fill-body">
         <el-table v-loading="state.loading" :data="items" size="small" height="100%" border scrollbar-always-on class="reg-table" :empty-text="t('common.empty')"
-          row-key="_key" :row-class-name="rowClass" @sort-change="onSort">
+          row-key="_key" :row-class-name="rowClass" @sort-change="onSort" @row-dblclick="onRowDblclick" @mousedown="onTableMouseDown">
           <el-table-column prop="id" :label="t('register.no')" width="72" align="left" sortable="custom">
             <template #default="{ row }">
               <span v-if="row.id" class="num">{{ row.id }}</span>
@@ -61,7 +61,7 @@
                 <el-input v-else v-model="edit.value" type="textarea" :autosize="{ minRows: 1, maxRows: 8 }" :maxlength="maxLen(c.key)"
                   @keydown.enter.exact.prevent="commitEdit" />
               </div>
-              <div v-else class="cell-view" :class="{ saving: row._saving }" :title="t('register.editTip')" @click="startEdit(row, c.key)">{{ cellText(row, c.key) }}</div>
+              <div v-else class="cell-view" :class="{ saving: row._saving }" :title="t('register.editTip')">{{ cellText(row, c.key) }}</div>
             </template>
           </el-table-column>
           <el-table-column :label="t('register.createdBy')" width="120">
@@ -76,7 +76,8 @@
           <el-table-column prop="updated_at" :label="t('register.updatedAt')" width="160" align="center" sortable="custom">
             <template #default="{ row }"><span class="num">{{ row.updated_at ? fmt(row.updated_at) : "—" }}</span></template>
           </el-table-column>
-          <el-table-column :label="t('common.actions')" width="110" fixed="right">
+          <!-- 操作列（历史、删除）放在表格末尾、不固定（2026-12-10）：原先固定在右侧，会盖住右边几列数据 -->
+          <el-table-column :label="t('common.actions')" width="130" class-name="op-col">
             <template #default="{ row }">
               <template v-if="row.id">
                 <el-button link type="primary" @click="openRowHistory(row.id)">{{ t("register.rowHistory") }}</el-button>
@@ -295,7 +296,8 @@
 <script setup lang="ts">
 /**
  * SN号登记（原登记表，登记管理）：所有账户都可查看、新增、修改、删除、导入、导出，不按授权组织过滤；每行记创建 / 最后修改的人和时间。
- * 2026-12-10：像 xlsx 一样在表上直接修改（单击单元格，回车 / 点别处保存，Esc 取消，Tab 到下一格），不用弹窗；
+ * 2026-12-10：像 xlsx 一样在表上直接修改（双击行 / 单元格，回车 / 点别处保存，Esc 取消，Tab 到下一格），不用弹窗；
+ * 改为双击（2026-12-10）：单击只看、选文字，免得误点就进入修改；「操作」列（历史、删除）放表格末尾不固定，不遮挡数据；
  * 列宽固定不压缩、左右滑动，长内容换行完整显示；「新增」在表头插入一行新行；默认按修改时间从新到旧；
  * 筛选：年度（默认当年）、生产组织（默认本账户的授权组织）、关键字、线别、交期。
  */
@@ -335,7 +337,7 @@ const BUILTIN_I18N: Record<string, string> = {
 };
 /** 列宽固定（不随窗口压缩，合计超出时左右滑动）；内容超出列宽时换行完整显示。新增列 160。
  * 对齐（2026-12-10）：序号、文字居左，时间类（年度、交期 / 发品质 / 品质OK / 跟单、创建 / 修改时间）居中。
- * 序号、订单不固定（2026-12-10）：和其他列一样随表格左右滑动；只有「操作」列固定在右侧 */
+ * 序号、订单不固定（2026-12-10）：和其他列一样随表格左右滑动；「操作」列也不固定（2026-12-10），放在表格末尾 */
 const BUILTIN_PROPS: Record<string, Record<string, unknown>> = {
   order_text: { width: 240 }, label_text: { width: 200 }, line_text: { width: 130 }, description: { width: 200 },
   due_text: { width: 116, align: "center" }, qc_sent_text: { width: 116, align: "center" }, qc_ok_text: { width: 116, align: "center" },
@@ -510,6 +512,22 @@ async function saveCell(row: Row, col: string, value: string) {
       focusEditor();
     }
   }
+}
+
+/** 双击行修改：双击数据列的单元格改这一格；双击序号、创建 / 修改人和时间等不可改的列，从第一个数据列（订单）开始改；
+ * 双击「操作」列（历史、删除按钮）不进入修改 */
+function onRowDblclick(row: Row, column: { property?: string } | undefined, e?: MouseEvent) {
+  const el = e?.target as HTMLElement | null;
+  if (el?.closest(".op-col, button")) return;
+  const prop = column?.property || "";
+  const col = cols.value.some((c) => c.key === prop) ? prop : cols.value[0]?.key;
+  if (!col) return;
+  startEdit(row, col);
+}
+
+/** 双击时浏览器会选中一段文字：在正在改的格子以外，第二下按下不选文字（单击、拖选文字照常） */
+function onTableMouseDown(e: MouseEvent) {
+  if (e.detail > 1 && !(e.target as HTMLElement | null)?.closest(".cell-edit")) e.preventDefault();
 }
 
 /** Tab / Shift+Tab：保存并改同一行的下一 / 上一格 */
@@ -931,7 +949,7 @@ usePageRefresh(async () => {
 .toolbar :deep(.w-due.el-date-editor) { width: 260px; }
 /* 像 xlsx：内容不省略，超出列宽时换行完整显示（含没有空格的长串） */
 .reg-table :deep(.edit-col .cell) { white-space: normal; overflow: visible; text-overflow: clip; padding: 0 4px; }
-.cell-view { min-height: 24px; padding: 2px 4px; line-height: 20px; white-space: pre-wrap; word-break: break-all; cursor: text; border-radius: 2px; }
+.cell-view { min-height: 24px; padding: 2px 4px; line-height: 20px; white-space: pre-wrap; word-break: break-all; cursor: default; border-radius: 2px; }
 .cell-view:hover { background: var(--el-fill-color-light); outline: 1px dashed var(--el-border-color); }
 .cell-view.saving { opacity: 0.5; cursor: progress; }
 .cell-edit { padding: 2px 0; }
