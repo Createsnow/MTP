@@ -330,7 +330,7 @@ def export(period: str, tz: int, factory_code: str | None = None, basis: str = "
     pn = PERIOD_NAMES[period]
     # 生成口径的表名、文件名与原来相同；分配口径在时段后标「·已分配」
     bn = f"·{BASIS_NAMES[basis]}" if alloc else ""
-    qty_h = "SN 数（已分配）" if alloc else "生成数"
+    qty_h = "SN 号分配数" if alloc else "生成数"
     sheets = [
         (f"组织排行（{pn}{bn}）", ["名次", "生产组织编码", "生产组织", qty_h, "PI 数"], org_rows),
         (

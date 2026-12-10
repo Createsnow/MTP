@@ -468,7 +468,11 @@
       "showAll": "Xem tất cả tổ chức",
       "no": "Hạng",
       "empty": "Không có SN nào được tạo trong khoảng này",
-      "orgHelp": "Xếp hạng tổ chức sản xuất theo số SN: số SN đã phân bổ cho tổ chức (chỉ tính sau khi phân bổ, theo thời gian phân bổ; SN đã tạo nhưng chưa phân bổ không tính, SN nhập cũng chỉ tính sau khi phân bổ). Giống mục Hôm nay · Đã phân bổ; xóa, chuyển sau đó không làm thay đổi số liệu đã qua.\nSố PI = số PI được phân bổ cho tổ chức trong khoảng này.\nKhoảng thời gian (tuần bắt đầu thứ Hai) theo múi giờ trang; liệt kê mọi tổ chức sản xuất, không giới hạn theo ủy quyền. Bấm một tổ chức để chỉ xem xu hướng của tổ chức đó bên dưới.",
+      "orgHelp": "Xếp hạng tổ chức sản xuất theo số PI hoặc số SN đã phân bổ (chuyển bằng các thẻ; bằng nhau thì tổ chức có chỉ số còn lại lớn hơn xếp trước).\nSố SN đã phân bổ = số SN đã phân bổ cho tổ chức (chỉ tính sau khi phân bổ, theo thời gian phân bổ; SN đã tạo nhưng chưa phân bổ không tính, SN nhập cũng chỉ tính sau khi phân bổ). Giống mục Hôm nay · Đã phân bổ; xóa, chuyển sau đó không làm thay đổi số liệu đã qua.\nSố PI = số PI được phân bổ cho tổ chức trong khoảng này.\nKhoảng thời gian (tuần bắt đầu thứ Hai) theo múi giờ trang; liệt kê mọi tổ chức sản xuất, không giới hạn theo ủy quyền. Bấm một tổ chức để chỉ xem xu hướng của tổ chức đó bên dưới.",
+      "metric": {
+        "pis": "Số PI",
+        "qty": "Số SN đã phân bổ"
+      },
       "orgTrendHint": "Bấm tổ chức để chỉ xem xu hướng",
       "alloc": {
         "sumQty": "Số SN đã phân bổ",

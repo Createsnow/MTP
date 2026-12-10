@@ -1,5 +1,5 @@
 <template>
-  <!-- 首页「排行榜」（原名 SN 生成排行榜；给管理层看，只读）：只排生产组织，列 SN 数（分配后才算）与 PI 数。口径见后端 dashboard/services/rank.py。
+  <!-- 首页「排行榜」（原名 SN 生成排行榜；给管理层看，只读）：只排生产组织，页签切换按 PI 数 / SN 号分配数（分配后才算）排名。口径见后端 dashboard/services/rank.py。
        2026-12-10：客户排行、PI 排行、按生成口径、占比 / 环比 / 同比 / 目标达成都已移除 -->
   <div class="surface rank" :class="{ big }">
     <div class="surface__title">
@@ -31,7 +31,13 @@
 
     <div v-loading="loading">
       <div class="rank-sub">
-        <span>{{ t("dashboard.rank.byOrg") }}</span>
+        <span class="rank-sub__l">
+          {{ t("dashboard.rank.byOrg") }}
+          <!-- 页签：按 PI 数 / 按 SN 号分配数排名 -->
+          <el-tabs v-model="metric" class="metric-tabs" @tab-change="onMetric">
+            <el-tab-pane v-for="m in METRICS" :key="m" :name="m" :label="t(`dashboard.rank.metric.${m}`)" />
+          </el-tabs>
+        </span>
         <span class="muted">{{ picked ? pickedName : t("dashboard.rank.orgTrendHint") }}
           <el-button v-if="picked" link type="primary" @click="pick(picked)">{{ t("dashboard.rank.showAll") }}</el-button>
         </span>
@@ -41,18 +47,16 @@
         <div class="org-row head muted">
           <span class="c-no">{{ t("dashboard.rank.no") }}</span>
           <span class="c-org">{{ t("common.factory") }}</span>
-          <span class="c-num">{{ t("dashboard.rank.alloc.sumQty") }}</span>
-          <span class="c-num">{{ t("dashboard.rank.sumPis") }}</span>
+          <span class="c-num">{{ t(`dashboard.rank.metric.${metric}`) }}</span>
         </div>
-        <div v-for="o in orgs" :key="o.factory_code" class="org-row" :class="{ on: picked === o.factory_code, top: o.rank <= 3 }"
+        <div v-for="o in ranked" :key="o.factory_code" class="org-row" :class="{ on: picked === o.factory_code, top: o.no <= 3 }"
           role="button" tabindex="0" @click="pick(o.factory_code)" @keydown.enter="pick(o.factory_code)">
-          <span class="c-no"><span class="medal" :class="`m${o.rank}`">{{ o.rank }}</span></span>
+          <span class="c-no"><span class="medal" :class="`m${o.no}`">{{ o.no }}</span></span>
           <span class="c-org">
             <span class="org-name" :title="o.factory_code">{{ o.factory_name }}</span>
-            <span class="bar"><i :style="{ width: barWidth(o.qty) }" /></span>
+            <span class="bar"><i :style="{ width: barWidth(o[metric]) }" /></span>
           </span>
-          <span class="c-num org-qty num">{{ num(o.qty) }}</span>
-          <span class="c-num org-pis num">{{ num(o.pis) }}</span>
+          <span class="c-num org-qty num">{{ num(o[metric]) }}</span>
         </div>
       </template>
     </div>
@@ -76,6 +80,10 @@ import GenTrend from "@/views/dashboard/GenTrend.vue";
 const PERIODS = ["today", "week", "month", "year"] as const;
 /** 口径固定为按分配（SN 分配到生产组织后才算） */
 const BASIS = "alloc";
+/** 组织排行的页签：按 PI 数 / 按 SN 号分配数排名；选过的记在本机，默认 PI 数 */
+const METRICS = ["pis", "qty"] as const;
+type Metric = (typeof METRICS)[number];
+const KEY_METRIC = "sn.dashboard.rankMetric";
 /** 选过的时段记在本机，下次打开首页沿用；默认本月 */
 const KEY = "sn.dashboard.rankPeriod";
 /** 大屏模式下时段自动轮换的间隔 */
@@ -90,6 +98,7 @@ const { fmt } = useTime();
 const saved = localStorage.getItem(KEY);
 const period = ref<string>(PERIODS.includes(saved as any) ? (saved as string) : "month");
 const picked = ref<string | null>(null);
+const metric = ref<Metric>(localStorage.getItem(KEY_METRIC) === "qty" ? "qty" : "pis");
 const data = ref<any>(null);
 const loading = ref(false);
 const exporting = ref(false);
@@ -99,8 +108,19 @@ const num = (n: number | null | undefined) => (n ?? 0).toLocaleString();
 /** 本期为 0 的组织（上期有、本期没有，后端为环比列出）不显示 */
 const orgs = computed<any[]>(() => (data.value?.orgs || []).filter((o: any) => o.qty > 0));
 const pickedName = computed(() => orgs.value.find((o) => o.factory_code === picked.value)?.factory_name || picked.value);
-const maxQty = computed(() => Math.max(1, ...orgs.value.map((o) => o.qty)));
-const barWidth = (q: number) => (q ? `${Math.max(2, (q * 100) / maxQty.value)}%` : "0");
+/** 按当前页签排名：所选指标多的在前；相同时另一指标多的在前，再按组织编码 */
+const ranked = computed(() => {
+  const m = metric.value;
+  const other: Metric = m === "pis" ? "qty" : "pis";
+  return [...orgs.value]
+    .sort((a, b) => b[m] - a[m] || b[other] - a[other] || String(a.factory_code).localeCompare(String(b.factory_code)))
+    .map((o, i) => ({ ...o, no: i + 1 }));
+});
+const maxVal = computed(() => Math.max(1, ...orgs.value.map((o) => o[metric.value])));
+const barWidth = (q: number) => (q ? `${Math.max(2, (q * 100) / maxVal.value)}%` : "0");
+function onMetric() {
+  if (!props.big) localStorage.setItem(KEY_METRIC, metric.value);
+}
 const sums = computed(() => {
   const s = data.value?.summary || {};
   return [
@@ -140,9 +160,11 @@ async function doExport() {
   }
 }
 
-/** 大屏模式：时段按 今日 → 本周 → 本月 → 本年 轮换（不改本机记住的时段），退出时回到原时段 */
+/** 大屏模式：时段按 今日 → 本周 → 本月 → 本年 轮换，每轮完一遍切换一次页签（不改本机记住的时段、页签），
+ *  退出时回到原时段与页签 */
 let timer: ReturnType<typeof setInterval> | null = null;
 let before = period.value;
+let beforeMetric: Metric = metric.value;
 watch(
   () => props.big,
   (on) => {
@@ -150,13 +172,18 @@ watch(
     timer = null;
     if (on) {
       before = period.value;
+      beforeMetric = metric.value;
       timer = setInterval(() => {
         period.value = PERIODS[(PERIODS.indexOf(period.value as any) + 1) % PERIODS.length];
+        if (period.value === PERIODS[0]) metric.value = metric.value === "pis" ? "qty" : "pis";
         fetchRank(true);
       }, ROTATE_MS);
-    } else if (period.value !== before) {
-      period.value = before;
-      fetchRank(false);
+    } else {
+      metric.value = beforeMetric;
+      if (period.value !== before) {
+        period.value = before;
+        fetchRank(false);
+      }
     }
   },
 );
@@ -182,8 +209,11 @@ fetchRank(false);
 .rank-sum__since { margin-left: auto; }
 .rank-sub { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; font-size: 13px; margin-bottom: 6px; gap: 8px; }
 .rank-sub .muted { font-weight: 400; }
-/* 组织排行：名次 | 生产组织（附条形）| SN 数 | PI 数 */
-.org-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) 140px 100px; gap: 12px; align-items: center; padding: 8px 10px;
+.rank-sub__l { display: inline-flex; align-items: center; gap: 16px; }
+.metric-tabs :deep(.el-tabs__header) { margin: 0; }
+.metric-tabs :deep(.el-tabs__item) { height: 32px; font-size: 13px; }
+/* 组织排行：名次 | 生产组织（附条形）| 当前页签的指标 */
+.org-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) 140px; gap: 12px; align-items: center; padding: 8px 10px;
   border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
 .org-row.head { cursor: default; padding-top: 0; padding-bottom: 4px; font-size: 12px; border-bottom: 1px solid var(--app-line); border-radius: 0; }
 .org-row:not(.head):hover { background: var(--el-fill-color-light); }
@@ -193,7 +223,6 @@ fetchRank(false);
 .c-num { text-align: right; }
 .org-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .org-qty { font-weight: 700; font-size: 16px; }
-.org-pis { font-weight: 600; font-size: 15px; }
 .bar { display: block; height: 8px; border-radius: 4px; background: var(--el-fill-color); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #60a5fa, #1d4ed8); }
 .org-row:not(.top) .bar i { background: #93c5fd; }
@@ -205,5 +234,4 @@ fetchRank(false);
 .big .rank-sum__item .v { font-size: 30px; }
 .big .org-name { font-size: 17px; }
 .big .org-qty { font-size: 20px; }
-.big .org-pis { font-size: 18px; }
 </style>

@@ -134,5 +134,5 @@ def test_rank_export_alloc_basis(w, api):
     wb = openpyxl.load_workbook(io.BytesIO(r.raw), read_only=True)
     assert [ws.title for ws in wb.worksheets] == ["组织排行（本月·已分配）", "各组织状况（当前）"]
     orgs = [list(x) for x in wb.worksheets[0].iter_rows(values_only=True)]
-    assert orgs[0] == ["名次", "生产组织编码", "生产组织", "SN 数（已分配）", "PI 数"]
+    assert orgs[0] == ["名次", "生产组织编码", "生产组织", "SN 号分配数", "PI 数"]
     assert any(x[1] == a and x[3] == 6 and x[4] == 1 for x in orgs[1:])
