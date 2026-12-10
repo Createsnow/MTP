@@ -1,5 +1,6 @@
 <template>
-  <!-- 各生产组织当前状况（只读，全局可看）：订单生成覆盖、交付进度、异常数。口径见后端 dashboard/services/board.py -->
+  <!-- 各生产组织当前状况（只读，全局可看）：交付进度、异常数。口径见后端 dashboard/services/board.py。
+       2026-12-10：按单据维度的订单生成覆盖已移除 -->
   <div class="surface ost" :class="{ big }">
     <div class="surface__title">
       <span class="ost-title">{{ t("dashboard.ost.title") }}<HelpTip :content="t('dashboard.ost.help')" /></span>
@@ -7,13 +8,6 @@
     </div>
 
     <div class="ost-sum">
-      <div class="ost-card">
-        <div class="l">{{ t("dashboard.ost.coverage") }}</div>
-        <div class="v num">{{ tot.coverage.rate ?? 0 }}%</div>
-        <el-progress :percentage="tot.coverage.rate || 0" :show-text="false" :stroke-width="6" :color="covColor(tot.coverage.rate)" />
-        <div class="s muted">{{ t("dashboard.ost.covLine", { done: num(tot.coverage.done), need: num(tot.coverage.need), left: num(tot.coverage.left) }) }}</div>
-        <div class="s muted">{{ t("dashboard.ost.billLine", { done: num(tot.coverage.bills_done), part: num(tot.coverage.bills_part), none: num(tot.coverage.bills_none) }) }}</div>
-      </div>
       <div class="ost-card">
         <div class="l">{{ t("dashboard.ost.funnel") }}</div>
         <div class="fun">
@@ -38,14 +32,6 @@
     <el-table :data="data?.orgs || []" size="small" :empty-text="t('common.empty')" v-loading="loading">
       <el-table-column :label="t('common.factory')" min-width="130" show-overflow-tooltip>
         <template #default="{ row }"><span class="strong" :title="row.factory_code">{{ row.factory_name }}</span></template>
-      </el-table-column>
-      <el-table-column :label="t('dashboard.ost.coverage')" min-width="200">
-        <template #default="{ row }">
-          <div class="cov">
-            <el-progress :percentage="row.coverage.rate || 0" :stroke-width="8" :color="covColor(row.coverage.rate)" :format="(p: number) => `${p}%`" />
-          </div>
-          <div class="muted s">{{ t("dashboard.ost.covShort", { left: num(row.coverage.left), none: row.coverage.bills_none, part: row.coverage.bills_part }) }}</div>
-        </template>
       </el-table-column>
       <el-table-column :label="t('dashboard.ost.funnel')" min-width="330">
         <template #default="{ row }">
@@ -84,13 +70,10 @@ const loading = ref(false);
 
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString();
 const EMPTY = {
-  coverage: { rate: 0, done: 0, need: 0, left: 0, bills_done: 0, bills_part: 0, bills_none: 0 },
   funnel: { qty: 0, allocated: 0, delivered: 0, pending: 0, to_push: 0, alloc_rate: 0, deliver_rate: 0 },
   alerts: { total: 0 },
 };
 const tot = computed<any>(() => data.value?.total || EMPTY);
-/** 覆盖率：≥ 95% 绿，≥ 80% 橙，其余红 */
-const covColor = (r: number | null | undefined) => ((r ?? 0) >= 95 ? "#16a34a" : (r ?? 0) >= 80 ? "#d97706" : "#dc2626");
 function funnelSteps(f: any) {
   return [
     { key: "qty", label: t("dashboard.ost.fQty"), v: f.qty },

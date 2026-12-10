@@ -449,7 +449,6 @@
     },
     "rank": {
       "title": "Bảng xếp hạng tạo SN",
-      "help": "Xếp hạng tổ chức sản xuất theo số SN đã tạo; bên phải là Top 10 PI hoặc khách hàng. Bấm một tổ chức để chỉ xem PI, khách hàng của tổ chức đó, có thêm cột Trong tổ chức.\nCùng cách tính với Tổng đã tạo trên trang này: số SN tạo thành công tại hệ thống (theo thời gian tạo) cộng SN nhập (theo thời gian nhập, không tính phiếu nhập đã xóa); xóa số, chuyển chứng từ, chuyển tổ chức sau đó không làm thay đổi.\nTỷ trọng = số SN của tổ chức (PI, khách hàng) ÷ tổng số SN; tỷ trọng PI = số PI của tổ chức ÷ tổng số PI (một PI có thể thuộc nhiều tổ chức nên tổng có thể vượt 100%).\nSo sánh = với cùng khoảng thời gian của kỳ trước (hôm nay so với hôm qua đến cùng giờ, tháng này so với cùng kỳ tháng trước...): (kỳ này − kỳ trước) ÷ kỳ trước; kỳ trước bằng 0 thì hiện kỳ trước không có. Tổ chức kỳ này không có mà kỳ trước có được xếp cuối.\nCùng kỳ = so với cùng khoảng thời gian năm trước (hôm nay với cùng ngày năm trước, tuần này với 52 tuần trước, tháng này với cùng kỳ tháng đó năm trước); với năm nay hai cách so sánh là một nên chỉ hiện một.\nĐạt mục tiêu = số SN đã tạo ÷ mục tiêu tháng (cả năm là tổng mục tiêu các tháng); vạch dọc là tiến độ thời gian. Xanh khi không chậm hơn tiến độ thời gian, cam khi chậm hơn, đỏ khi chưa đến một nửa. Mục tiêu do quản trị hệ thống đặt; không hiển thị cho hôm nay và tuần này.\nSố lần tạo = số tác vụ tạo thành công (nhập không tính là lần tạo); tổ chức và khách hàng lấy theo lệnh lúc tạo.\nKhoảng thời gian (tuần bắt đầu từ thứ Hai) theo múi giờ của trang; liệt kê mọi tổ chức sản xuất, không chỉ tổ chức được ủy quyền.",
       "period": {
         "today": "Hôm nay",
         "week": "Tuần này",
@@ -457,62 +456,22 @@
         "year": "Năm nay"
       },
       "since": "Từ {time} ({tz})",
-      "sumQty": "Số SN đã tạo",
       "sumPis": "Số PI",
-      "sumJobs": "Số lần tạo",
       "sumOrgs": "Số tổ chức sản xuất",
       "byOrg": "Xếp hạng tổ chức sản xuất",
-      "orgHint": "Bấm tổ chức để xem PI",
-      "orgMeta": "{share}% số SN · {pis} PI ({piShare}% số PI) · {jobs} lần tạo",
-      "share": "Tỷ trọng",
-      "orgShare": "Trong tổ chức",
       "prev": {
         "today": "cùng kỳ hôm qua",
         "week": "cùng kỳ tuần trước",
         "month": "cùng kỳ tháng trước",
         "year": "cùng kỳ năm trước"
       },
-      "compare": "So với {prev} ({from} – {to})",
-      "prevQty": "{prev}: {n}",
-      "new": "kỳ trước không có",
-      "lastAt": "gần nhất {time}",
-      "byPi": "Top {n} PI",
-      "allOrgs": "Tất cả tổ chức",
       "showAll": "Xem tất cả tổ chức",
       "no": "Hạng",
-      "qty": "Đã tạo",
-      "last": "Tạo gần nhất",
-      "piMore": "Có {n} PI trong khoảng này; hiển thị top 10",
       "empty": "Không có SN nào được tạo trong khoảng này",
-      "yoy": "Cùng kỳ",
-      "mom": "So kỳ trước",
-      "lyNone": "năm trước không có",
-      "chgTip": "So với {prev}",
-      "yoyTip": "So với cùng kỳ năm trước",
-      "compareYoy": "Cùng kỳ năm trước ({from} – {to})",
-      "lyQty": "Cùng kỳ năm trước: {n}",
-      "sumCustomers": "Số khách hàng",
-      "achieve": "Đạt mục tiêu",
-      "goalOf": "mục tiêu {n}",
-      "elapsed": "Đã qua {p}% thời gian",
-      "orgGoal": "Mục tiêu {n}",
-      "byCustomer": "Top {n} khách hàng",
-      "customer": "Mã khách hàng",
-      "noCustomer": "(không có khách hàng)",
-      "piCount": "Số PI",
-      "customerMore": "Có {n} khách hàng trong khoảng này; hiển thị top 10",
-      "basis": {
-        "alloc": "Đã phân bổ",
-        "gen": "Đã tạo"
-      },
-      "basisTip": "Cách tính. Đã phân bổ: SN chỉ được tính sau khi phân bổ cho tổ chức sản xuất (theo thời gian phân bổ và tổ chức nhận; giống mục Hôm nay · Đã phân bổ). Đã tạo: tính khi tạo (theo thời gian tạo, gồm SN nhập)",
+      "orgHelp": "Xếp hạng tổ chức sản xuất theo số SN: số SN đã phân bổ cho tổ chức (chỉ tính sau khi phân bổ, theo thời gian phân bổ; SN đã tạo nhưng chưa phân bổ không tính, SN nhập cũng chỉ tính sau khi phân bổ). Giống mục Hôm nay · Đã phân bổ; xóa, chuyển sau đó không làm thay đổi số liệu đã qua.\nSố PI = số PI được phân bổ cho tổ chức trong khoảng này.\nKhoảng thời gian (tuần bắt đầu thứ Hai) theo múi giờ trang; liệt kê mọi tổ chức sản xuất, không giới hạn theo ủy quyền. Bấm một tổ chức để chỉ xem xu hướng của tổ chức đó bên dưới.",
+      "orgTrendHint": "Bấm tổ chức để chỉ xem xu hướng",
       "alloc": {
-        "help": "Xếp hạng tổ chức sản xuất theo số SN đã phân bổ (chỉ tính sau khi phân bổ); bên phải là top 10 PI / khách hàng. Bấm một tổ chức để chỉ xem PI, khách hàng của tổ chức đó, thêm cột «Trong tổ chức».\nTính số SN của các lần phân bổ thành công, theo thời gian phân bổ và tổ chức được phân bổ; SN đã tạo nhưng chưa phân bổ không tính, SN nhập cũng chỉ tính sau khi phân bổ. Giống mục Hôm nay · Đã phân bổ. Xóa, chuyển sau đó không làm thay đổi số liệu đã qua.\nTỷ trọng = số SN đã phân bổ của tổ chức (PI, khách hàng) ÷ tổng; tỷ trọng PI = số PI của tổ chức ÷ tổng số PI (một PI có thể thuộc nhiều tổ chức nên tổng có thể vượt 100%).\nSo kỳ trước = so với cùng khoảng thời gian của kỳ trước: (kỳ này − kỳ trước) ÷ kỳ trước; kỳ trước bằng 0 thì hiển thị «kỳ trước không có». Tổ chức kỳ này không có mà kỳ trước có được xếp cuối.\nCùng kỳ = so với cùng khoảng năm trước; với Năm nay thì trùng với so kỳ trước nên chỉ hiển thị một.\nĐạt mục tiêu = số đã phân bổ ÷ mục tiêu tháng (cả năm là tổng các tháng); vạch dọc là tiến độ thời gian. Hôm nay, Tuần này không hiển thị mục tiêu.\nSố lần phân bổ = số thao tác phân bổ (một lần phân bổ nhiều chứng từ tính một lần); khách hàng lấy theo chứng từ.\nKhoảng thời gian (tuần bắt đầu thứ Hai) theo múi giờ trang; liệt kê mọi tổ chức sản xuất, không giới hạn theo ủy quyền.",
         "sumQty": "Số SN đã phân bổ",
-        "sumJobs": "Số lần phân bổ",
-        "orgMeta": "{share}% số SN · {pis} PI ({piShare}% số PI) · {jobs} lần phân bổ",
-        "qty": "Đã phân bổ",
-        "last": "Phân bổ gần nhất",
         "empty": "Không có SN nào được phân bổ trong khoảng này"
       }
     },
@@ -545,11 +504,7 @@
     "ost": {
       "title": "Sản xuất và giao theo tổ chức",
       "now": "Hiện tại",
-      "help": "Độ phủ lệnh: trong số SN lệnh sản xuất cần (không tính dòng đã hủy và dòng dưới 1), đã tạo bao nhiêu; chứng từ được đếm theo đã tạo đủ / tạo một phần / chưa tạo, tổ chức còn nhiều chưa tạo xếp trước.\nTiến độ giao: SN hiện có (chưa xóa) → đã phân bổ → đã giao (đã đẩy cho MES hoặc đã phân bổ cho tổ chức không kết nối MES); hai tỷ lệ đều tính trên SN hiện có.\nBất thường: lô đẩy bị gián đoạn, đã kéo nhưng quá hạn chưa biên nhận, cảnh báo giao và cảnh báo thay đổi lệnh chưa xử lý, SN tạm dừng giao.\nLiệt kê mọi tổ chức sản xuất, không chỉ tổ chức được ủy quyền; số liệu có thể trễ vài giây.",
-      "coverage": "Độ phủ lệnh",
-      "covLine": "Đã tạo {done} / cần {need}, còn thiếu {left}",
-      "billLine": "Chứng từ: đủ {done} · một phần {part} · chưa tạo {none}",
-      "covShort": "Còn thiếu {left} · {none} chứng từ chưa tạo · {part} một phần",
+      "help": "Tiến độ giao: SN hiện có (chưa xóa) → đã phân bổ → đã giao (đã đẩy cho MES, hoặc đã phân bổ cho tổ chức không kết nối MES); tỷ lệ phân bổ, tỷ lệ giao đều tính trên SN hiện có.\nBất thường: lô đẩy bị gián đoạn, lô đã kéo quá hạn chưa biên nhận, cảnh báo giao và cảnh báo thay đổi lệnh chưa xử lý, SN tạm dừng giao; tổ chức có nhiều bất thường xếp trước.\nLiệt kê mọi tổ chức sản xuất, không giới hạn theo ủy quyền; số liệu có thể trễ vài giây.",
       "funnel": "Tiến độ giao",
       "fQty": "Hiện có",
       "fAlloc": "Đã phân bổ",
@@ -564,17 +519,6 @@
         "order_alerts": "Cảnh báo lệnh",
         "suspended": "Tạm dừng"
       }
-    },
-    "target": {
-      "btn": "Đặt mục tiêu",
-      "title": "Mục tiêu tạo SN hằng tháng",
-      "year": "Năm",
-      "hint": "Đơn vị: SN; để trống = không đặt mục tiêu; ô đã sửa được tô vàng và chỉ lưu các ô đó",
-      "fill": "Điền cả năm bằng giá trị đầu",
-      "month": "T{m}",
-      "total": "Tổng năm",
-      "changed": "Đã sửa {n} ô",
-      "saved": "Đã lưu; {n} ô thay đổi"
     },
     "big": {
       "enter": "Màn hình lớn",

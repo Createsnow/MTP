@@ -40,7 +40,7 @@ def test_year_ago_range():
     assert year_ago_range("today", 480, leap) == (datetime(2027, 2, 27, 16, 0), datetime(2027, 2, 28, 2, 0))
 
 
-def test_customers_and_year_over_year(w, api, sql):
+def test_year_over_year_and_no_customer_rank(w, api, sql):
     a = w.org(uid("O")[:10])
     ca, cb = uid("CU"), uid("CU")
     p1, p2, p3 = uid("PI"), uid("PI"), uid("PI")
@@ -60,16 +60,8 @@ def test_customers_and_year_over_year(w, api, sql):
     sm = got["summary"]
     assert sm["ly_qty"] >= 10 and sm["qty_yoy"] == round((sm["qty"] - sm["ly_qty"]) * 100 / sm["ly_qty"], 1)
 
-    # 客户排行：按订单客户合计，带生产组织；选组织时另给占本组织
-    xa, xb = _row(got["customers"], "customer_code", ca), _row(got["customers"], "customer_code", cb)
-    assert xa["qty"] == 30 and xa["pis"] == 1 and xa["orgs"][0]["factory_code"] == a
-    assert xb["qty"] == 12 and xa["rank"] < xb["rank"] and xa["org_share"] is None
-    assert got["customer_total"] >= 2 and sm["customers"] == got["customer_total"]
-    only = ok(api.get("/api/dashboard/rank" + q(period="month", factory_code=a), w.admin))
-    assert [(x["customer_code"], x["qty"], x["org_share"]) for x in only["customers"]] == [
-        (ca, 30, round(30 * 100 / 42, 1)),
-        (cb, 12, round(12 * 100 / 42, 1)),
-    ]
+    # 客户排行已移除（2026-12-10）：接口不再返回
+    assert "customers" not in got.body and "customer_total" not in got.body and "customers" not in sm
 
     # 本年：去年同期即上期，同比与环比相同
     year = ok(api.get("/api/dashboard/rank" + q(period="year"), w.admin))
@@ -166,7 +158,7 @@ def test_trend_buckets_match_rank(w, api):
     assert api.get("/api/dashboard/trend" + q(period="all"), w.admin).code == "VALIDATION"
 
 
-def test_org_status_coverage_funnel_and_visible_to_all(w, api):
+def test_org_status_funnel_without_bill_coverage(w, api):
     a, b = w.org(uid("O")[:10]), w.org(uid("O")[:10])
     p1, p2 = uid("PI"), uid("PI")
     w.order(uid("MO"), a, "C1", p1, ("M1", 20), ("M2", 5))
@@ -180,20 +172,18 @@ def test_org_status_coverage_funnel_and_visible_to_all(w, api):
     got = ok(api.get("/api/dashboard/org-status", op_b))
     oa = _row(got["orgs"], "factory_code", a)
     assert oa is not None, "全局可看：只授权组织 b 的操作员也看得到组织 a"
-    cov = oa["coverage"]
-    assert (cov["bills"], cov["bills_done"], cov["bills_part"], cov["bills_none"]) == (2, 1, 0, 1)
-    assert (cov["need"], cov["done"], cov["left"]) == (33, 25, 8) and cov["rate"] == round(25 * 100 / 33, 1)
+    # 按单据维度的订单生成覆盖已移除（2026-12-10）
+    assert "coverage" not in oa and "coverage" not in got["total"]
     fun = oa["funnel"]
     assert (fun["qty"], fun["allocated"], fun["delivered"]) == (25, 0, 0) and fun["pending"] == 25
     assert oa["alerts"]["total"] == 0
     # 合计 = 各组织之和
     tot = got["total"]
-    assert tot["coverage"]["need"] == sum(r["coverage"]["need"] for r in got["orgs"])
     assert tot["funnel"]["qty"] == sum(r["funnel"]["qty"] for r in got["orgs"])
     assert ok(api.get("/api/dashboard/org-status", w.admin))["orgs"] == got["orgs"]
 
 
-def test_rank_export_four_sheets(w, api):
+def test_rank_export_org_rank_and_status(w, api):
     import openpyxl
 
     a = w.org(uid("O")[:10])
@@ -205,15 +195,12 @@ def test_rank_export_four_sheets(w, api):
     r = api.get("/api/dashboard/rank/export" + q(period="month"), op)
     assert r.status == 200, str(r)
     wb = openpyxl.load_workbook(io.BytesIO(r.raw), read_only=True)
-    assert [ws.title for ws in wb.worksheets] == [
-        "组织排行（本月）",
-        "PI排行（本月）",
-        "客户排行（本月）",
-        "各组织状况（当前）",
-    ]
+    # PI、客户排行与订单生成覆盖已移除（2026-12-10）
+    assert [ws.title for ws in wb.worksheets] == ["组织排行（本月）", "各组织状况（当前）"]
     orgs = [list(x) for x in wb.worksheets[0].iter_rows(values_only=True)]
-    assert orgs[0][:4] == ["名次", "生产组织编码", "生产组织", "生成数"]
-    assert any(x[1] == a and x[3] == 9 for x in orgs[1:])
-    pis = [list(x) for x in wb.worksheets[1].iter_rows(values_only=True)]
-    assert any(x[1] == pi for x in pis[1:])
+    assert orgs[0] == ["名次", "生产组织编码", "生产组织", "生成数", "PI 数"]
+    assert any(x[1] == a and x[3] == 9 and x[4] == 1 for x in orgs[1:])
+    status = [list(x) for x in wb.worksheets[1].iter_rows(values_only=True)]
+    assert status[0][:5] == ["生产组织编码", "生产组织", "现有号", "已分配", "已交付"]
+    assert not any("单据" in str(h) or "覆盖" in str(h) for h in status[0])
     assert api.get("/api/dashboard/rank/export" + q(period="x"), op).code == "VALIDATION"

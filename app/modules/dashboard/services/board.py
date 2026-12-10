@@ -1,4 +1,4 @@
-"""首页管理看板的其余部分（2026-12-10，给管理层看，只读，全局可看）：生成趋势、各组织状况（订单生成覆盖、交付漏斗、异常）、
+"""首页管理看板的其余部分（2026-12-10，给管理层看，只读，全局可看）：生成趋势、各组织状况（交付漏斗、异常）、
 排行榜导出。排行本身见 rank.py。
 
 - 趋势：今日按小时、本周 / 本月按天、本年按月，按生产组织分开；
@@ -7,9 +7,7 @@
   alloc 成功的分配痕迹，按分配时间）。
 - 每日累计（cum，2026-12-10 补）：各组织从时段起点起逐格累加（本周 / 本月 / 本年按日，今日按时），
   最后一格即排行榜上该组织的数；上期同期同样逐格累加作对照。不传 cum 时与原来相同（本年按月、只给每格新增）。
-- 订单生成覆盖（当前订单快照，不分时段）：按订单的生产组织，不算失效的物料行（line_void），
-  每行应生成 = 数量的整数部分，已生成 = 本单生成数 + 导入到这一行的号（与生成页「可生成」同一口径，最多到应生成）；
-  单据分为已生成完、部分生成、未生成。
+- 订单生成覆盖（按单据维度：单据数、已生成完 / 部分生成 / 未生成单据、应生成枚数）2026-12-10 起移除，不再计算。
 - 交付漏斗（当前号池，不分时段）：取单据汇总（sn_bill_stat，号变动后数秒内重算），
   按号上的生产组织（待分配的按单据台账的组织）：现有的号 → 已分配（不是待分配）→
   已交付（已分配且不在待推送：MES 已确认接收，或未对接 MES 的组织分配即可下载）。
@@ -27,8 +25,6 @@ from app.core import utils as util
 from app.core.config import settings
 from app.db.session import db
 from app.modules.dashboard.services import rank
-from app.modules.order.services import line_void
-from app.modules.sn.services import generate
 from app.platform import files
 
 #: 趋势的格：（MySQL 日期格式，格的长度）
@@ -185,38 +181,6 @@ def _bucket_len(period: str, local_now: datetime, cum: bool = False) -> timedelt
 # ---------------------------------------------------------------------------------------------- 各组织状况
 
 
-def _coverage() -> dict[str, dict]:
-    """订单生成覆盖：按订单的生产组织（当前订单快照，不算失效的物料行）。"""
-    void = line_void.current().sql("m")
-    imp = generate.import_own_sql("m")
-    rows = db.all(
-        "SELECT m.org_code, m.bill_no, SUM(FLOOR(m.qty)) need, "
-        f"SUM(LEAST(FLOOR(m.qty), COALESCE(c.own_generated, 0) + {imp})) done "
-        "FROM sn_prd_mo m LEFT JOIN sn_line_count c ON c.bill_no = m.bill_no AND c.seq = m.seq "
-        f"WHERE NOT {void} AND m.qty >= 1 GROUP BY m.org_code, m.bill_no"
-    )
-    out: dict[str, dict] = {}
-    for r in rows:
-        o = out.setdefault(
-            r["org_code"] or "",
-            {"bills": 0, "bills_done": 0, "bills_part": 0, "bills_none": 0, "need": 0, "done": 0},
-        )
-        need, done = int(r["need"] or 0), int(r["done"] or 0)
-        o["bills"] += 1
-        o["need"] += need
-        o["done"] += done
-        if done >= need:
-            o["bills_done"] += 1
-        elif done > 0:
-            o["bills_part"] += 1
-        else:
-            o["bills_none"] += 1
-    for o in out.values():
-        o["left"] = o["need"] - o["done"]
-        o["rate"] = rank._pct(o["done"], o["need"])
-    return out
-
-
 def _funnel() -> dict[str, dict]:
     """交付漏斗：单据汇总按号上的生产组织（待分配的按单据台账的组织）。"""
     rows = db.all(
@@ -288,19 +252,9 @@ def _alerts() -> dict[str, dict]:
 
 
 def org_status() -> dict:
-    """各组织状况：订单生成覆盖、交付漏斗、异常；没有任何数据的组织不列。"""
-    cov, fun, alr = _coverage(), _funnel(), _alerts()
+    """各组织状况：交付漏斗、异常；没有任何数据的组织不列。"""
+    fun, alr = _funnel(), _alerts()
     names = _names()
-    zero_cov = {
-        "bills": 0,
-        "bills_done": 0,
-        "bills_part": 0,
-        "bills_none": 0,
-        "need": 0,
-        "done": 0,
-        "left": 0,
-        "rate": 0,
-    }
     zero_fun = {
         "qty": 0,
         "pending": 0,
@@ -313,7 +267,7 @@ def org_status() -> dict:
     }
     zero_alr = {"push_interrupted": 0, "pull_unconfirmed": 0, "delivery_alerts": 0, "order_alerts": 0}
     rows = []
-    for code in sorted(set(cov) | set(fun) | set(alr)):
+    for code in sorted(set(fun) | set(alr)):
         f = fun.get(code, zero_fun)
         a = dict(alr.get(code, zero_alr))
         a["suspended"] = f["suspended"]
@@ -322,20 +276,17 @@ def org_status() -> dict:
             {
                 "factory_code": code,
                 "factory_name": names.get(code) or code,
-                "coverage": cov.get(code, zero_cov),
                 "funnel": f,
                 "alerts": a,
             }
         )
-    # 未生成多的在前
-    rows.sort(key=lambda r: (-r["coverage"]["left"], r["factory_code"]))
-    total_cov = {k: sum(r["coverage"][k] for r in rows) for k in zero_cov if k != "rate"}
-    total_cov["rate"] = rank._pct(total_cov["done"], total_cov["need"])
+    # 异常多的在前，再按现有号多的在前
+    rows.sort(key=lambda r: (-r["alerts"]["total"], -r["funnel"]["qty"], r["factory_code"]))
     total_fun = {k: sum(r["funnel"][k] for r in rows) for k in zero_fun if not k.endswith("_rate")}
     total_fun["alloc_rate"] = rank._pct(total_fun["allocated"], total_fun["qty"])
     total_fun["deliver_rate"] = rank._pct(total_fun["delivered"], total_fun["qty"])
     total_alr = {k: sum(r["alerts"][k] for r in rows) for k in (*zero_alr, "suspended", "total")}
-    return {"orgs": rows, "total": {"coverage": total_cov, "funnel": total_fun, "alerts": total_alr}}
+    return {"orgs": rows, "total": {"funnel": total_fun, "alerts": total_alr}}
 
 
 # ---------------------------------------------------------------------------------------------- 导出
@@ -351,74 +302,18 @@ BASIS_NAMES = {"alloc": "已分配", "gen": "已生成"}
 
 
 def export(period: str, tz: int, factory_code: str | None = None, basis: str = "gen") -> tuple[str, Iterator[bytes]]:
-    """排行榜导出：组织排行、PI 排行（全部）、客户排行（全部）、各组织状况，四张表；表头、文件名按口径。"""
-    d = rank.compute(period, tz, factory_code, top=None, basis=basis)
+    """排行榜导出（2026-12-10 起两张表）：组织排行（名次、生产组织、SN 数、PI 数）、各组织状况（交付进度、异常）。
+    PI、客户排行与订单生成覆盖（按单据维度）不再导出。"""
+    d = rank.compute(period, tz, factory_code, top=0, basis=basis)
     alloc = basis == "alloc"
-    qty_h, jobs_h, last_h = ("分配数", "分配次数", "最近分配") if alloc else ("生成数", "生成次数", "最近生成")
-    qty_share_h = "分配占比" if alloc else "生成占比"
     st = org_status()
-    off = timedelta(minutes=tz)
-
-    def local(v: str | None) -> str | None:
-        return None if not v else (datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ") + off).strftime("%Y-%m-%d %H:%M:%S")
-
     org_rows = [
-        [
-            o["rank"],
-            o["factory_code"],
-            o["factory_name"],
-            o["qty"],
-            _p(o["share"]),
-            o["pis"],
-            _p(o["pi_share"]),
-            o["jobs"],
-            o["prev_qty"],
-            _p(o["change"]),
-            o["ly_qty"],
-            _p(o["yoy"]),
-            o["target"],
-            _p(o["achieve"]),
-            local(o["last_at"]),
-        ]
-        for o in d["orgs"]
-    ]
-    pi_rows = [
-        [
-            p["rank"],
-            p["pi_no"],
-            "、".join(x["factory_name"] for x in p["orgs"]),
-            p["qty"],
-            _p(p["share"]),
-            _p(p["org_share"]),
-            p["jobs"],
-            local(p["last_at"]),
-        ]
-        for p in d["pis"]
-    ]
-    cus_rows = [
-        [
-            c["rank"],
-            c["customer_code"] or "（无客户）",
-            "、".join(x["factory_name"] for x in c["orgs"]),
-            c["qty"],
-            _p(c["share"]),
-            c["pis"],
-            local(c["last_at"]),
-        ]
-        for c in d["customers"]
+        [o["rank"], o["factory_code"], o["factory_name"], o["qty"], o["pis"]] for o in d["orgs"] if o["qty"] > 0
     ]
     st_rows = [
         [
             r["factory_code"],
             r["factory_name"],
-            r["coverage"]["bills"],
-            r["coverage"]["bills_done"],
-            r["coverage"]["bills_part"],
-            r["coverage"]["bills_none"],
-            r["coverage"]["need"],
-            r["coverage"]["done"],
-            r["coverage"]["left"],
-            _p(r["coverage"]["rate"]),
             r["funnel"]["qty"],
             r["funnel"]["allocated"],
             r["funnel"]["delivered"],
@@ -435,43 +330,14 @@ def export(period: str, tz: int, factory_code: str | None = None, basis: str = "
     pn = PERIOD_NAMES[period]
     # 生成口径的表名、文件名与原来相同；分配口径在时段后标「·已分配」
     bn = f"·{BASIS_NAMES[basis]}" if alloc else ""
+    qty_h = "SN 数（已分配）" if alloc else "生成数"
     sheets = [
-        (
-            f"组织排行（{pn}{bn}）",
-            [
-                "名次",
-                "生产组织编码",
-                "生产组织",
-                qty_h,
-                qty_share_h,
-                "PI 数",
-                "PI 占比",
-                jobs_h,
-                "上期同期",
-                "环比",
-                "去年同期",
-                "同比",
-                "目标",
-                "达成率",
-                last_h,
-            ],
-            org_rows,
-        ),
-        (f"PI排行（{pn}{bn}）", ["名次", "PI", "生产组织", qty_h, "占比", "占本组织", jobs_h, last_h], pi_rows),
-        (f"客户排行（{pn}{bn}）", ["名次", "客户编码", "生产组织", qty_h, "占比", "PI 数", last_h], cus_rows),
+        (f"组织排行（{pn}{bn}）", ["名次", "生产组织编码", "生产组织", qty_h, "PI 数"], org_rows),
         (
             "各组织状况（当前）",
             [
                 "生产组织编码",
                 "生产组织",
-                "订单单据数",
-                "已生成完",
-                "部分生成",
-                "未生成",
-                "应生成",
-                "已生成",
-                "未生成枚数",
-                "生成覆盖率",
                 "现有号",
                 "已分配",
                 "已交付",
@@ -486,5 +352,5 @@ def export(period: str, tz: int, factory_code: str | None = None, basis: str = "
             st_rows,
         ),
     ]
-    stamp = (util.now() + off).strftime("%Y%m%d")
+    stamp = (util.now() + timedelta(minutes=tz)).strftime("%Y%m%d")
     return f"SN{'分配' if alloc else '生成'}排行_{pn}_{stamp}", files.xlsx_sheets(sheets)

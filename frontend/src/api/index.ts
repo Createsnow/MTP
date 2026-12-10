@@ -183,8 +183,6 @@ export const api = {
   /** 各生产组织当前状况：订单生成覆盖、交付进度、异常数 */
   dashboardOrgStatus: () => get("/dashboard/org-status"),
   /** 月度生成目标：所有页面账户可看，只有系统管理员可保存 */
-  genTargets: (year: number) => get("/report/gen-target", { year }),
-  saveGenTargets: (data: Q) => put("/report/gen-target", data),
 
   // ---------------- 登记管理：SN号登记（原登记表，所有账户可维护）
   registerList: (params?: Q) => get("/report/register", params),

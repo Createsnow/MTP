@@ -51,7 +51,6 @@ def test_rank_alloc_basis_counts_only_allocated(w, api, sql):
     assert oa["last_at"] is not None
     assert _row(got["pis"], "pi_no", pc) is None
     assert _row(got["pis"], "pi_no", pa)["qty"] == 30
-    assert _row(got["customers"], "customer_code", ca)["qty"] == 30, "客户取单据台账"
 
     # 今日：分配合计与首页「今日 · 分配」同一口径
     today = _rank(api, w.admin, period="today", basis="alloc")
@@ -133,12 +132,7 @@ def test_rank_export_alloc_basis(w, api):
     r = api.get("/api/dashboard/rank/export" + q(period="month", basis="alloc"), op)
     assert r.status == 200, str(r)
     wb = openpyxl.load_workbook(io.BytesIO(r.raw), read_only=True)
-    assert [ws.title for ws in wb.worksheets] == [
-        "组织排行（本月·已分配）",
-        "PI排行（本月·已分配）",
-        "客户排行（本月·已分配）",
-        "各组织状况（当前）",
-    ]
+    assert [ws.title for ws in wb.worksheets] == ["组织排行（本月·已分配）", "各组织状况（当前）"]
     orgs = [list(x) for x in wb.worksheets[0].iter_rows(values_only=True)]
-    assert orgs[0][:4] == ["名次", "生产组织编码", "生产组织", "分配数"]
-    assert any(x[1] == a and x[3] == 6 for x in orgs[1:])
+    assert orgs[0] == ["名次", "生产组织编码", "生产组织", "SN 数（已分配）", "PI 数"]
+    assert any(x[1] == a and x[3] == 6 and x[4] == 1 for x in orgs[1:])

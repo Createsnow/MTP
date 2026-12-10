@@ -1,4 +1,5 @@
 """首页「SN 生成排行榜」（给管理层看，只读）：按生产组织排 SN 生成数，并列出 PI 生成数 Top N。
+（2026-12-10 起首页只显示组织排行：名次、生产组织、SN 数（按分配）、PI 数；客户排行已移除，其余字段接口照旧返回。）
 
 - 口径与首页「累计生成」「今日 · 生成」相同：本系统生成的 + SN 导入的（PRD 文首 2026-11-30：导入的号算生成）。
   · 生成：成功的生成任务（sn_gen_job.status = SUCCESS）计划里各物料行的枚数，按生成时间（created_at）落在时段内；
@@ -16,12 +17,12 @@
 - 口径（basis，2026-12-10 补）：gen = 上面的「生成」口径（接口默认，原有调用不变）；
   alloc = 分配后才算（首页默认）：取成功的分配操作痕迹
   （sn_audit / sn_audit_archive，action = SN_ALLOCATE、result = OK），
-  按分配时间落在时段内，生产组织取分配到的组织，PI、单据取分配时的；客户取单据台账（sn_bill_ledger）。
+  按分配时间落在时段内，生产组织取分配到的组织，PI 取分配时的。
   与首页「今日 · 分配」同一来源同一口径（今日的分配合计 = 今日作业量里的分配数）；SN 导入的号也要分配后才算。
   分配只会从待分配到已分配，不会撤回；之后删号、转单、转组织不回改（历史记录）。生成次数在此口径下为分配次数（一次分配操作算一次）。
   读痕迹走 (action, created_at) / created_at 索引，不扫号池（号池的 allocated_at 没有索引）。
 - 全局可看（2026-12-09 确认）：所有页面账户都看全部生产组织的排行，不按授权组织过滤；只有汇总枚数，不含 SN 明细。
-- 只读 sn_gen_job、sn_import_item、sn_audit、sn_audit_archive、sn_bill_ledger、sn_factory，不读号池，
+- 只读 sn_gen_job、sn_import_item、sn_audit、sn_audit_archive、sn_bill_ledger（生成口径取组织）、sn_factory，不读号池，
   不改任何数据，与 MES 接口无关。
 """
 
@@ -46,7 +47,6 @@ _ITEMS = (
     "JSON_TABLE(j.plan_json, '$.items[*]' COLUMNS ("
     "bill_no VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$.bill_no', "
     "org_code VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$.org_code', "
-    "customer_code VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PATH '$.customer_code', "
     "qty BIGINT PATH '$.qty')) t"
 )
 
@@ -120,7 +120,7 @@ def check_basis(basis: str) -> str:
     return basis
 
 
-_ALLOC_COLS = "id, created_at, trace_id, pi_no, factory_code, bill_no, qty"
+_ALLOC_COLS = "id, created_at, trace_id, pi_no, factory_code, qty"
 
 
 def alloc_src(start: datetime, end: datetime) -> tuple[str, list]:
@@ -132,15 +132,13 @@ def alloc_src(start: datetime, end: datetime) -> tuple[str, list]:
 
 
 def _alloc_rows(start: datetime, end: datetime) -> list[dict]:
-    """[start, end) 内的分配：（分配操作，PI，生产组织，客户）一行；
+    """[start, end) 内的分配：（分配操作，PI，生产组织）一行；
     job_id 为请求号（一次分配操作涉及多张单据时算一次）。"""
     src, args = alloc_src(start, end)
     job = "COALESCE(a.trace_id, CONCAT('#', a.id))"
-    cus = "COALESCE(l.customer_code, '')"
     return db.all(
-        f"SELECT {job} job_id, a.pi_no, COALESCE(a.factory_code, '') org_code, {cus} customer_code, SUM(a.qty) qty, "
-        f"MAX(a.created_at) at FROM {src} a LEFT JOIN sn_bill_ledger l ON l.bill_no = a.bill_no "
-        f"GROUP BY {job}, a.pi_no, COALESCE(a.factory_code, ''), {cus}",
+        f"SELECT {job} job_id, a.pi_no, COALESCE(a.factory_code, '') org_code, SUM(a.qty) qty, "
+        f"MAX(a.created_at) at FROM {src} a GROUP BY {job}, a.pi_no, COALESCE(a.factory_code, '')",
         *args,
     )
 
@@ -152,21 +150,19 @@ def _rows(start: datetime, end: datetime, basis: str = "gen") -> list[dict]:
 
 
 def _gen_rows(start: datetime, end: datetime) -> list[dict]:
-    """[start, end) 内的生成与导入。生成：（生成任务，PI，生产组织，客户）一行，job_id 为任务 id；
-    导入：（生产组织，PI，客户）一行，job_id 为空（导入不算生成次数）。
-    客户取计划物料行的客户（早先的计划没有时取台账）。"""
+    """[start, end) 内的生成与导入。生成：（生成任务，PI，生产组织）一行，job_id 为任务 id；
+    导入：（生产组织，PI）一行，job_id 为空（导入不算生成次数）。"""
     gw = " WHERE j.status = 'SUCCESS' AND j.created_at >= %s AND j.created_at < %s"
     iw = " WHERE i.deleted_at IS NULL AND i.created_at >= %s AND i.created_at < %s"
     org = "COALESCE(NULLIF(t.org_code, ''), l.org_code, '')"
-    cus = "COALESCE(t.customer_code, l.customer_code, '')"
     gen = (
-        f"SELECT j.id job_id, j.pi_no, {org} org_code, {cus} customer_code, SUM(COALESCE(t.qty, 0)) qty, "
+        f"SELECT j.id job_id, j.pi_no, {org} org_code, SUM(COALESCE(t.qty, 0)) qty, "
         f"j.created_at at FROM sn_gen_job j CROSS JOIN {_ITEMS} LEFT JOIN sn_bill_ledger l ON l.bill_no = t.bill_no"
-        f"{gw} GROUP BY j.id, j.pi_no, {org}, {cus}, j.created_at"
+        f"{gw} GROUP BY j.id, j.pi_no, {org}, j.created_at"
     )
     imp = (
-        "SELECT NULL job_id, i.pi_no, i.factory_code org_code, i.customer_code, COUNT(*) qty, MAX(i.created_at) at "
-        f"FROM sn_import_item i{iw} GROUP BY i.factory_code, i.pi_no, i.customer_code"
+        "SELECT NULL job_id, i.pi_no, i.factory_code org_code, COUNT(*) qty, MAX(i.created_at) at "
+        f"FROM sn_import_item i{iw} GROUP BY i.factory_code, i.pi_no"
     )
     return db.all(f"SELECT x.* FROM ({gen} UNION ALL {imp}) x WHERE x.qty > 0", start, end, start, end)
 
@@ -231,7 +227,7 @@ def _targets(period: str, start: datetime, tz: int) -> dict[str, int] | None:
 def compute(
     period: str, tz: int, factory_code: str | None = None, top: int | None = PI_TOP, basis: str = "gen"
 ) -> dict:
-    """排行榜数据；top = PI、客户排行列出的条数（None = 全部，导出用）；basis = 口径（alloc / gen）。"""
+    """排行榜数据；top = PI 排行列出的条数（None = 全部，导出用）；basis = 口径（alloc / gen）。"""
     check_basis(basis)
     start, end, prev_start, prev_end = period_range(period, tz)
     ly_start, ly_end = year_ago_range(period, tz, end)
@@ -285,11 +281,9 @@ def compute(
     fc = util.trim(factory_code)
     org_qty = orgs[fc]["qty"] if fc and fc in orgs else 0
     pis: dict[str, dict] = {}
-    customers: dict[str, dict] = {}
     for r in rows:
         if not fc or (r["org_code"] or "") == fc:
             _add(pis, r["pi_no"], r)
-            _add(customers, r["customer_code"] or "", r)
 
     def org_list(g: dict) -> list[dict]:
         return [
@@ -297,7 +291,7 @@ def compute(
             for c, _ in sorted(g["orgs"].items(), key=lambda kv: (-kv[1], kv[0]))
         ]
 
-    pi_list, cus_list = _ranked(pis), _ranked(customers)
+    pi_list = _ranked(pis)
     pi_out = [
         {
             "rank": i + 1,
@@ -310,19 +304,6 @@ def compute(
             "last_at": util.jv(g["last_at"]),
         }
         for i, g in enumerate(pi_list if top is None else pi_list[:top])
-    ]
-    cus_out = [
-        {
-            "rank": i + 1,
-            "customer_code": g["key"],
-            "qty": g["qty"],
-            "pis": len(g["pis"]),
-            "share": _pct(g["qty"], total),
-            "org_share": _pct(g["qty"], org_qty) if fc else None,
-            "orgs": org_list(g),
-            "last_at": util.jv(g["last_at"]),
-        }
-        for i, g in enumerate(cus_list if top is None else cus_list[:top])
     ]
     target_total = None if targets is None else sum(targets.values())
     # 时间进度：本期已过去的比例（本月、本年才有，和达成率对照）
@@ -346,7 +327,6 @@ def compute(
             "qty": total,
             "pis": total_pis,
             "orgs": len(orgs),
-            "customers": len({r["customer_code"] or "" for r in rows}),
             "jobs": len({r["job_id"] for r in rows if r["job_id"] is not None}),
             "prev_qty": prev_total,
             "prev_pis": prev_pis,
@@ -363,8 +343,6 @@ def compute(
         "orgs": org_out,
         "pis": pi_out,
         "pi_total": len(pi_list),
-        "customers": cus_out,
-        "customer_total": len(cus_list),
     }
 
 

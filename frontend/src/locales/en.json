@@ -449,7 +449,6 @@
     },
     "rank": {
       "title": "SN generation leaderboard",
-      "help": "Ranks production orgs by SNs generated; on the right, the top 10 PIs or customers. Click an org to see only its PIs and customers, with an extra Of org column.\nSame basis as Total generated on this page: SNs generated successfully here (by generation time) plus imported SNs (by import time, excluding deleted imports); later deletions and transfers do not change it.\nShare = SNs of the org (PI, customer) ÷ all SNs; PI share = PIs of the org ÷ all PIs (a PI can span several orgs, so org PI shares may add up to over 100%).\nChange = compared with the same span of the previous period (today vs yesterday up to the same time, this month vs the same days last month, etc.): (current − previous) ÷ previous; shows new when the previous period had none. Orgs with nothing now but some last period are listed last.\nYoY = compared with the same span last year (today vs the same day last year, this week vs 52 weeks ago, this month vs the same days of that month last year); for this year the two are the same, so only one is shown.\nTarget achieved = SNs generated ÷ monthly target (for the year, the sum of the monthly targets); the tick marks elapsed time. Green when at or ahead of elapsed time, amber when behind, red when under half of it. Targets are set by the system administrator and are not shown for today or this week.\nGeneration runs = successful generation jobs (imports are not counted as runs); the org and customer are those on the order at generation.\nPeriods (weeks start on Monday) use the page time zone; every production org is listed, not only authorized ones.",
       "period": {
         "today": "Today",
         "week": "This week",
@@ -457,62 +456,22 @@
         "year": "This year"
       },
       "since": "Since {time} ({tz})",
-      "sumQty": "SNs generated",
       "sumPis": "PIs",
-      "sumJobs": "Generation runs",
       "sumOrgs": "Production orgs",
       "byOrg": "Production org ranking",
-      "orgHint": "Click an org to see its PIs",
-      "orgMeta": "{share}% of SNs · {pis} PI(s) ({piShare}% of PIs) · {jobs} run(s)",
-      "share": "Share",
-      "orgShare": "Of org",
       "prev": {
         "today": "same time yesterday",
         "week": "same time last week",
         "month": "same time last month",
         "year": "same time last year"
       },
-      "compare": "Compared with {prev} ({from} – {to})",
-      "prevQty": "{prev}: {n}",
-      "new": "new",
-      "lastAt": "last {time}",
-      "byPi": "Top {n} PIs",
-      "allOrgs": "All orgs",
       "showAll": "Show all orgs",
       "no": "Rank",
-      "qty": "Generated",
-      "last": "Last generated",
-      "piMore": "{n} PIs in this period; top 10 shown",
       "empty": "Nothing generated in this period",
-      "yoy": "YoY",
-      "mom": "vs prev",
-      "lyNone": "none last year",
-      "chgTip": "Change vs {prev}",
-      "yoyTip": "Change vs the same span last year",
-      "compareYoy": "YoY against last year ({from} – {to})",
-      "lyQty": "Same span last year: {n}",
-      "sumCustomers": "Customers",
-      "achieve": "Target achieved",
-      "goalOf": "of {n} target",
-      "elapsed": "{p}% of time elapsed",
-      "orgGoal": "Target {n}",
-      "byCustomer": "Top {n} customers",
-      "customer": "Customer code",
-      "noCustomer": "(no customer)",
-      "piCount": "PIs",
-      "customerMore": "{n} customers in this period; top 10 shown",
-      "basis": {
-        "alloc": "Allocated",
-        "gen": "Generated"
-      },
-      "basisTip": "What to count. Allocated: an SN counts once it is allocated to a production org (by allocation time and the org it went to; same as Today · Allocated). Generated: counts when generated (by generation time, imports included)",
+      "orgHelp": "Production orgs ranked by SNs: SNs allocated to the org (counted only once allocated, by allocation time; generated but unallocated SNs do not count, and imported SNs count once allocated). Same basis as Today · Allocated; later deletions and transfers do not change past figures.\nPIs = PIs allocated to the org in the period.\nPeriods (weeks start Monday) use the page time zone; all production orgs are listed regardless of authorization. Click an org to show only its trend below.",
+      "orgTrendHint": "Click an org to see only its trend",
       "alloc": {
-        "help": "Ranks production orgs by SNs allocated (an SN counts only after allocation); top 10 PIs / customers on the right. Click an org to see only its PIs and customers, with an extra 'Of org' column.\nCounts the SNs of successful allocations, by allocation time and the org they were allocated to; generated but not yet allocated SNs do not count, and imported SNs count once allocated. Same basis as Today · Allocated. Later deletions and transfers do not change past figures.\nShare = the org's (PI's, customer's) allocated SNs ÷ all allocated SNs; PI share = the org's PIs ÷ all PIs (a PI may span orgs, so the shares can add up to more than 100%).\nChange = vs the same span of the previous period: (current − previous) ÷ previous; 'new' when the previous is 0. Orgs with nothing now but something before are listed last.\nYoY = vs the same span last year; for This year it equals the change, so only one is shown.\nTarget achieved = allocated ÷ monthly target (for the year, the sum of the months); the bar marks time elapsed. No target for Today and This week.\nAllocations = allocation operations (one allocation of several bills counts once); customer is taken from the bill.\nPeriods (weeks start Monday) use the page time zone; all production orgs are listed regardless of authorization.",
         "sumQty": "SNs allocated",
-        "sumJobs": "Allocations",
-        "orgMeta": "{share}% of SNs · {pis} PI(s) ({piShare}% of PIs) · {jobs} allocation(s)",
-        "qty": "Allocated",
-        "last": "Last allocated",
         "empty": "Nothing allocated in this period"
       }
     },
@@ -545,11 +504,7 @@
     "ost": {
       "title": "Production and delivery by org",
       "now": "Now",
-      "help": "Order coverage: of the SNs the production orders need (void lines and lines under 1 excluded), how many are generated; bills are counted as done / partly / not generated, and orgs with the most left come first.\nDelivery: existing SNs (not deleted) → allocated → delivered (pushed to MES, or allocated to an org without MES); both rates are shares of existing SNs.\nIssues: interrupted push batches, pulls without a receipt in time, open delivery and order change alerts, SNs with delivery suspended.\nEvery production org is listed, not only authorized ones; figures may lag by a few seconds.",
-      "coverage": "Order coverage",
-      "covLine": "{done} of {need} generated, {left} left",
-      "billLine": "Bills: done {done} · partly {part} · not yet {none}",
-      "covShort": "{left} left · {none} bill(s) not started · {part} partly",
+      "help": "Delivery progress: SNs on hand (not deleted) → allocated → delivered (pushed to MES, or allocated to an org not linked to MES); allocation and delivery rates are shares of the SNs on hand.\nIssues: interrupted push batches, pulled batches without a timely receipt, open delivery and order change alerts, SNs with delivery suspended; orgs with more issues come first.\nAll production orgs are listed regardless of authorization; figures may lag by a few seconds.",
       "funnel": "Delivery progress",
       "fQty": "Existing",
       "fAlloc": "Allocated",
@@ -564,17 +519,6 @@
         "order_alerts": "Order alerts",
         "suspended": "Suspended"
       }
-    },
-    "target": {
-      "btn": "Set targets",
-      "title": "Monthly generation targets",
-      "year": "Year",
-      "hint": "In SNs; leave blank for no target; changed cells are highlighted and only they are saved",
-      "fill": "Fill year with first value",
-      "month": "M{m}",
-      "total": "Year total",
-      "changed": "{n} cell(s) changed",
-      "saved": "Saved; {n} cell(s) changed"
     },
     "big": {
       "enter": "Big screen",
