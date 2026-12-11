@@ -14,7 +14,7 @@ def dashboard_load(cu: UserDep) -> dict:
 
 @router.get("/dashboard/rank")
 def dashboard_rank(cu: UserDep, period: str = "month", factory_code: str | None = None, basis: str = "gen") -> dict:
-    """SN 生成排行榜（只读，全局可看）：生产组织按 SN 生成数排名，PI、客户生成数 Top 10，环比、同比、目标达成率。
+    """SN 生成排行榜（只读，全局可看）：生产组织按 SN 生成数排名，PI 生成数 Top 10，环比、同比。
 
     period = today / week / month / year；basis = gen 生成（默认）/ alloc 分配后才算（按分配时间、分配到的组织）。"""
     return rank.load(cu, period, factory_code, basis)

@@ -1,11 +1,10 @@
-"""首页管理看板（2026-12-10）：排行榜的同比、客户排行、月度目标达成，生成趋势，各组织状况，排行导出。
+"""首页管理看板（2026-12-10）：排行榜的同比、客户排行，生成趋势，各组织状况，排行导出。
 
 - 同比：与去年同期比（本月比去年同月同期）；客户排行按生成时订单的客户。
-- 月度目标（表 rpt_gen_target，report 模块）：所有页面账户可看，只有系统管理员可设置，0 = 清除，留操作痕迹；
-  本月达成率 = 生成数 ÷ 当月目标，本年 = ÷ 全年各月目标合计；今日、本周不显示目标。
+- 月度目标与达成率（2026-12-11 移除）：接口 /api/report/gen-target 不再存在，排行榜不再返回目标字段。
 - 生成趋势：按时段分格，各组织合计与排行同口径；上期同期按格对齐。
 - 各组织状况：订单生成覆盖（应生成 / 已生成 / 未生成单据）、交付进度（现有号 → 已分配 → 已交付）、异常数。
-- 全部只读（目标设置除外），全局可看，不碰号、交付与 MES 接口。
+- 全部只读，全局可看，不碰号、交付与 MES 接口。
 """
 
 from __future__ import annotations
@@ -68,69 +67,33 @@ def test_year_over_year_and_no_customer_rank(w, api, sql):
     assert year["summary"]["qty_yoy"] == year["summary"]["qty_change"]
 
 
-def test_gen_targets_admin_only_and_achievement(w, api, sql):
+def test_gen_target_removed(w, api, sql):
+    """月度生成目标 2026-12-11 移除：接口不再存在（404），排行榜不再返回目标、达成率、时间进度；表保留、不再读写。"""
     a = w.org(uid("O")[:10])
     pi = uid("PI")
     w.order(uid("MO"), a, "C1", pi, ("M1", 25))
     ok(w.bind_pi(pi, w.rule("RT" + uid("")[:6].upper(), pi=pi)))
     w.generate(pi)
-    month = ok(api.get("/api/dashboard/rank" + q(period="month"), w.admin))
-    y, mo = _ym(month)
-    assert _row(month["orgs"], "factory_code", a)["target"] is None, "不设目标就不显示达成率"
-
-    op = w.user(emp("K"), "operator", a)
+    y, mo = _ym(ok(api.get("/api/dashboard/rank" + q(period="month"), w.admin)))
     body = {"year": y, "items": [{"factory_code": a, "month": mo, "target_qty": 100}]}
-    # 普通操作员可看不可设
-    assert api.put("/api/report/gen-target", body, op).code == "FORBIDDEN"
-    assert sql.count("SELECT COUNT(*) FROM rpt_gen_target WHERE factory_code = %s", a) == 0
-
-    other = 12 if mo != 12 else 1
-    body["items"].append({"factory_code": a, "month": other, "target_qty": 300})
-    saved = ok(api.put("/api/report/gen-target", body, w.admin))
-    assert saved["changed"] == 2
-    item = _row(saved["items"], "factory_code", a)
-    assert item["months"] == {
-        str(min(mo, other)): 100 if mo < other else 300,
-        str(max(mo, other)): 300 if mo < other else 100,
-    }
-    assert item["total"] == 400
-    assert any(f["factory_code"] == a for f in saved["factories"])
-    assert (
-        sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_GEN_TARGET' AND detail LIKE %s", f"%{a}%") == 1
+    assert api.put("/api/report/gen-target", body, w.admin).status == 404
+    assert api.get("/api/report/gen-target" + q(year=y), w.admin).status == 404
+    # 表里已有的目标（移除前存的）也不再影响排行榜
+    sql.exec(
+        "INSERT INTO rpt_gen_target(factory_code, ym, target_qty, updated_by, updated_name, updated_at) "
+        "VALUES (%s, %s, 100, 'admin', 'admin', NOW())",
+        a,
+        f"{y}-{mo:02d}",
     )
-    # 原样再存一次：没有变化，不留痕迹
-    assert ok(api.put("/api/report/gen-target", body, w.admin))["changed"] == 0
-    assert (
-        sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_GEN_TARGET' AND detail LIKE %s", f"%{a}%") == 1
-    )
-    # 所有页面账户可看
-    assert _row(ok(api.get("/api/report/gen-target" + q(year=y), op))["items"], "factory_code", a)["total"] == 400
-
-    # 本月：25 / 100；本年：25 / 400；今日、本周不显示目标
-    oa = _row(ok(api.get("/api/dashboard/rank" + q(period="month"), op))["orgs"], "factory_code", a)
-    assert oa["target"] == 100 and oa["achieve"] == 25.0
-    oy = _row(ok(api.get("/api/dashboard/rank" + q(period="year"), op))["orgs"], "factory_code", a)
-    assert oy["target"] == 400 and oy["achieve"] == 6.2
-    sm = ok(api.get("/api/dashboard/rank" + q(period="month"), op))["summary"]
-    assert sm["target"] >= 100 and sm["elapsed"] is not None and 0 <= sm["elapsed"] <= 100
-    for p in ("today", "week"):
-        got = ok(api.get("/api/dashboard/rank" + q(period=p), op))
-        assert _row(got["orgs"], "factory_code", a)["target"] is None and got["summary"]["target"] is None
-
-    # 0 = 清除
-    clear = {"year": y, "items": [{"factory_code": a, "month": m, "target_qty": 0} for m in (mo, other)]}
-    assert ok(api.put("/api/report/gen-target", clear, w.admin))["changed"] == 2
-    assert sql.count("SELECT COUNT(*) FROM rpt_gen_target WHERE factory_code = %s", a) == 0
-
-    # 校验：未知组织、月份、负数、年份
-    for bad, field in (
-        ({"factory_code": uid("NOPE"), "month": 1, "target_qty": 1}, "factory_code"),
-        ({"factory_code": a, "month": 13, "target_qty": 1}, "month"),
-        ({"factory_code": a, "month": 1, "target_qty": -1}, "target_qty"),
-    ):
-        r = api.put("/api/report/gen-target", {"year": y, "items": [bad]}, w.admin)
-        assert r.code == "VALIDATION" and r["params"]["detail"] == field, str(r)
-    assert api.get("/api/report/gen-target" + q(year=1999), w.admin).code == "VALIDATION"
+    try:
+        for p in ("today", "week", "month", "year"):
+            got = ok(api.get("/api/dashboard/rank" + q(period=p), w.admin))
+            for k in ("target", "achieve", "elapsed"):
+                assert k not in got["summary"]
+            org = _row(got["orgs"], "factory_code", a)
+            assert "target" not in org and "achieve" not in org
+    finally:
+        sql.exec("DELETE FROM rpt_gen_target WHERE factory_code = %s", a)
 
 
 def test_trend_buckets_match_rank(w, api):

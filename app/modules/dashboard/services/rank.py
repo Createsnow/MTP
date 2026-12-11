@@ -206,24 +206,6 @@ def _sum_by_org(rows: list[dict]) -> dict[str, int]:
     return out
 
 
-def _targets(period: str, start: datetime, tz: int) -> dict[str, int] | None:
-    """各组织的生成目标（rpt_gen_target，登记管理模块维护，这里只读）：本月 = 该月目标，本年 = 当年各月目标之和；
-    今日、本周没有目标（None）。"""
-    local = start + timedelta(minutes=tz)
-    if period == "month":
-        where, arg = "ym = %s", local.strftime("%Y-%m")
-    elif period == "year":
-        where, arg = "ym LIKE %s", f"{local.year}-%"
-    else:
-        return None
-    return {
-        r["factory_code"]: int(r["q"])
-        for r in db.all(
-            f"SELECT factory_code, SUM(target_qty) q FROM rpt_gen_target WHERE {where} GROUP BY factory_code", arg
-        )
-    }
-
-
 def compute(
     period: str, tz: int, factory_code: str | None = None, top: int | None = PI_TOP, basis: str = "gen"
 ) -> dict:
@@ -244,7 +226,6 @@ def compute(
     prev_total, ly_total = sum(int(r["qty"] or 0) for r in prev_rows), sum(int(r["qty"] or 0) for r in ly_rows)
     prev_pis, ly_pis = len({r["pi_no"] for r in prev_rows}), len({r["pi_no"] for r in ly_rows})
     prev_orgs, ly_orgs = _sum_by_org(prev_rows), _sum_by_org(ly_rows)
-    targets = _targets(period, start, tz)
 
     orgs: dict[str, dict] = {}
     for r in rows:
@@ -256,7 +237,6 @@ def compute(
     org_out = []
     for i, g in enumerate(ranked):
         code = g["key"]
-        target = None if targets is None else targets.get(code)
         org_out.append(
             {
                 "rank": i + 1,
@@ -271,8 +251,6 @@ def compute(
                 "change": _change(g["qty"], prev_orgs.get(code, 0)),
                 "ly_qty": ly_orgs.get(code, 0),
                 "yoy": _change(g["qty"], ly_orgs.get(code, 0)),
-                "target": target,
-                "achieve": _pct(g["qty"], target) if target else None,
                 "last_at": util.jv(g["last_at"]),
             }
         )
@@ -305,14 +283,6 @@ def compute(
         }
         for i, g in enumerate(pi_list if top is None else pi_list[:top])
     ]
-    target_total = None if targets is None else sum(targets.values())
-    # 时间进度：本期已过去的比例（本月、本年才有，和达成率对照）
-    span_end = {"month": _next_month, "year": lambda d: _shift_year(d, 1)}.get(period)
-    elapsed = None
-    if span_end:
-        local = start + timedelta(minutes=tz)
-        length = span_end(local) - local
-        elapsed = round((end - start) * 100 / length, 1)
     return {
         "period": period,
         "basis": basis,
@@ -336,9 +306,6 @@ def compute(
             "ly_pis": ly_pis,
             "qty_yoy": _change(total, ly_total),
             "pis_yoy": _change(total_pis, ly_pis),
-            "target": target_total or None,
-            "achieve": _pct(total, target_total) if target_total else None,
-            "elapsed": elapsed,
         },
         "orgs": org_out,
         "pis": pi_out,

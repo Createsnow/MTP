@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from app.modules.report.routes import gen_target, register
+from app.modules.report.routes import register
 from app.platform.module import Module
 
 MODULE = Module(
@@ -11,5 +11,5 @@ MODULE = Module(
     title="登记管理",
     order=55,
     depends_on=("org", "order", "sn"),
-    routers=(register.router, gen_target.router),
+    routers=(register.router,),
 )

@@ -90,9 +90,6 @@ ADDED: set[tuple[str, str]] = {
     ("/api/dashboard/trend", "app.modules.dashboard.routes.dashboard.dashboard_trend"),
     ("/api/dashboard/org-status", "app.modules.dashboard.routes.dashboard.dashboard_org_status"),
     ("/api/dashboard/rank/export", "app.modules.dashboard.routes.dashboard.dashboard_rank_export"),
-    # 月度生成目标（2026-12-10，表 rpt_gen_target）：所有页面账户可看，只有系统管理员可保存
-    ("/api/report/gen-target", "app.modules.report.routes.gen_target.gen_target_get"),
-    ("/api/report/gen-target", "app.modules.report.routes.gen_target.gen_target_save"),
 }
 
 
