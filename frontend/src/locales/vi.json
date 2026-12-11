@@ -287,7 +287,6 @@
     "REPORT_REGISTER_ROLLBACK": "Sổ đăng ký: quay về",
     "REPORT_REGISTER_RESTORE": "Sổ đăng ký: khôi phục dòng",
     "REPORT_REGISTER_RELEASE": "Sổ đăng ký: phát hành phiên bản",
-    "REPORT_GEN_TARGET": "Đặt mục tiêu tạo SN hằng tháng",
     "OTHER": "Khác"
   },
   "login": {

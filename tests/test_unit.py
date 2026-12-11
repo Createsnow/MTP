@@ -423,14 +423,14 @@ def test_migration_flyway_checksum():
     """测试阶段只保留一个 V1__init.sql；校验和按 Flyway 算法固定，改了建表脚本须同步更新这里（并重建测试库）。"""
     ours = {m.script: m for m in migrations()}
     assert list(ours) == ["V1__init.sql"]
-    assert ours["V1__init.sql"].checksum() == 2860747
+    assert ours["V1__init.sql"].checksum() == -2123277004
     statements = ours["V1__init.sql"].statements()
-    assert len(statements) == 53
+    assert len(statements) == 52
     text = "\n".join(statements)
-    # 脚本独立完整：52 张表（46 张 sn_ 表 + 登记管理等 6 张 rpt_ 表）各一条 CREATE TABLE
+    # 脚本独立完整：51 张表（46 张 sn_ 表 + 登记管理 5 张 rpt_ 表）各一条 CREATE TABLE
     # 加 sn_sync_state 初始行，不用 ALTER 等语句事后补字段、补索引
     kinds = [" ".join(s.split()[:2]).upper() for s in statements]
-    assert kinds.count("CREATE TABLE") == 52 and kinds.count("INSERT INTO") == 1, kinds
+    assert kinds.count("CREATE TABLE") == 51 and kinds.count("INSERT INTO") == 1, kinds
     for table in (
         "sn_line_count",
         # 物料行补填（2026-11-30 由 sn_line_attach / sn_line_length / sn_line_unit 合并）
@@ -464,13 +464,11 @@ def test_migration_flyway_checksum():
         "rpt_register_commit",
         "rpt_register_change",
         "rpt_register_release",
-        # 首页月度生成目标（2026-12-10）
-        "rpt_gen_target",
     ):
         assert f"CREATE TABLE {table}" in text, table
     # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）
     tables = schema_tables()
-    assert len(tables) == len(set(tables)) == 52, tables
+    assert len(tables) == len(set(tables)) == 51, tables
     for table in tables:
         assert create_statement(table).startswith(f"CREATE TABLE {table} "), table
     assert "ADDED_TABLES" not in ours["V1__init.sql"].text() and "补建" not in ours["V1__init.sql"].text()

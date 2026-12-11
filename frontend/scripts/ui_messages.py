@@ -254,7 +254,6 @@ M = {
 "actions.REPORT_REGISTER_ROLLBACK": ("SN号登记回滚", "Register: roll back", "Sổ đăng ký: quay về"),
 "actions.REPORT_REGISTER_RESTORE": ("SN号登记单行恢复", "Register: restore row", "Sổ đăng ký: khôi phục dòng"),
 "actions.REPORT_REGISTER_RELEASE": ("SN号登记发布版本", "Register: release version", "Sổ đăng ký: phát hành phiên bản"),
-"actions.REPORT_GEN_TARGET": ("设置月度生成目标", "Set monthly generation targets", "Đặt mục tiêu tạo SN hằng tháng"),
 "actions.OTHER": ("其他", "Other", "Khác"),
 # ---------------- login / password ----------------
 "login.title": ("登录", "Sign in", "Đăng nhập"),

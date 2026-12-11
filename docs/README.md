@@ -60,7 +60,7 @@
 
 | 改了什么 | 需要同步 |
 | --- | --- |
-| 建表脚本（只有一个 V1） | 运维手册 8.1 里的表数量（现为 52 张：46 张 `sn_` 表 + 登记管理 `rpt_register`、`rpt_register_col`、`rpt_register_commit`、`rpt_register_change`、`rpt_register_release` + 首页月度生成目标 `rpt_gen_target`）；新增账户相关的表时更新 8.2 的保留清单；涉及 ER 时更新系统技术方案的图 |
+| 建表脚本（只有一个 V1） | 运维手册 8.1 里的表数量（现为 51 张：46 张 `sn_` 表 + 登记管理 `rpt_register`、`rpt_register_col`、`rpt_register_commit`、`rpt_register_change`、`rpt_register_release`）；新增账户相关的表时更新 8.2 的保留清单；涉及 ER 时更新系统技术方案的图 |
 | 新增 / 修改页面接口 | 路由的 `summary`（在线文档 `/docs` 随之更新）；涉及权限或流程时同步系统技术方案第三章 |
 | 修改 MES 接口 | MES 对接接口文档、MES 对接说明（须与 MES 方书面确认）、MES 业务接口逻辑；模拟 MES `devtools/mes_mock.py`、契约测试 `devtools/mes_conformance.py` 与 MES 联调指南 |
 | 新增配置项 | `.env.example`；部署时必须填写的再加到运维手册 §2 |

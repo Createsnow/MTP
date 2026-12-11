@@ -93,8 +93,6 @@ TABLE_OWNER: dict[str, str] = {
     "rpt_register_commit": "report",
     "rpt_register_change": "report",
     "rpt_register_release": "report",
-    # 首页排行榜的月度生成目标（2026-12-10）
-    "rpt_gen_target": "report",
 }
 
 #: 不参与检查的文件：演示数据（只在 SN_DEMO_SEED=true 的空库上灌数据，按设计写所有模块的表）

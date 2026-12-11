@@ -287,7 +287,6 @@
     "REPORT_REGISTER_ROLLBACK": "Register: roll back",
     "REPORT_REGISTER_RESTORE": "Register: restore row",
     "REPORT_REGISTER_RELEASE": "Register: release version",
-    "REPORT_GEN_TARGET": "Set monthly generation targets",
     "OTHER": "Other"
   },
   "login": {

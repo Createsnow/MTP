@@ -287,7 +287,6 @@
     "REPORT_REGISTER_ROLLBACK": "SN号登记回滚",
     "REPORT_REGISTER_RESTORE": "SN号登记单行恢复",
     "REPORT_REGISTER_RELEASE": "SN号登记发布版本",
-    "REPORT_GEN_TARGET": "设置月度生成目标",
     "OTHER": "其他"
   },
   "login": {

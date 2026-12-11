@@ -1,7 +1,7 @@
 """首页管理看板（2026-12-10）：排行榜的同比、客户排行，生成趋势，各组织状况，排行导出。
 
 - 同比：与去年同期比（本月比去年同月同期）；客户排行按生成时订单的客户。
-- 月度目标与达成率（2026-12-11 移除）：接口 /api/report/gen-target 不再存在，排行榜不再返回目标字段。
+- 月度目标与达成率已移除：没有设置接口，排行榜不返回目标字段。
 - 生成趋势：按时段分格，各组织合计与排行同口径；上期同期按格对齐。
 - 各组织状况：订单生成覆盖（应生成 / 已生成 / 未生成单据）、交付进度（现有号 → 已分配 → 已交付）、异常数。
 - 全部只读，全局可看，不碰号、交付与 MES 接口。
@@ -67,8 +67,8 @@ def test_year_over_year_and_no_customer_rank(w, api, sql):
     assert year["summary"]["qty_yoy"] == year["summary"]["qty_change"]
 
 
-def test_gen_target_removed(w, api, sql):
-    """月度生成目标 2026-12-11 移除：接口不再存在（404），排行榜不再返回目标、达成率、时间进度；表保留、不再读写。"""
+def test_gen_target_removed(w, api):
+    """月度生成目标已移除：接口不存在（404），排行榜不返回目标、达成率、时间进度。"""
     a = w.org(uid("O")[:10])
     pi = uid("PI")
     w.order(uid("MO"), a, "C1", pi, ("M1", 25))
@@ -78,22 +78,12 @@ def test_gen_target_removed(w, api, sql):
     body = {"year": y, "items": [{"factory_code": a, "month": mo, "target_qty": 100}]}
     assert api.put("/api/report/gen-target", body, w.admin).status == 404
     assert api.get("/api/report/gen-target" + q(year=y), w.admin).status == 404
-    # 表里已有的目标（移除前存的）也不再影响排行榜
-    sql.exec(
-        "INSERT INTO rpt_gen_target(factory_code, ym, target_qty, updated_by, updated_name, updated_at) "
-        "VALUES (%s, %s, 100, 'admin', 'admin', NOW())",
-        a,
-        f"{y}-{mo:02d}",
-    )
-    try:
-        for p in ("today", "week", "month", "year"):
-            got = ok(api.get("/api/dashboard/rank" + q(period=p), w.admin))
-            for k in ("target", "achieve", "elapsed"):
-                assert k not in got["summary"]
-            org = _row(got["orgs"], "factory_code", a)
-            assert "target" not in org and "achieve" not in org
-    finally:
-        sql.exec("DELETE FROM rpt_gen_target WHERE factory_code = %s", a)
+    for p in ("today", "week", "month", "year"):
+        got = ok(api.get("/api/dashboard/rank" + q(period=p), w.admin))
+        for k in ("target", "achieve", "elapsed"):
+            assert k not in got["summary"]
+        org = _row(got["orgs"], "factory_code", a)
+        assert "target" not in org and "achieve" not in org
 
 
 def test_trend_buckets_match_rank(w, api):
