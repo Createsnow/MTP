@@ -458,7 +458,8 @@ CREATE TABLE sn_item (
   KEY ix_item_status (status, factory_code, pi_no),
   KEY ix_item_bill (bill_no, bill_seq, status),
   KEY ix_item_delivery (delivery_batch_no),
-  KEY ix_item_holder (mes_holder, pi_no)
+  KEY ix_item_holder (mes_holder, pi_no),
+  KEY ix_item_holder_org (mes_holder, factory_code) COMMENT 'MES 查询已下发 SN 不带 PI：按 id 顺序翻页（隐含主键 id），不再扫号池'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='SN 号池';
 
 -- 单据汇总：每个（PI，单据，号上的生产组织）一行，分配页、SN 导出页的单据列表查它，不对整个号池 GROUP BY。

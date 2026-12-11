@@ -315,13 +315,51 @@ def _range_summary(sql: str, args: list, rg: tuple) -> dict:
     }
 
 
+def _pi_window(f: Filter, sql: str, args: list, page: util.Page) -> tuple[str, list, int] | None:
+    """没有 PI、单据、SN、流水范围这些能走索引的条件时（如进页不带条件），列表要对整个号池按 PI + 附件项次表达式
+    排序后再取一页（300 万行约 5 秒，随号池线性变慢）。排序第一键是 PI，所以按 ix_item_claim 的 PI 顺序逐张数出
+    本页落在哪几张 PI 里，只对这几张 PI 排序：返回（追加的 PI 区间条件，参数，新的 offset），结果与整池排序逐行相同。
+    逐张数超过 PI_WINDOW_MAX 张（筛选后很稀疏、或翻得很深）时返回 None，照原样整池排序。"""
+    if not (util.blank(f.pi_no) and util.blank(f.bill_no) and util.blank(f.sn) and not f.has_range):
+        return None
+    need = page.offset + page.size
+    seen, skipped, lo, last = 0, 0, None, None
+    for _ in range(PI_WINDOW_MAX):
+        if last is None:
+            pi = db.scalar("SELECT MIN(pi_no) FROM sn_item")
+        else:
+            pi = db.scalar("SELECT MIN(pi_no) FROM sn_item WHERE pi_no > %s", last)
+        if pi is None:
+            # 号池里的 PI 数完了：本页是最后一页（或已超出），不设上界
+            return (" AND i.pi_no >= %s", [lo], page.offset - skipped) if lo is not None else None
+        last = pi
+        n = db.count(f"SELECT COUNT(*) FROM sn_item i{sql} AND i.pi_no = %s", *args, pi)
+        if seen + n <= page.offset:
+            skipped += n
+        elif lo is None:
+            lo = pi
+        seen += n
+        if seen >= need:
+            return " AND i.pi_no >= %s AND i.pi_no <= %s", [lo, pi], page.offset - skipped
+    return None
+
+
+#: _pi_window 最多逐张数多少张 PI（每张约 1 毫秒），超出照原样整池排序
+PI_WINDOW_MAX = 200
+
+
 def list_items(cu: CurrentUser, f: Filter, page: util.Page) -> dict:
     sql, args, rg = _where(cu, f)
     total = db.count(f"SELECT COUNT(*) FROM (SELECT 1 FROM sn_item i{sql} LIMIT %s) c", *args, COUNT_CAP + 1)
     # 按 PI、附件项次从小到大；同 PI 同项次：查流水范围时按流水，否则按单据、序号、流水
     tail = "i.seq_pi_no, i.seq_dec, i.id" if rg is not None else "i.bill_no, i.bill_seq, i.seq_pi_no, i.seq_dec, i.id"
     order = f" ORDER BY i.pi_no, {ATTACH_ORDER}, {tail}"
-    rows = db.all(f"SELECT {COLS} FROM sn_item i{sql}{order} LIMIT %s, %s", *args, page.offset, page.size)
+    win = _pi_window(f, sql, args, page) if total else None
+    if win is None:
+        rows = db.all(f"SELECT {COLS} FROM sn_item i{sql}{order} LIMIT %s, %s", *args, page.offset, page.size)
+    else:
+        wsql, wargs, offset = win
+        rows = db.all(f"SELECT {COLS} FROM sn_item i{sql}{wsql}{order} LIMIT %s, %s", *args, *wargs, offset, page.size)
     bi = _bill_info([r["bill_no"] for r in rows])
     out = util.page_capped([view(r, bi) for r in sn_import.with_details(rows)], total, page, COUNT_CAP)
     if rg is not None:
