@@ -162,7 +162,7 @@
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <!-- 枚数：含上线时从测试环境带过来的（carried_qty，运维手册 3.5；号不在本系统号池），标出并悬停说明 -->
+            <!-- 枚数：含上线时从测试环境带过来的（carried_qty，运维手册 4.4；号不在本系统号池），标出并悬停说明 -->
             <el-table-column :label="t('rules.usageQty')" min-width="100" align="right">
               <template #default="{ row }">
                 <span class="num">{{ Number(row.qty).toLocaleString() }}</span>

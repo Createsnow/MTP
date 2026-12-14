@@ -1908,7 +1908,7 @@ def _group_key(v: dict) -> str:
 def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> dict:
     """前缀详情：用这个前缀的各 PI 占的流水（号池里流水归属该 PI、挂在这个前缀的版本上的号：最小、最大流水与枚数，
     含已转出的）、PI 自己生成的最大号与前缀最大号。前缀须有授权范围内能看到的规则。
-    正式库从测试库带过来的前缀（运维手册 3.5，号没带）：测试库里的用量（sn_prefix_floor_usage，V2）并进来一起算，
+    正式库从测试库带过来的前缀（运维手册 4.4，号没带）：测试库里的用量（sn_prefix_floor_usage，V2）并进来一起算，
     carried_qty 为其中测试库的枚数（页面标「含测试环境」）；没有记录的前缀与原来相同（carried_qty 为 0）。"""
     prefix = util.trim(prefix_in)
     vsql, args = _visible_sql(facs)
@@ -1993,7 +1993,7 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
                     # 最小到最大流水之间有没有号的流水（删号、跳号、别的 PI 占用）
                     "has_gap": n > 0 and hi - lo + 1 > n,
                     "top_seq": top,
-                    # 其中测试库带过来的枚数（运维手册 3.5：号在测试库，本库号池没有）
+                    # 其中测试库带过来的枚数（运维手册 4.4：号在测试库，本库号池没有）
                     "carried_qty": cn,
                 }
             )
@@ -2019,12 +2019,12 @@ def _rule_sn_range(every: list[dict], items: str, col: str, role: int = SLOT1) -
     """前缀详情里各规则的开始 SN、当前最大 SN：号池里挂在这条规则（这个前缀上的各版本）上的号，流水最小、最大的
     那两枚。还没有号时 max_sn 为空，start_sn 为按规则在这个前缀上最新的版本从流水 1 起的示例号（米数、单位用示例值），
     start_sample 为 True。只查当前这一个前缀（按前缀 + 流水的索引）。
-    从测试库带过来的前缀（运维手册 3.5）：测试库里的号（sn_prefix_floor_usage，V2）一起比，开始 SN 是测试库的第一枚。"""
+    从测试库带过来的前缀（运维手册 4.4）：测试库里的号（sn_prefix_floor_usage，V2）一起比，开始 SN 是测试库的第一枚。"""
     by_rule: dict[int, list[dict]] = {}
     for v in every:
         by_rule.setdefault(v["rule_id"], []).append(v)
     got: dict[int, list] = {}
-    # 测试库带过来的号（不在本库号池，运维手册 3.5）：最小、最大流水的 SN 文本记在 sn_prefix_floor_usage 里
+    # 测试库带过来的号（不在本库号池，运维手册 4.4）：最小、最大流水的 SN 文本记在 sn_prefix_floor_usage 里
     carried: dict[tuple[str, int], str] = {}
     prefixes = sorted({v["prefix"] for v in every})
     if prefixes:
@@ -2855,7 +2855,7 @@ def prefix_grow(prefix: str) -> bool:
 
 
 def prefix_floor(prefix: str | None) -> int:
-    """前缀历史水位（sn_prefix_floor，V2）：正式库上线时从测试库带来的前缀最大流水（运维手册 3.5）。水位及以下的流水
+    """前缀历史水位（sn_prefix_floor，V2）：正式库上线时从测试库带来的前缀最大流水（运维手册 4.4）。水位及以下的流水
     视为已用（号在测试库、没有带过来）：生成接在它之后、不算空号段、删号退回不低于它、前缀算「有号」（_live）。
     没有记录为 0，与原来完全相同。"""
     if not prefix:

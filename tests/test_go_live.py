@@ -1,4 +1,4 @@
-"""上线迁移脚本 ops/go_live/go_live.sh（运维手册 3.4 账户、3.5 规则）：在真实 MySQL 上按手册的顺序跑一遍。
+"""上线迁移脚本 ops/go_live/go_live.sh（运维手册 4.3 账户、4.4 规则、4.5 登记表）：在真实 MySQL 上按手册的顺序跑一遍。
 
 为了不受其他用例的数据影响，另建两个库：
 - 源库（模拟 sn_test）：按建表脚本建空库，只放本用例造的账户、组织、规则和号（从测试库按条件复制）；
@@ -129,12 +129,12 @@ def dbs(w, sql):
 
 
 def test_go_live_accounts_then_rules(dbs):
-    """按手册顺序：账户（3.4）check → run → 规则（3.5）check → run；每步的检查、核对都由脚本判断。
+    """按手册顺序：账户（4.3）check → run → 规则（4.4）check → run；每步的检查、核对都由脚本判断。
     脚本不管备份（手册里单独一步）：没有备份参数，run 不看备份文件。"""
     c = raw_conn(None)
     users = f"SELECT COUNT(*) FROM {DST}.sn_user"
 
-    # ---- 3.4 账户
+    # ---- 4.3 账户
     r = go("accounts", "check")
     assert r.returncode == 0 and "检查通过" in r.stdout, r.stdout + r.stderr
     r = go("accounts", "run", "--yes")
@@ -163,7 +163,7 @@ def test_go_live_accounts_then_rules(dbs):
     r = go("accounts", "run", "--same-secret", "1", "--yes")
     assert r.returncode == 0 and one(c, users) == 3, r.stdout
 
-    # ---- 3.5 规则
+    # ---- 4.4 规则
     rules = f"SELECT COUNT(*) FROM {DST}.sn_rule"
     # 测试库还有连接（后端没停）：不执行
     busy = raw_conn(SRC)
@@ -205,6 +205,87 @@ def test_go_live_accounts_then_rules(dbs):
     assert r.returncode == 1 and "[4b]" in r.stdout and p1 in r.stdout, r.stdout
     # 已同步过：再 run 被 2b 拦下，不改库
     r = go("rules", "run", "--yes")
+    assert r.returncode == 1 and "[2b]" in r.stdout, r.stdout
+    c.close()
+
+
+def test_go_live_registers(dbs):
+    """登记表（4.5）：5 张表整行原样带（id、版本、提交记录、发布版本不变），自增值对齐测试库
+    （删掉的行 id 不被新行占用）；出错整体回滚；同步后测试库再改，verify 报 4a；已同步过 run 被 2b 拦下。"""
+    c = raw_conn(None)
+    now = "2026-12-14 08:00:00"
+    with c.cursor() as cur:
+        for i in (1, 2, 4):  # id 3、5 已删除：测试库自增值为 6
+            cur.execute(
+                f"INSERT INTO {SRC}.rpt_register (id, order_text, factory_code, ext, ver, created_by, created_at) "
+                "VALUES (%s, %s, %s, %s, 2, 'op1', %s)",
+                (i, f"PO-{i}", dbs["a"], '{"c1": "x"}', now),
+            )
+        cur.execute(f"ALTER TABLE {SRC}.rpt_register AUTO_INCREMENT = 6")
+        cur.execute(
+            f"INSERT INTO {SRC}.rpt_register_col (id, label, after_key, created_by, created_at) "
+            "VALUES (1, '颜色', 'order_text', 'op1', %s)",
+            (now,),
+        )
+        for i in (1, 2):
+            cur.execute(
+                f"INSERT INTO {SRC}.rpt_register_commit (id, kind, row_id, n_changes, created_by, created_at) "
+                "VALUES (%s, 'ROW_CREATE', %s, 1, 'op1', %s)",
+                (i, i, now),
+            )
+            cur.execute(
+                f"INSERT INTO {SRC}.rpt_register_change (commit_id, entity, entity_id, after_json) "
+                "VALUES (%s, 'row', %s, '{}')",
+                (i, i),
+            )
+        cur.execute(
+            f"INSERT INTO {SRC}.rpt_register_release (name, commit_id, created_by, created_at) "
+            "VALUES ('基线', 2, 'op1', %s)",
+            (now,),
+        )
+    rows = f"SELECT COUNT(*) FROM {DST}.rpt_register"
+
+    r = go("registers", "check")
+    assert r.returncode == 0 and "检查通过" in r.stdout, r.stdout + r.stderr
+    # 测试库还有连接（后端没停）：不执行
+    busy = raw_conn(SRC)
+    r = go("registers", "run", "--yes")
+    busy.close()
+    assert r.returncode == 1 and "[2c]" in r.stdout and one(c, rows) == 0, r.stdout
+    # 中途出错整体回滚：复制到最后一张表（发布版本）时出错，前面已复制的登记行也撤回
+    with c.cursor() as cur:
+        cur.execute(
+            f"CREATE TRIGGER {DST}.golive_boom BEFORE INSERT ON {DST}.rpt_register_release FOR EACH ROW "
+            "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'boom'"
+        )
+    r = go("registers", "run", "--yes")
+    with c.cursor() as cur:
+        cur.execute(f"DROP TRIGGER {DST}.golive_boom")
+    assert r.returncode == 1 and "事务已回滚" in r.stdout and one(c, rows) == 0, r.stdout
+
+    r = go("registers", "run", "--yes")
+    assert r.returncode == 0 and "完成" in r.stdout and "✗" not in r.stdout, r.stdout + r.stderr
+    for t in ("rpt_register", "rpt_register_col", "rpt_register_commit", "rpt_register_change", "rpt_register_release"):
+        assert one(c, f"SELECT COUNT(*) FROM {DST}.{t}") == one(c, f"SELECT COUNT(*) FROM {SRC}.{t}") > 0, t
+    assert one(c, f"SELECT GROUP_CONCAT(id ORDER BY id) FROM {DST}.rpt_register") == "1,2,4"
+    assert one(c, f"SELECT JSON_UNQUOTE(ext->'$.c1') FROM {DST}.rpt_register WHERE id = 4") == "x"
+    # 自增值对齐测试库：正式库新行 id 从 6 开始，不占用已删除的 5
+    with c.cursor() as cur:
+        cur.execute(
+            f"INSERT INTO {DST}.rpt_register (order_text, created_by, created_at) VALUES ('NEW', 'op1', %s)", (now,)
+        )
+        cur.execute("SELECT LAST_INSERT_ID() id")
+        assert cur.fetchone()["id"] == 6
+        cur.execute(f"DELETE FROM {DST}.rpt_register WHERE id = 6")
+    r = go("registers", "verify")
+    assert r.returncode == 0 and "核对通过" in r.stdout, r.stdout
+    # 同步之后测试库又改了登记表：4a 报出来
+    with c.cursor() as cur:
+        cur.execute(f"UPDATE {SRC}.rpt_register SET ver = ver + 1 WHERE id = 2")
+    r = go("registers", "verify")
+    assert r.returncode == 1 and "[4a]" in r.stdout, r.stdout
+    # 已同步过：再 run 被 2b 拦下，不改库
+    r = go("registers", "run", "--yes")
     assert r.returncode == 1 and "[2b]" in r.stdout, r.stdout
     c.close()
 

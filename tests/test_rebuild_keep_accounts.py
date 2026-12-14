@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(not mysql_available(), reason="MySQL 不可用")
 
 NOW = "2026-11-01 00:00:00"
 
-#: 登记表（报表管理）的 5 张表：4.4.3 保留，数据搬到按 V1 新建的表
+#: 登记表（报表管理）的 5 张表：6.3 保留，数据搬到按 V1 新建的表
 RPT = ["rpt_register", "rpt_register_change", "rpt_register_col", "rpt_register_commit", "rpt_register_release"]
 
 
@@ -226,7 +226,7 @@ def test_keep_only_account_tables(capsys) -> None:
 
 
 def test_only_report_removed(capsys) -> None:
-    """原 8.2.1 的 --only-report 已去掉：照旧文档写了它时直接拒绝、不连库，不会按 4.4.3 清空 sn_ 表。"""
+    """原 8.2.1 的 --only-report 已去掉：照旧文档写了它时直接拒绝、不连库，不会按 6.3 清空 sn_ 表。"""
     assert rk.main(["--only-report", "--yes"]) == 2
     out = capsys.readouterr().out
     assert "已去掉" in out and "8.2.1" in out and "什么也没改" in out
@@ -307,7 +307,7 @@ def test_carries_register_from_old_structure(report_cur) -> None:
     ]
     cur.execute("INSERT INTO rpt_register(order_text, created_by, created_at) VALUES ('new', 'x', NOW())")
     assert cur.lastrowid == 10, "自增从原表的自增值继续"
-    # 其他 sn_ 表照 4.4.3 重建：序号只写回批次号的，同步状态回到初始一行
+    # 其他 sn_ 表照 6.3 重建：序号只写回批次号的，同步状态回到初始一行
     cur.execute("SELECT name, val FROM sn_seq ORDER BY name")
     assert [(r["name"], r["val"]) for r in cur.fetchall()] == [("PS-110-20261101", 7)]
     cur.execute("SELECT last_message FROM sn_sync_state")

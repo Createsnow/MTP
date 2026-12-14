@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# 上线迁移：把测试库的账户（运维手册 3.4）、规则（运维手册 3.5）带到正式库。在【数据库服务器】执行：
+# 上线迁移：把测试库的账户（运维手册 4.3）、规则（4.4）、登记表（4.5）带到正式库。在【数据库服务器】执行：
 #
-#   sudo bash go_live.sh accounts check                    # 3.4.2 第 2 步：只检查，不改库
-#   sudo bash go_live.sh accounts run --same-secret 1      # 3.4.2 第 3、4 步：检查 → 同步 → 核对
-#   sudo bash go_live.sh accounts verify                   # 3.4.2 第 4 步：只核对
-#   sudo bash go_live.sh rules check                       # 3.5.3 第 2 步
-#   sudo bash go_live.sh rules run                         # 3.5.3 第 3、4 步
-#   sudo bash go_live.sh rules verify                      # 3.5.3 第 4 步（正式库出号前再执行一次）
+#   sudo bash go_live.sh accounts check                    # 4.3.2 第 2 步：只检查，不改库
+#   sudo bash go_live.sh accounts run --same-secret 1      # 4.3.2 第 3、4 步：检查 → 同步 → 核对
+#   sudo bash go_live.sh accounts verify                   # 4.3.2 第 4 步：只核对
+#   sudo bash go_live.sh rules check                       # 4.4.3 第 2 步
+#   sudo bash go_live.sh rules run                         # 4.4.3 第 3、4 步
+#   sudo bash go_live.sh rules verify                      # 4.4.3 第 4 步（正式库出号前再执行一次）
+#   sudo bash go_live.sh registers check                   # 4.5.2 第 2 步
+#   sudo bash go_live.sh registers run                     # 4.5.2 第 3、4 步
+#   sudo bash go_live.sh registers verify                  # 4.5.2 第 4 步
 #
 # 参数：
 #   --src <库名>          测试库，默认 sn_test
@@ -26,7 +29,7 @@ SQL_DIR="$HERE/sql"
 MYSQL_CMD="${GO_LIVE_MYSQL:-mysql}"
 
 usage() {
-  sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 0
 }
 
@@ -58,9 +61,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 case $ASPECT in
-  accounts) STEPS=3.4.2 CODES=3.4.3 TITLE="账户与 MES 对接配置（运维手册 3.4）" ;;
-  rules) STEPS=3.5.3 CODES=3.5.4 TITLE="规则、前缀水位与历史用量（运维手册 3.5，不带号）" ;;
-  *) fail_usage "方面只能是 accounts（账户，3.4）或 rules（规则，3.5）" ;;
+  accounts) STEPS=4.3.2 CODES=4.3.3 TITLE="账户与 MES 对接配置（运维手册 4.3）" ;;
+  rules) STEPS=4.4.3 CODES=4.4.4 TITLE="规则、前缀水位与历史用量（运维手册 4.4，不带号）" ;;
+  registers) STEPS=4.5.2 CODES=4.5.3 TITLE="登记表：登记行、新增列、提交记录、发布版本（运维手册 4.5）" ;;
+  *) fail_usage "方面只能是 accounts（账户，4.3）、rules（规则，4.4）或 registers（登记表，4.5）" ;;
 esac
 case $ACTION in
   check | run | verify) ;;
@@ -138,6 +142,7 @@ do_run() {
   echo "  测试库 $SRC → 正式库 $DST"
   [[ $ASPECT == accounts ]] && echo "  SN_SECRET 两边$([[ $SAME == 1 ]] && echo 相同：带 MES 接口账户密钥与推送凭证 || echo 不同：不带密钥与推送凭证，之后在页面重置 / 重填)"
   [[ $ASPECT == rules ]] && echo "  切换后测试环境不能再出号（再出号会与正式库重复）"
+  [[ $ASPECT == registers ]] && echo "  切换后测试环境的登记表不再使用（之后在测试环境改的不会带到正式库）"
   if [[ $YES -ne 1 ]]; then
     local ans
     read -r -p "确认执行请输入 yes：" ans

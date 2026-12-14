@@ -425,7 +425,7 @@ def test_locale_json_matches_sources(tmp_path, capsys):
 RELEASED_MIGRATIONS = {
     "V1__init.sql": 1939426580,
     # 前缀历史水位 + 前缀历史用量（2026-12-14）：正式库只从测试库带规则、不带号时防重，规则库显示测试库的用量
-    # （运维手册 3.5）
+    # （运维手册 4.4）
     "V2__prefix_floor.sql": 1492095834,
 }
 

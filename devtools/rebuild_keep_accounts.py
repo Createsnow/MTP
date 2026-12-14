@@ -1,8 +1,8 @@
-"""保留账户相关表与登记表、按 V1 重建其他表（测试阶段 V1__init.sql 改过表结构，又不想重建账户时用；运维手册 4.4.3）。
+"""保留账户相关表与登记表、按 V1 重建其他表（测试阶段 V1__init.sql 改过表结构，又不想重建账户时用；运维手册 6.3）。
 
 「按 V1」= 按全部建表脚本（V1__init.sql 及之后只建表的增量脚本，如 V2__prefix_floor.sql，2026-12-14）：
 库须已执行到当前全部脚本（用当前版本启动一次服务即自动执行），重建后各脚本的校验和都改成当前的。
-之后的脚本里有 ALTER 等建表之外的语句时本工具不执行（按运维手册 4.4.2 删除整库重建）。正式库一律不用本工具。
+之后的脚本里有 ALTER 等建表之外的语句时本工具不执行（按运维手册 6.2 删除整库重建）。正式库一律不用本工具。
 
 保留（不删不改）：sn_user、sn_user_factory（账户与授权组织）、sn_factory（生产组织与 MES 对接配置）、
 sn_k3_config（金蝶连接）、flyway_schema_history（迁移记录）。保留的表先逐张与 V1 比对结构（字段、索引），
@@ -115,7 +115,7 @@ class Plan:
 
 def v1() -> tuple[list[tuple[str, str]], list[tuple[str, str]], dict[str, int]]:
     """全部建表脚本（V1 及之后的增量脚本，按版本顺序）的建表语句、初始行与各脚本的校验和。
-    只认 CREATE TABLE、INSERT INTO：增量脚本里有 ALTER 等别的语句时不执行（按运维手册 4.4.2 删除整库重建）。"""
+    只认 CREATE TABLE、INSERT INTO：增量脚本里有 ALTER 等别的语句时不执行（按运维手册 6.2 删除整库重建）。"""
     creates, inserts, checksums = [], [], {}
     for m in migrations():
         checksums[m.version] = m.checksum()
@@ -126,7 +126,7 @@ def v1() -> tuple[list[tuple[str, str]], list[tuple[str, str]], dict[str, int]]:
                 inserts.append((i.group(1), s))
             else:
                 raise SystemExit(
-                    f"V{m.version} 里有不认识的语句：{s[:60]}（本工具只处理建表脚本，按运维手册 4.4.2 删除整库重建）"
+                    f"V{m.version} 里有不认识的语句：{s[:60]}（本工具只处理建表脚本，按运维手册 6.2 删除整库重建）"
                 )
     return creates, inserts, checksums
 
@@ -220,7 +220,7 @@ def problems(p: Plan) -> list[str]:
     out = []
     missing = [t for t in REQUIRED_KEEP if t not in p.existing]
     if missing:
-        out.append(f"库里没有账户表 {', '.join(missing)}：没有账户可保留，按运维手册 4.4.2 删除整库、重建并授权")
+        out.append(f"库里没有账户表 {', '.join(missing)}：没有账户可保留，按运维手册 6.2 删除整库、重建并授权")
     if p.leftover:
         fix = " ".join(
             f"DROP TABLE IF EXISTS `{t[len(OLD) :]}`; RENAME TABLE `{t}` TO `{t[len(OLD) :]}`;" for t in p.leftover
@@ -241,7 +241,7 @@ def problems(p: Plan) -> list[str]:
 def _history_problems(p: Plan) -> list[str]:
     """迁移记录的问题：没有记录、有失败的、有当前脚本没有的（库比代码新）、还没执行到当前全部脚本。"""
     if not p.history:
-        return [f"库里没有 {HISTORY}（或为空）：不是本系统按 V1 建的库，按运维手册 4.4.2 删除整库、重建并授权"]
+        return [f"库里没有 {HISTORY}（或为空）：不是本系统按 V1 建的库，按运维手册 6.2 删除整库、重建并授权"]
     if any(not h["success"] for h in p.history):
         return [f"{HISTORY} 里有失败的迁移记录，先人工处理"]
     out = []
@@ -382,23 +382,23 @@ def main(argv: list[str] | None = None) -> int:
         "登记表总会保留）",
     )
     p.add_argument("--allow-db", default="", help="库名不是 sn_dev / sn_test 时，写上当前库名才执行")
-    # 原运维手册 8.2.1 的开关，2026-12-14 起去掉：照旧文档写了它时直接拒绝，不会按 4.4.3 清空 sn_ 表
+    # 原运维手册 8.2.1 的开关，2026-12-14 起去掉：照旧文档写了它时直接拒绝，不会按 6.3 清空 sn_ 表
     p.add_argument("--only-report", action="store_true", help=argparse.SUPPRESS)
     a = p.parse_args(argv)
     if a.only_report:
         print(
             "--only-report（原运维手册 8.2.1：sn_ 表全部保留、只重建登记表）已去掉，什么也没改。"
             "登记表现在由 8.2 保留（数据搬到新表）；但 8.2 会清空号池、规则、订单快照等，"
-            "确认要这样做时按运维手册 4.4.3 执行（不加 --only-report）"
+            "确认要这样做时按运维手册 6.3 执行（不加 --only-report）"
         )
         return 2
     keep = tuple(dict.fromkeys(t.strip() for t in a.keep.split(",") if t.strip()))
     if not set(REQUIRED_KEEP) <= set(keep):
-        print("--keep 必须包含 sn_user、sn_user_factory；账户也不保留时按运维手册 4.4.2 删除整库、重建并授权")
+        print("--keep 必须包含 sn_user、sn_user_factory；账户也不保留时按运维手册 6.2 删除整库、重建并授权")
         return 2
     other = [x for x in keep if x not in KEEP]
     if other:
-        # 只有两种重建方式（运维手册 4.4）：删整库重建，或保留账户相关表与登记表、其他表全部按 V1 重建
+        # 只有两种重建方式（运维手册第 6 章）：删整库重建，或保留账户相关表与登记表、其他表全部按 V1 重建
         print(
             f"--keep 只能保留账户相关表 {', '.join(KEEP)}，不能保留 {', '.join(other)}："
             "登记表总会保留，其他表一律按 V1 重建"
