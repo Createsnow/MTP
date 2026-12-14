@@ -305,7 +305,7 @@ def build(pages):
     head.find(qn('w:pPr')).find(qn('w:pStyle')).set(qn('w:val'), 'TOCHeading')
     head.append(run('目　录', bold=True))
     width = int((sec.page_width - sec.left_margin - sec.right_margin) / 635)  # EMU → twips
-    # 文档信息与修订记录之后另起一页放目录，目录后再分页进入正文
+    # 文档信息之后另起一页放目录，目录后再分页进入正文
     def page_break():
         p = el('w:p')
         p.append(run(None))
