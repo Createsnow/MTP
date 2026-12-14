@@ -1477,8 +1477,6 @@
     "usageQty": "Qty",
     "usageGap": "has gaps",
     "usageTop": "PI max",
-    "usageCarried": "incl. {n} from test",
-    "usageCarriedTip": "Usage carried over from the test environment at go-live (ops manual 4.4): these SNs are in the test environment and MES, not in this system's SN pool; they are shown here only and cannot be allocated, deleted or queried. New SNs continue after the prefix max serial and never repeat them.",
     "format": "Format",
     "sampleOf": "Samples",
     "code": "Rule code",

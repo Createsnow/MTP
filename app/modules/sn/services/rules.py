@@ -1909,7 +1909,7 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
     """前缀详情：用这个前缀的各 PI 占的流水（号池里流水归属该 PI、挂在这个前缀的版本上的号：最小、最大流水与枚数，
     含已转出的）、PI 自己生成的最大号与前缀最大号。前缀须有授权范围内能看到的规则。
     正式库从测试库带过来的前缀（运维手册 4.4，号没带）：测试库里的用量（sn_prefix_floor_usage，V2）并进来一起算，
-    carried_qty 为其中测试库的枚数（页面标「含测试环境」）；没有记录的前缀与原来相同（carried_qty 为 0）。"""
+    carried_qty 为其中测试库的枚数（页面不单独显示，只显示合计）；没有记录的前缀与原来相同（carried_qty 为 0）。"""
     prefix = util.trim(prefix_in)
     vsql, args = _visible_sql(facs)
     # 自增前缀（前缀层文本）：组内是各 PI 的号段（ABC0、ABC1…），按 inc_head 取
