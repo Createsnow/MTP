@@ -1,4 +1,4 @@
-"""上线迁移脚本 ops/go_live/go_live.sh（运维手册 7.1 账户、7.2 规则）：在真实 MySQL 上按手册的顺序跑一遍。
+"""上线迁移脚本 ops/go_live/go_live.sh（运维手册 3.4 账户、3.5 规则）：在真实 MySQL 上按手册的顺序跑一遍。
 
 为了不受其他用例的数据影响，另建两个库：
 - 源库（模拟 sn_test）：按建表脚本建空库，只放本用例造的账户、组织、规则和号（从测试库按条件复制）；
@@ -129,12 +129,12 @@ def dbs(w, sql):
 
 
 def test_go_live_accounts_then_rules(dbs):
-    """按手册顺序：账户（7.1）check → run → 规则（7.2）check → run；每步的检查、核对都由脚本判断。
+    """按手册顺序：账户（3.4）check → run → 规则（3.5）check → run；每步的检查、核对都由脚本判断。
     脚本不管备份（手册里单独一步）：没有备份参数，run 不看备份文件。"""
     c = raw_conn(None)
     users = f"SELECT COUNT(*) FROM {DST}.sn_user"
 
-    # ---- 7.1 账户
+    # ---- 3.4 账户
     r = go("accounts", "check")
     assert r.returncode == 0 and "检查通过" in r.stdout, r.stdout + r.stderr
     r = go("accounts", "run", "--yes")
@@ -163,7 +163,7 @@ def test_go_live_accounts_then_rules(dbs):
     r = go("accounts", "run", "--same-secret", "1", "--yes")
     assert r.returncode == 0 and one(c, users) == 3, r.stdout
 
-    # ---- 7.2 规则
+    # ---- 3.5 规则
     rules = f"SELECT COUNT(*) FROM {DST}.sn_rule"
     # 测试库还有连接（后端没停）：不执行
     busy = raw_conn(SRC)

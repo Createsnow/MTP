@@ -1,4 +1,4 @@
--- 运维手册 7.2 第 2 步：执行前检查（go_live.sh rules check 调用）。
+-- 运维手册 3.5.3 第 2 步：执行前检查（go_live.sh rules check 调用）。
 -- 每条查询只在有问题时返回行，第一列是检查项编号；全部没有行 = 检查通过。
 -- __SRC__ / __DST__ 由脚本换成测试库、正式库的库名。
 
@@ -42,6 +42,6 @@ SELECT '2c', CONCAT('连接 id=', id, ' ', user, '@', host, ' 正连着 ', db)
 FROM information_schema.processlist
 WHERE db IN ('__SRC__', '__DST__') AND id <> CONNECTION_ID();
 
--- P1. 7.1 已做完（正式库有系统管理员之外的账户）
-SELECT 'P1', '正式库只有系统管理员：先做 7.1（go_live.sh accounts run）'
+-- P1. 3.4 已做完（正式库有系统管理员之外的账户）
+SELECT 'P1', '正式库只有系统管理员：先做 3.4（go_live.sh accounts run）'
 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM __DST__.sn_user WHERE role <> 'admin');

@@ -1,4 +1,4 @@
--- 运维手册 7.2 第 4 步：执行后核对（go_live.sh rules verify 调用，run 结束时自动执行；正式库出号前再执行一次，
+-- 运维手册 3.5.3 第 4 步：执行后核对（go_live.sh rules verify 调用，run 结束时自动执行；正式库出号前再执行一次，
 -- 确认测试库没有再出号）。每条查询只在有问题时返回行，第一列是检查项编号；全部没有行 = 核对通过。
 
 -- 4a. 带过去的行数：测试库、正式库相等（sn_line_void_rule 正式库原来就有的以正式库为准，不比）
@@ -32,7 +32,7 @@ LEFT JOIN __DST__.sn_prefix_counter c ON c.prefix = u.prefix
 GROUP BY u.prefix, f.floor_seq_dec, c.last_seq_dec
 HAVING MAX(u.top) > 0 AND (f.floor_seq_dec IS NULL OR f.floor_seq_dec < MAX(u.top) OR c.last_seq_dec < f.floor_seq_dec);
 
--- 4c. 测试库导入的号（含第二 SN）以带过去的前缀开头（正式库不知道这些号，见运维手册 7.2「注意」手工提水位）
+-- 4c. 测试库导入的号（含第二 SN）以带过去的前缀开头（正式库不知道这些号，见运维手册 3.5.5「导入过的号」手工提水位）
 SELECT '4c', CONCAT('前缀 ', f.prefix, '（水位 ', f.floor_seq_dec, '）：测试库导入过 ', i.sn,
                     IFNULL(CONCAT('，按导入格式的流水 ', i.seq_dec), ''))
 FROM __DST__.sn_prefix_floor f

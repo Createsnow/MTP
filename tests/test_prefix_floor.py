@@ -1,10 +1,10 @@
-"""前缀历史水位（V2 sn_prefix_floor，2026-12-14）：正式库从空库上线，只从测试库带规则、不带号（运维手册 7.2）。
+"""前缀历史水位（V2 sn_prefix_floor，2026-12-14）：正式库从空库上线，只从测试库带规则、不带号（运维手册 3.5）。
 带过来的前缀记下测试库的前缀最大流水（水位）：水位及以下的号在测试库、正式库里没有，但不能再编出来——
 生成接在水位之后、不算空号段（手动起止号也取不到）、删号退回最大号不低于水位、前缀算「有号」（格式锁定、
 规则不能删、与它互为开头的前缀照常拦下）。没有水位的前缀与原来完全相同。
 
 「带过来」的模拟：PI-1 在本库用前缀生成 n 枚后删光（规则、版本归属、PI 登记都在，号池没有号），删号存档也清掉
-（7.2 不带号与删号存档），再按 7.2 写前缀最大号与水位。"""
+（3.5 不带号与删号存档），再按 3.5 写前缀最大号与水位。"""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def carried(w, sql, n: int = 9, floor: bool = True):
     w.generate(pi)
     ok(w.delete(pi, bills=[bill]))
     sql.exec("DELETE FROM sn_item_deleted WHERE seq_prefix = %s", pre)
-    # 7.2：前缀最大号与水位都按测试库的前缀最大号写
+    # 3.5：前缀最大号与水位都按测试库的前缀最大号写
     sql.exec("UPDATE sn_prefix_counter SET last_seq_dec = %s WHERE prefix = %s", n, pre)
     if floor:
         sql.exec(
@@ -181,7 +181,7 @@ RULES_RUN = Path(__file__).resolve().parents[1] / "ops" / "go_live" / "sql" / "r
 
 
 def manual_3d(src: str) -> str:
-    """上线迁移脚本（运维手册 7.2，ops/go_live/sql/rules_run.sql）第 3d 步的 SQL，源库换成 src、目标库换成本库。"""
+    """上线迁移脚本（运维手册 3.5，ops/go_live/sql/rules_run.sql）第 3d 步的 SQL，源库换成 src、目标库换成本库。"""
     text = RULES_RUN.read_text(encoding="utf-8")
     got = re.search(r"^INSERT INTO __DST__\.sn_prefix_floor_usage\b.*?;$", text, re.S | re.M)
     assert got, "rules_run.sql 缺少第 3d 步"
@@ -189,8 +189,8 @@ def manual_3d(src: str) -> str:
 
 
 def carry_usage(sql, prefixes: list[str], pis: list[str]) -> None:
-    """模拟 7.2：把本库这几个前缀的号当成「测试库」，按 7.2 第 3d 步的 SQL 写前缀历史用量，再把号、PI 流水从本库拿掉
-    （7.2 不带号、不带 sn_pi_counter），按前缀最大号写水位。"""
+    """模拟 3.5：把本库这几个前缀的号当成「测试库」，按 3.5 第 3d 步的 SQL 写前缀历史用量，再把号、PI 流水从本库拿掉
+    （3.5 不带号、不带 sn_pi_counter），按前缀最大号写水位。"""
     src = f"{DB}_src72"
     sql.exec(f"CREATE DATABASE IF NOT EXISTS {src}")
     pm, im = ",".join(["%s"] * len(prefixes)), ",".join(["%s"] * len(pis))
@@ -219,7 +219,7 @@ def usage(w, prefix: str) -> dict:
 
 
 def test_carried_usage_shown_in_rule_library(w, api, sql):
-    """7.2 带过来的前缀（号没带）：规则库前缀详情照常显示测试库里各 PI 占的流水、枚数、PI 最大号，规则的开始 SN /
+    """3.5 带过来的前缀（号没带）：规则库前缀详情照常显示测试库里各 PI 占的流水、枚数、PI 最大号，规则的开始 SN /
     当前最大 SN 是测试库的号（不是「从 1 起」的示例）；正式库再出的号合并进来，carried_qty 只算测试库的。
     第二 SN 前缀同样。没有历史用量的前缀不受影响（对照：carried_qty 为 0）。"""
     org, pi, bill = mk(w, ("M1", 5))

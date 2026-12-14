@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 上线迁移：把测试库的账户（运维手册 7.1）、规则（运维手册 7.2）带到正式库。在【数据库服务器】执行：
+# 上线迁移：把测试库的账户（运维手册 3.4）、规则（运维手册 3.5）带到正式库。在【数据库服务器】执行：
 #
-#   sudo bash go_live.sh accounts check                    # 7.1 第 2 步：只检查，不改库
-#   sudo bash go_live.sh accounts run --same-secret 1      # 7.1 第 3、4 步：检查 → 同步 → 核对
-#   sudo bash go_live.sh accounts verify                   # 7.1 第 4 步：只核对
-#   sudo bash go_live.sh rules check                       # 7.2 第 2 步
-#   sudo bash go_live.sh rules run                         # 7.2 第 3、4 步
-#   sudo bash go_live.sh rules verify                      # 7.2 第 4 步（正式库出号前再执行一次）
+#   sudo bash go_live.sh accounts check                    # 3.4.2 第 2 步：只检查，不改库
+#   sudo bash go_live.sh accounts run --same-secret 1      # 3.4.2 第 3、4 步：检查 → 同步 → 核对
+#   sudo bash go_live.sh accounts verify                   # 3.4.2 第 4 步：只核对
+#   sudo bash go_live.sh rules check                       # 3.5.3 第 2 步
+#   sudo bash go_live.sh rules run                         # 3.5.3 第 3、4 步
+#   sudo bash go_live.sh rules verify                      # 3.5.3 第 4 步（正式库出号前再执行一次）
 #
 # 参数：
 #   --src <库名>          测试库，默认 sn_test
@@ -58,9 +58,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 case $ASPECT in
-  accounts) SECTION=7.1 TITLE="账户与 MES 对接配置（运维手册 7.1）" ;;
-  rules) SECTION=7.2 TITLE="规则、前缀水位与历史用量（运维手册 7.2，不带号）" ;;
-  *) fail_usage "方面只能是 accounts（账户，7.1）或 rules（规则，7.2）" ;;
+  accounts) STEPS=3.4.2 CODES=3.4.3 TITLE="账户与 MES 对接配置（运维手册 3.4）" ;;
+  rules) STEPS=3.5.3 CODES=3.5.4 TITLE="规则、前缀水位与历史用量（运维手册 3.5，不带号）" ;;
+  *) fail_usage "方面只能是 accounts（账户，3.4）或 rules（规则，3.5）" ;;
 esac
 case $ACTION in
   check | run | verify) ;;
@@ -113,7 +113,7 @@ do_check() {
   echo "== 检查（手册第 2 步）"
   if ! run_checks "${ASPECT}_check.sql"; then
     echo
-    echo "检查没通过，不要执行 run。按运维手册 $SECTION 的「编号处理」表处理。"
+    echo "检查没通过，不要执行 run。按运维手册 $CODES「检查项处理」表处理。"
     return 1
   fi
 }
@@ -126,7 +126,7 @@ do_verify() {
   echo "== 正式库现状"
   show_report || ok=1
   if [[ $ok -ne 0 ]]; then
-    echo "核对有需处理的项，按运维手册 $SECTION 的「编号处理」表处理。"
+    echo "核对有需处理的项，按运维手册 $CODES「检查项处理」表处理。"
   fi
   return $ok
 }
@@ -164,5 +164,5 @@ echo
 case $ACTION in
   check) do_check && echo && echo "检查通过，可以执行 run。" ;;
   verify) do_verify && echo && echo "核对通过。" ;;
-  run) do_run && echo && echo "完成。按运维手册第 5 步在页面核对。" ;;
+  run) do_run && echo && echo "完成。按运维手册 $STEPS 第 5 步在页面核对。" ;;
 esac

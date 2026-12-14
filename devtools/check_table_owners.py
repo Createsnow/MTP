@@ -62,9 +62,9 @@ TABLE_OWNER: dict[str, str] = {
             "sn_bill_rule2",
             "sn_pi_dual",
             "sn_prefix_counter",
-            # 前缀历史水位（V2，2026-12-14）：应用只读，只由运维手册 7.2 的 SQL 写入
+            # 前缀历史水位（V2，2026-12-14）：应用只读，只由运维手册 3.5 的 SQL 写入
             "sn_prefix_floor",
-            # 前缀历史用量（V2，2026-12-14）：应用只读（规则库前缀详情显示），只由运维手册 7.2 的 SQL 写入
+            # 前缀历史用量（V2，2026-12-14）：应用只读（规则库前缀详情显示），只由运维手册 3.5 的 SQL 写入
             "sn_prefix_floor_usage",
             "sn_prefix_role",
             "sn_line_count",
