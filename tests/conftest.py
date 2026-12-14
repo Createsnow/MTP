@@ -751,6 +751,7 @@ _SN_TABLES = (
     "sn_prefix_role",
     "sn_prefix_counter",
     "sn_prefix_floor",
+    "sn_prefix_floor_usage",
     "sn_rule_version",
     "sn_rule",
     "sn_bill_ledger",

@@ -8,7 +8,10 @@
 
 from __future__ import annotations
 
-from conftest import m, ok, uid
+import re
+from pathlib import Path
+
+from conftest import DB, m, ok, uid
 
 from app.modules.sn.services import rules
 
@@ -170,3 +173,100 @@ def test_second_sn_prefix_floor(w, api, sql):
     assert [(x["prefix"], x["new_last"]) for x in pv["prefix_rollback2"]] == [(b, 70)]
     ok(w.delete(pi, bills=[bill]))
     assert (counter(sql, a), counter(sql, b)) == (40, 70)
+
+
+# ---------------------------------------------------------------------- 前缀历史用量（V2，规则库显示）
+
+MANUAL = Path(__file__).resolve().parents[1] / "docs" / "运维手册.md"
+
+
+def manual_3d() -> str:
+    """运维手册 7.2 第 3d 步的 SQL（照手册原文执行，手册改了这里跟着测）。"""
+    text = MANUAL.read_text(encoding="utf-8")
+    got = re.search(r"^INSERT INTO sn_prod\.sn_prefix_floor_usage\b.*?;$", text, re.S | re.M)
+    assert got, "运维手册 7.2 缺少第 3d 步"
+    return got.group(0)
+
+
+def carry_usage(sql, prefixes: list[str], pis: list[str]) -> None:
+    """模拟 7.2：把本库这几个前缀的号当成「测试库」，按手册 3d 的 SQL 写前缀历史用量，再把号、PI 流水从本库拿掉
+    （7.2 不带号、不带 sn_pi_counter），按前缀最大号写水位。"""
+    src = f"{DB}_src72"
+    sql.exec(f"CREATE DATABASE IF NOT EXISTS {src}")
+    pm, im = ",".join(["%s"] * len(prefixes)), ",".join(["%s"] * len(pis))
+    for t, cond, args in (
+        ("sn_item", f"seq_prefix IN ({pm})", prefixes),
+        ("sn_item_sub", f"seq_prefix IN ({pm})", prefixes),
+        ("sn_pi_counter", f"pi_no IN ({im})", pis),
+    ):
+        sql.exec(f"DROP TABLE IF EXISTS {src}.{t}")
+        sql.exec(f"CREATE TABLE {src}.{t} LIKE {DB}.{t}")
+        sql.exec(f"INSERT INTO {src}.{t} SELECT * FROM {DB}.{t} WHERE {cond}", *args)
+    sql.exec(manual_3d().replace("sn_test.", f"{src}.").replace("sn_prod.", f"{DB}."))
+    sql.exec(f"DELETE FROM sn_item_sub WHERE seq_prefix IN ({pm})", *prefixes)
+    sql.exec(f"DELETE FROM sn_item WHERE seq_prefix IN ({pm})", *prefixes)
+    sql.exec(f"DELETE FROM sn_pi_counter WHERE pi_no IN ({im})", *pis)
+    sql.exec(
+        "INSERT INTO sn_prefix_floor(prefix, floor_seq_dec, src_db, created_by, created_at) "
+        "SELECT prefix, last_seq_dec, 'sn_test', 'test', UTC_TIMESTAMP() FROM sn_prefix_counter "
+        f"WHERE prefix IN ({pm})",
+        *prefixes,
+    )
+
+
+def usage(w, prefix: str) -> dict:
+    return ok(w.api.get(f"/api/rules/prefixes/usage?prefix={prefix}", w.admin)).body
+
+
+def test_carried_usage_shown_in_rule_library(w, api, sql):
+    """7.2 带过来的前缀（号没带）：规则库前缀详情照常显示测试库里各 PI 占的流水、枚数、PI 最大号，规则的开始 SN /
+    当前最大 SN 是测试库的号（不是「从 1 起」的示例）；正式库再出的号合并进来，carried_qty 只算测试库的。
+    第二 SN 前缀同样。没有历史用量的前缀不受影响（对照：carried_qty 为 0）。"""
+    org, pi, bill = mk(w, ("M1", 5))
+    ok(w.api.post("/api/generate/dual", m(pi_no=pi, dual=True), w.admin))
+    a, b = P(), P()
+    ok(w.select(pi, [(bill, 1)], custom=custom(a)))
+    ok(
+        w.api.post(
+            "/api/rules/line-select", m(pi_no=pi, lines=[m(bill_no=bill, seq=1)], custom=custom(b), slot=2), w.admin
+        )
+    )
+    w.generate(pi)
+    before = usage(w, a)
+    carry_usage(sql, [a, b], [pi])
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE seq_prefix = %s", a) == 0
+    got = usage(w, a)
+    # 与带过来之前（测试库）看到的一样，只多了 carried_qty
+    assert got["pis"] == [{**x, "carried_qty": 5} for x in before["pis"]]
+    assert (got["pis"][0]["min_text"], got["pis"][0]["max_text"], got["pis"][0]["qty"]) == ("0001", "0005", 5)
+    assert got["pis"][0]["top_seq"] == 5 and got["rule_sns"] == before["rule_sns"]
+    assert got["rule_sns"][0]["start_sn"] == f"{a}0001" and not got["rule_sns"][0]["start_sample"]
+    second = usage(w, b)
+    assert second["role"] == 2
+    assert [(x["pi_no"], x["min_seq"], x["max_seq"], x["qty"], x["carried_qty"]) for x in second["pis"]] == [
+        (pi, 1, 5, 5, 5)
+    ]
+    assert second["rule_sns"][0]["start_sn"] == f"{b}0001" and second["rule_sns"][0]["max_sn"] == f"{b}0005"
+
+    # 正式库同规则另一张 PI 接着出号：接在水位之后；当前最大 SN 是正式库的号，开始 SN 仍是测试库的第一枚
+    rid = sql.scalar("SELECT id FROM sn_rule WHERE prefix = %s", a)
+    _, p2, b2 = mk(w, ("M1", 2), org=org)
+    ok(w.select(p2, [(b2, 1)], rule_id=rid))
+    w.generate(p2)
+    got = usage(w, a)
+    rows = {x["pi_no"]: x for x in got["pis"]}
+    assert (rows[pi]["qty"], rows[pi]["carried_qty"]) == (5, 5)
+    assert (rows[p2]["min_seq"], rows[p2]["max_seq"], rows[p2]["qty"], rows[p2]["carried_qty"]) == (6, 7, 2, 0)
+    assert (got["rule_sns"][0]["start_sn"], got["rule_sns"][0]["max_sn"]) == (f"{a}0001", f"{a}0007")
+
+    # 3d 可重复执行（按测试库重写，不翻倍）
+    src = f"{DB}_src72"
+    sql.exec(manual_3d().replace("sn_test.", f"{src}.").replace("sn_prod.", f"{DB}."))
+    assert sql.scalar("SELECT SUM(qty) FROM sn_prefix_floor_usage WHERE prefix IN (%s, %s)", a, b) == 10
+
+    # 对照：正式库自己的前缀没有历史用量，与原来相同
+    _, p3, b3 = mk(w, ("M1", 2))
+    c = P()
+    ok(w.select(p3, [(b3, 1)], custom=custom(c)))
+    w.generate(p3)
+    assert [(x["qty"], x["carried_qty"]) for x in usage(w, c)["pis"]] == [(2, 0)]

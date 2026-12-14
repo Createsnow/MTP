@@ -1907,7 +1907,9 @@ def _group_key(v: dict) -> str:
 
 def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> dict:
     """前缀详情：用这个前缀的各 PI 占的流水（号池里流水归属该 PI、挂在这个前缀的版本上的号：最小、最大流水与枚数，
-    含已转出的）、PI 自己生成的最大号与前缀最大号。前缀须有授权范围内能看到的规则。"""
+    含已转出的）、PI 自己生成的最大号与前缀最大号。前缀须有授权范围内能看到的规则。
+    正式库从测试库带过来的前缀（运维手册 7.2，号没带）：测试库里的用量（sn_prefix_floor_usage，V2）并进来一起算，
+    carried_qty 为其中测试库的枚数（页面标「含测试环境」）；没有记录的前缀与原来相同（carried_qty 为 0）。"""
     prefix = util.trim(prefix_in)
     vsql, args = _visible_sql(facs)
     # 自增前缀（前缀层文本）：组内是各 PI 的号段（ABC0、ABC1…），按 inc_head 取
@@ -1953,9 +1955,28 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
             row["pi_no"]: int(row["last_seq_dec"] or 0)
             for row in db.all(f"SELECT pi_no, last_seq_dec FROM sn_pi_counter WHERE pi_no IN ({m})", *pis)
         }
+        carried = {
+            row["pi_no"]: row
+            for row in db.all(
+                "SELECT pi_no, MIN(min_seq_dec) lo, MAX(max_seq_dec) hi, SUM(qty) n, MAX(pi_top_seq) top "
+                f"FROM sn_prefix_floor_usage WHERE slot = %s AND pi_no IN ({m}) "
+                f"AND rule_version_id IN ({marks(len(vids))}) GROUP BY pi_no",
+                role,
+                *pis,
+                *vids,
+            )
+        }
         for p in pis:
             u = used.get(p)
             lo, hi, n = (int(u["lo"]), int(u["hi"]), int(u["n"])) if u else (0, 0, 0)
+            # 测试库带过来的用量（号不在本库号池）：与本库的号合在一起算范围、枚数
+            h = carried.get(p)
+            cn = 0 if h is None else int(h["n"] or 0)
+            if cn:
+                lo = int(h["lo"]) if n == 0 else min(lo, int(h["lo"]))
+                hi = max(hi, int(h["hi"]))
+                n += cn
+            top = max(tops.get(p, 0), 0 if h is None else int(h["top"] or 0))
             mine = next((v for v in every if v["claimed_pi"] == p), None)
             out.append(
                 {
@@ -1971,13 +1992,15 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
                     "max_text": _seq_text_of(hi, spec),
                     # 最小到最大流水之间有没有号的流水（删号、跳号、别的 PI 占用）
                     "has_gap": n > 0 and hi - lo + 1 > n,
-                    "top_seq": tops.get(p, 0),
+                    "top_seq": top,
+                    # 其中测试库带过来的枚数（运维手册 7.2：号在测试库，本库号池没有）
+                    "carried_qty": cn,
                 }
             )
         out.sort(key=lambda x: (x["min_seq"] == 0, x["min_seq"], x["pi_no"]))
     return {
         # 各规则在这个前缀下的开始 SN、当前最大 SN（见 _rule_sn_range）
-        "rule_sns": _rule_sn_range(every, items, "sn2" if role == SLOT2 else "sn"),
+        "rule_sns": _rule_sn_range(every, items, "sn2" if role == SLOT2 else "sn", role),
         "prefix": prefix,
         "base": spec.base,
         "seq_len": spec.seq_len,
@@ -1992,23 +2015,38 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
     }
 
 
-def _rule_sn_range(every: list[dict], items: str, col: str) -> list[dict]:
+def _rule_sn_range(every: list[dict], items: str, col: str, role: int = SLOT1) -> list[dict]:
     """前缀详情里各规则的开始 SN、当前最大 SN：号池里挂在这条规则（这个前缀上的各版本）上的号，流水最小、最大的
     那两枚。还没有号时 max_sn 为空，start_sn 为按规则在这个前缀上最新的版本从流水 1 起的示例号（米数、单位用示例值），
-    start_sample 为 True。只查当前这一个前缀（按前缀 + 流水的索引）。"""
+    start_sample 为 True。只查当前这一个前缀（按前缀 + 流水的索引）。
+    从测试库带过来的前缀（运维手册 7.2）：测试库里的号（sn_prefix_floor_usage，V2）一起比，开始 SN 是测试库的第一枚。"""
     by_rule: dict[int, list[dict]] = {}
     for v in every:
         by_rule.setdefault(v["rule_id"], []).append(v)
     got: dict[int, list] = {}
+    # 测试库带过来的号（不在本库号池，运维手册 7.2）：最小、最大流水的 SN 文本记在 sn_prefix_floor_usage 里
+    carried: dict[tuple[str, int], str] = {}
     prefixes = sorted({v["prefix"] for v in every})
     if prefixes:
+        vids = [v["id"] for v in every]
         rows = db.all(
             f"SELECT rule_version_id vid, seq_prefix, MIN(seq_dec) lo, MAX(seq_dec) hi FROM {items} "
             f"WHERE seq_prefix IN ({marks(len(prefixes))}) AND rule_version_id IN ({marks(len(every))}) "
             "GROUP BY rule_version_id, seq_prefix",
             *prefixes,
-            *[v["id"] for v in every],
+            *vids,
         )
+        for h in db.all(
+            "SELECT rule_version_id vid, prefix, min_seq_dec, min_sn, max_seq_dec, max_sn FROM sn_prefix_floor_usage "
+            f"WHERE slot = %s AND prefix IN ({marks(len(prefixes))}) AND rule_version_id IN ({marks(len(every))}) "
+            "AND qty > 0",
+            role,
+            *prefixes,
+            *vids,
+        ):
+            carried[(h["prefix"], int(h["min_seq_dec"]))] = h["min_sn"]
+            carried[(h["prefix"], int(h["max_seq_dec"]))] = h["max_sn"]
+            rows.append({"vid": h["vid"], "seq_prefix": h["prefix"], "lo": h["min_seq_dec"], "hi": h["max_seq_dec"]})
         rid_of = {v["id"]: v["rule_id"] for v in every}
         for r in rows:
             cur = got.setdefault(rid_of[r["vid"]], [None, None])
@@ -2016,8 +2054,8 @@ def _rule_sn_range(every: list[dict], items: str, col: str) -> list[dict]:
                 cur[0] = (r["seq_prefix"], int(r["lo"]))
             if cur[1] is None or r["hi"] > cur[1][1]:
                 cur[1] = (r["seq_prefix"], int(r["hi"]))
-    keys = sorted({k for lo_hi in got.values() for k in lo_hi})
-    sns: dict[tuple[str, int], str] = {}
+    keys = sorted({k for lo_hi in got.values() for k in lo_hi if k not in carried})
+    sns: dict[tuple[str, int], str] = {k: v for k, v in carried.items() if v}
     if keys:
         cond = " OR ".join(["(seq_prefix = %s AND seq_dec = %s)"] * len(keys))
         for r in db.all(

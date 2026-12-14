@@ -1477,6 +1477,8 @@
     "usageQty": "Số lượng",
     "usageGap": "có khoảng trống",
     "usageTop": "Số lớn nhất của PI",
+    "usageCarried": "gồm {n} từ môi trường thử",
+    "usageCarriedTip": "Lượng dùng mang từ môi trường thử khi đưa vào vận hành (sổ tay vận hành 7.2): các SN này nằm ở môi trường thử và MES, không có trong kho SN của hệ thống này; chỉ hiển thị ở đây, không phân bổ, xóa hay tra cứu được. SN mới tạo nối tiếp sau số lớn nhất của tiền tố, không bao giờ trùng với chúng.",
     "format": "Định dạng",
     "sampleOf": "Số mẫu",
     "code": "Mã quy tắc",

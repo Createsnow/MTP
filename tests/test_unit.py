@@ -424,8 +424,9 @@ def test_locale_json_matches_sources(tmp_path, capsys):
 #: 表结构变化一律新增 V{n}__说明.sql（增量：加表、加字段、加索引，旧数据见运维手册 10.3），发布后登记到这里。
 RELEASED_MIGRATIONS = {
     "V1__init.sql": 1939426580,
-    # 前缀历史水位（2026-12-14）：正式库只从测试库带规则、不带号时防重（运维手册 7.2）
-    "V2__prefix_floor.sql": 819729882,
+    # 前缀历史水位 + 前缀历史用量（2026-12-14）：正式库只从测试库带规则、不带号时防重，规则库显示测试库的用量
+    # （运维手册 7.2）
+    "V2__prefix_floor.sql": 1492095834,
 }
 
 
@@ -435,9 +436,9 @@ def test_released_migrations_frozen():
     assert list(ours)[: len(RELEASED_MIGRATIONS)] == list(RELEASED_MIGRATIONS), list(ours)
     for script, checksum in RELEASED_MIGRATIONS.items():
         assert ours[script].checksum() == checksum, f"{script} 已发布，不能再改：表结构变化新增 V{{n}} 脚本"
-    # V2 只新建一张空表，不改 V1 的表、不动已有数据（在用的测试库升级时自动执行，不用重建）
+    # V2 只新建两张空表，不改 V1 的表、不动已有数据（在用的测试库升级时自动执行，不用重建）
     v2 = ours["V2__prefix_floor.sql"].statements()
-    assert len(v2) == 1 and v2[0].startswith("CREATE TABLE sn_prefix_floor "), v2
+    assert [x.split(" (")[0] for x in v2] == ["CREATE TABLE sn_prefix_floor", "CREATE TABLE sn_prefix_floor_usage"], v2
 
 
 def test_migration_flyway_checksum():
@@ -486,9 +487,9 @@ def test_migration_flyway_checksum():
         "rpt_register_release",
     ):
         assert f"CREATE TABLE {table}" in text, table
-    # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：V1 的 51 张 + V2 的 1 张
+    # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：V1 的 51 张 + V2 的 2 张
     tables = schema_tables()
-    assert len(tables) == len(set(tables)) == 52, tables
+    assert len(tables) == len(set(tables)) == 53, tables
     for table in tables:
         assert create_statement(table).startswith(f"CREATE TABLE {table} "), table
     assert "ADDED_TABLES" not in ours["V1__init.sql"].text() and "补建" not in ours["V1__init.sql"].text()

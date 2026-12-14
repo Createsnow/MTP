@@ -162,7 +162,15 @@
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="t('rules.usageQty')" width="100" align="right"><template #default="{ row }"><span class="num">{{ Number(row.qty).toLocaleString() }}</span></template></el-table-column>
+            <!-- 枚数：含上线时从测试环境带过来的（carried_qty，运维手册 7.2；号不在本系统号池），标出并悬停说明 -->
+            <el-table-column :label="t('rules.usageQty')" min-width="100" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ Number(row.qty).toLocaleString() }}</span>
+                <el-tooltip v-if="row.carried_qty" placement="top" :content="t('rules.usageCarriedTip')">
+                  <el-tag size="small" type="info" effect="plain" class="ml">{{ t("rules.usageCarried", { n: Number(row.carried_qty).toLocaleString() }) }}</el-tag>
+                </el-tooltip>
+              </template>
+            </el-table-column>
             <el-table-column :label="t('rules.usageTop')" width="120" align="right"><template #default="{ row }"><span class="num">{{ row.top_seq ? Number(row.top_seq).toLocaleString() : "—" }}</span></template></el-table-column>
           </el-table>
         </template>
