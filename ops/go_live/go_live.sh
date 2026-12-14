@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 上线迁移：把测试库的账户（运维手册 7.1）、规则（运维手册 7.2）带到正式库。在【库机】执行：
+# 上线迁移：把测试库的账户（运维手册 7.1）、规则（运维手册 7.2）带到正式库。在【数据库服务】执行：
 #
 #   sudo bash go_live.sh accounts check                    # 7.1 第 2 步：只检查，不改库
-#   sudo bash go_live.sh accounts run --same-secret 1      # 7.1 第 3、4 步：检查 → 确认备份 → 同步 → 核对
+#   sudo bash go_live.sh accounts run --same-secret 1      # 7.1 第 3、4 步：检查 → 同步 → 核对
 #   sudo bash go_live.sh accounts verify                   # 7.1 第 4 步：只核对
 #   sudo bash go_live.sh rules check                       # 7.2 第 2 步
 #   sudo bash go_live.sh rules run                         # 7.2 第 3、4 步
@@ -11,11 +11,10 @@
 # 参数：
 #   --src <库名>          测试库，默认 sn_test
 #   --dst <库名>          正式库，默认 sn_prod
-#   --backup <文件>       正式库的备份文件，默认 /backup/dump/<正式库>_before_copy_<accounts|rules>.sql
 #   --same-secret 1|0     accounts run 必填：正式、测试环境 .env 的 SN_SECRET 相同填 1，不同填 0
 #   --yes                 run 时不再询问确认
 #
-# 备份不在脚本里做（手册第 1 步手工 mysqldump）；run 开始前检查备份文件存在、是 24 小时内对正式库做的完整备份。
+# 脚本不做、也不检查备份：备份是手册里单独的一步，执行 run 之前手工做。
 # SQL 在同目录的 sql/ 下（__SRC__ / __DST__ 换成库名）；同步在一个事务里，出错整体回滚。
 # 连接 MySQL 默认用 sudo 下的 mysql（本机 root）；GO_LIVE_MYSQL 可换成别的命令（只用于测试）。
 #
@@ -25,10 +24,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SQL_DIR="$HERE/sql"
 MYSQL_CMD="${GO_LIVE_MYSQL:-mysql}"
-BACKUP_MAX_AGE=$((24 * 3600))
 
 usage() {
-  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 0
 }
 
@@ -46,14 +44,12 @@ shift 2
 
 SRC=sn_test
 DST=sn_prod
-BACKUP=""
 SAME=""
 YES=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --src) [[ $# -ge 2 ]] || fail_usage "--src 后面要写库名"; SRC=$2; shift 2 ;;
     --dst) [[ $# -ge 2 ]] || fail_usage "--dst 后面要写库名"; DST=$2; shift 2 ;;
-    --backup) [[ $# -ge 2 ]] || fail_usage "--backup 后面要写文件"; BACKUP=$2; shift 2 ;;
     --same-secret) [[ $# -ge 2 ]] || fail_usage "--same-secret 后面要写 1 或 0"; SAME=$2; shift 2 ;;
     --yes) YES=1; shift ;;
     -h | --help) usage ;;
@@ -77,7 +73,6 @@ done
 if [[ $ASPECT == accounts && $ACTION == run ]]; then
   [[ $SAME == 0 || $SAME == 1 ]] || fail_usage "accounts run 要写 --same-secret 1（两边 SN_SECRET 相同）或 --same-secret 0（不同）"
 fi
-[[ -n $BACKUP ]] || BACKUP="/backup/dump/${DST}_before_copy_${ASPECT}.sql"
 
 ERR=$(mktemp)
 trap 'rm -f "$ERR"' EXIT
@@ -141,34 +136,8 @@ do_verify() {
   return $ok
 }
 
-check_backup() {
-  echo "== 正式库备份（手册第 1 步，手工 mysqldump）"
-  if [[ ! -s $BACKUP ]]; then
-    echo "  ✗ 没有备份文件 $BACKUP：先按手册第 1 步备份正式库（或用 --backup 指定备份文件）"
-    return 1
-  fi
-  local now mtime
-  now=$(date +%s)
-  mtime=$(stat -c %Y "$BACKUP")
-  if ((now - mtime > BACKUP_MAX_AGE)); then
-    echo "  ✗ 备份文件 $BACKUP 是 $(date -d "@$mtime" '+%F %T') 的，超过 24 小时：重新备份"
-    return 1
-  fi
-  if ! head -c 4096 "$BACKUP" | grep -qE "Database: ${DST}[[:space:]]*$"; then
-    echo "  ✗ 备份文件 $BACKUP 不是正式库 $DST 的 mysqldump 备份"
-    return 1
-  fi
-  if ! tail -c 512 "$BACKUP" | grep -q "Dump completed"; then
-    echo "  ✗ 备份文件 $BACKUP 不完整（没有 Dump completed）：重新备份"
-    return 1
-  fi
-  echo "  ✓ $BACKUP（$(date -d "@$mtime" '+%F %T')，$(du -h "$BACKUP" | cut -f1)）"
-}
-
 do_run() {
   do_check || return 1
-  echo
-  check_backup || return 1
   echo
   echo "将同步：$TITLE"
   echo "  测试库 $SRC → 正式库 $DST"

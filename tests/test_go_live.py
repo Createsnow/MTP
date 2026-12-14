@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -26,10 +25,10 @@ SRC, DST = f"{DB}_golive_src", f"{DB}_golive_dst"
 pytestmark = pytest.mark.skipif(shutil.which("mysql") is None, reason="需要 mysql 命令行客户端")
 
 
-def go(*args: str, backup: Path | None = None) -> subprocess.CompletedProcess:
+def go(*args: str) -> subprocess.CompletedProcess:
     h, p = _host_port()
     env = {**os.environ, "GO_LIVE_MYSQL": f"mysql -h {h} -P {p} -u {USER}", "MYSQL_PWD": PASSWORD}
-    extra = ["--src", SRC, "--dst", DST] + (["--backup", str(backup)] if backup else [])
+    extra = ["--src", SRC, "--dst", DST]
     return subprocess.run(
         ["bash", str(SCRIPT), *args, *extra], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
     )
@@ -60,16 +59,6 @@ def one(conn, s: str, *args):
         cur.execute(s, args or None)
         row = cur.fetchone()
         return None if row is None else next(iter(row.values()))
-
-
-def backup_file(tmp_path: Path, db: str = DST, age: int = 0) -> Path:
-    """模拟手册第 1 步的 mysqldump 备份（脚本只看文件头的库名、结尾的 Dump completed 与时间）。"""
-    f = tmp_path / f"{db}_backup.sql"
-    f.write_text(f"-- MySQL dump\n-- Host: 127.0.0.1    Database: {db}\n-- ----\n\n-- Dump completed on 2026-12-14\n")
-    if age:
-        t = time.time() - age
-        os.utime(f, (t, t))
-    return f
 
 
 @pytest.fixture
@@ -139,8 +128,9 @@ def dbs(w, sql):
     c.close()
 
 
-def test_go_live_accounts_then_rules(dbs, tmp_path):
-    """按手册顺序：账户（7.1）check → run → 规则（7.2）check → run；每步的检查、备份确认、核对都由脚本判断。"""
+def test_go_live_accounts_then_rules(dbs):
+    """按手册顺序：账户（7.1）check → run → 规则（7.2）check → run；每步的检查、核对都由脚本判断。
+    脚本不管备份（手册里单独一步）：没有备份参数，run 不看备份文件。"""
     c = raw_conn(None)
     users = f"SELECT COUNT(*) FROM {DST}.sn_user"
 
@@ -149,15 +139,9 @@ def test_go_live_accounts_then_rules(dbs, tmp_path):
     assert r.returncode == 0 and "检查通过" in r.stdout, r.stdout + r.stderr
     r = go("accounts", "run", "--yes")
     assert r.returncode == 2 and "--same-secret" in r.stderr, "accounts run 必须写明 SN_SECRET 是否相同"
-    r = go("accounts", "run", "--same-secret", "1", "--yes", backup=tmp_path / "none.sql")
-    assert r.returncode == 1 and "没有备份文件" in r.stdout and one(c, users) == 1, r.stdout
-    r = go("accounts", "run", "--same-secret", "1", "--yes", backup=backup_file(tmp_path, age=2 * 86400))
-    assert r.returncode == 1 and "超过 24 小时" in r.stdout and one(c, users) == 1, r.stdout
-    r = go("accounts", "run", "--same-secret", "1", "--yes", backup=backup_file(tmp_path, db=SRC))
-    assert r.returncode == 1 and "不是正式库" in r.stdout and one(c, users) == 1, r.stdout
-    r = go("accounts", "run", "--same-secret", "1", backup=backup_file(tmp_path))
+    r = go("accounts", "run", "--same-secret", "1")
     assert r.returncode == 1 and "没有执行" in r.stdout and one(c, users) == 1, "没输入 yes 不执行"
-    r = go("accounts", "run", "--same-secret", "1", "--yes", backup=backup_file(tmp_path))
+    r = go("accounts", "run", "--same-secret", "1", "--yes")
     assert r.returncode == 0 and "完成" in r.stdout, r.stdout + r.stderr
     assert one(c, users) == 3
     assert (
@@ -176,26 +160,26 @@ def test_go_live_accounts_then_rules(dbs, tmp_path):
     ), "MES 配置带过去，「对接 MES」关闭"
     assert one(c, f"SELECT val FROM {DST}.sn_seq WHERE name = 'PS-20261214'") == 7
     # 可重复执行：再跑一次不重复、不报错
-    r = go("accounts", "run", "--same-secret", "1", "--yes", backup=backup_file(tmp_path))
+    r = go("accounts", "run", "--same-secret", "1", "--yes")
     assert r.returncode == 0 and one(c, users) == 3, r.stdout
 
     # ---- 7.2 规则
     rules = f"SELECT COUNT(*) FROM {DST}.sn_rule"
     # 测试库还有连接（后端没停）：不执行
     busy = raw_conn(SRC)
-    r = go("rules", "run", "--yes", backup=backup_file(tmp_path))
+    r = go("rules", "run", "--yes")
     busy.close()
     assert r.returncode == 1 and "[2c]" in r.stdout and one(c, rules) == 0, r.stdout
     # 中途出错整体回滚：同步到 3b 时源库少了 sn_item_sub
     with c.cursor() as cur:
         cur.execute(f"RENAME TABLE {SRC}.sn_item_sub TO {SRC}.sn_item_sub_x")
-    r = go("rules", "run", "--yes", backup=backup_file(tmp_path))
+    r = go("rules", "run", "--yes")
     with c.cursor() as cur:
         cur.execute(f"RENAME TABLE {SRC}.sn_item_sub_x TO {SRC}.sn_item_sub")
     assert r.returncode == 1 and "事务已回滚" in r.stdout and one(c, rules) == 0, r.stdout
     r = go("rules", "check")
     assert r.returncode == 0, r.stdout + r.stderr
-    r = go("rules", "run", "--yes", backup=backup_file(tmp_path))
+    r = go("rules", "run", "--yes")
     assert r.returncode == 0 and "完成" in r.stdout, r.stdout + r.stderr
     assert "✗" not in r.stdout, r.stdout
     p1, p2, pi = dbs["p1"], dbs["p2"], dbs["pi"]
@@ -220,7 +204,7 @@ def test_go_live_accounts_then_rules(dbs, tmp_path):
     r = go("rules", "verify")
     assert r.returncode == 1 and "[4b]" in r.stdout and p1 in r.stdout, r.stdout
     # 已同步过：再 run 被 2b 拦下，不改库
-    r = go("rules", "run", "--yes", backup=backup_file(tmp_path))
+    r = go("rules", "run", "--yes")
     assert r.returncode == 1 and "[2b]" in r.stdout, r.stdout
     c.close()
 
