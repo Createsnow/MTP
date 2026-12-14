@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 上线迁移：把测试库的账户（运维手册 7.1）、规则（运维手册 7.2）带到正式库。在【数据库服务】执行：
+# 上线迁移：把测试库的账户（运维手册 7.1）、规则（运维手册 7.2）带到正式库。在【数据库服务器】执行：
 #
 #   sudo bash go_live.sh accounts check                    # 7.1 第 2 步：只检查，不改库
 #   sudo bash go_live.sh accounts run --same-secret 1      # 7.1 第 3、4 步：检查 → 同步 → 核对
