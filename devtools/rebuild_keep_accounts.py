@@ -1,4 +1,4 @@
-"""保留账户相关表、按 V1 重建其他表（测试阶段 V1__init.sql 改过表结构，又不想重建账户时用；运维手册 8.2）。
+"""保留账户相关表与登记表、按 V1 重建其他表（测试阶段 V1__init.sql 改过表结构，又不想重建账户时用；运维手册 8.2）。
 
 「按 V1」= 按全部建表脚本（V1__init.sql 及之后只建表的增量脚本，如 V2__prefix_floor.sql，2026-12-14）：
 库须已执行到当前全部脚本（用当前版本启动一次服务即自动执行），重建后各脚本的校验和都改成当前的。
@@ -7,20 +7,21 @@
 保留（不删不改）：sn_user、sn_user_factory（账户与授权组织）、sn_factory（生产组织与 MES 对接配置）、
 sn_k3_config（金蝶连接）、flyway_schema_history（迁移记录）。保留的表先逐张与 V1 比对结构（字段、索引），
 有一张不一致就不执行、列出差异。sn_seq 里批次号的当天序号（PS- / PL- / XO- 开头的行）重建后写回，
-避免同一天再建批与 MES 已收过的批次号重复。其余 sn_ 表（含旧版本留下的）全部删除，按 V1 的顺序重建（空表），
-最后把 flyway_schema_history 里 V1 的校验和改成当前脚本的，启动时不再报 migration_checksum_mismatch。
-报表管理的 rpt_ 表（登记表）与其他业务表一样重建为空表：重建前在登记表页「导出」，重建后「导入」导出的文件
-（创建人、创建时间变为导入人与导入时间）。
+避免同一天再建批与 MES 已收过的批次号重复。
 
---only-report（运维手册 8.2.1，2026-12-08）：V1 只改了报表管理的 rpt_ 表时用。所有 sn_ 表（号池、批次、规则、订单快照、
-MES 推送等）原样保留、不删不改（先逐张与 V1 比对，有一张不一致就不执行，改用 8.2）；只重建 rpt_ 表，
-重建时把原表的数据按同名字段搬到新表（id、创建人 / 时间等原样，新增的字段为默认值），最后改 V1 校验和。
-不用和 MES 方约定换前缀、清数据。
+登记表（报表管理的 rpt_ 表：登记行、新增列、提交记录、改动明细、发布版本；2026-12-14 起保留）：按 V1 重建，
+原表的数据按同名字段搬到新表（id、创建 / 修改人与时间、版本原样，新增的字段为默认值），自增值不回退
+（删掉的行、列的 id 不会被新行占用，后退、恢复时按原 id 写回不冲突）；V1 已没有的 rpt_ 旧表删除。
+登记表先搬，搬完才删其他表。重建后不要再「导入」重建前导出的登记表文件（导入是追加，会重复）。
+
+其余 sn_ 表（含旧版本留下的）全部删除，按 V1 的顺序重建（空表），最后把 flyway_schema_history 里各脚本的
+校验和改成当前脚本的，启动时不再报 migration_checksum_mismatch。
+
+原来的 --only-report（运维手册 8.2.1：sn_ 表全部保留、只重建 rpt_ 表）2026-12-14 起去掉：登记表由本工具保留；
+已发布的建表脚本不再修改，不会再有「V1 只改了 rpt_ 表」的情况。写 --only-report 时什么也不做、不连库。
 
     uv run python -m devtools.rebuild_keep_accounts          # 只检查，列出会做什么（不改库）
     uv run python -m devtools.rebuild_keep_accounts --yes    # 检查通过后执行
-    uv run python -m devtools.rebuild_keep_accounts --only-report        # 只重建 rpt_ 表：只检查
-    uv run python -m devtools.rebuild_keep_accounts --only-report --yes  # 只重建 rpt_ 表：执行
 
 读仓库根 .env 的 DB_*（与启动服务相同）。只用于 sn_dev / sn_test（其他库名加 --allow-db <库名>，库名含 prod 一律拒绝）；
 执行前先停服务、备份整库：库里还有其他连接时不执行。
@@ -47,13 +48,14 @@ ALLOWED_DB = ("sn_dev", "sn_test")
 #: 本系统的表名前缀：sn_ 为 SN 中台各表，rpt_ 为报表管理（登记表，2026-12-08）；只删、重建这些前缀的表
 PREFIXES = ("sn_", "rpt_")
 PROBE = "tmp_rebuild_chk_"
-#: --only-report 搬数据时原表改成的临时名
+#: 登记表搬数据时原表改成的临时名（中途失败时原数据留在这里）
 OLD = "tmp_rebuild_old_"
-#: --only-report 只重建这个前缀的表
+#: 登记表（报表管理）的表名前缀：按 V1 重建并把数据搬过去（2026-12-14 起保留）
 REPORT_PREFIX = "rpt_"
 
 _CREATE = re.compile(r"^CREATE TABLE (\w+) ", re.S)
 _INSERT = re.compile(r"^INSERT INTO (\w+)", re.S)
+_AUTO_INCREMENT = re.compile(r"\bAUTO_INCREMENT=(\d+)")
 
 _COLS = (
     "SELECT column_name AS name, ordinal_position AS pos, column_type AS type, is_nullable AS nullable, "
@@ -88,22 +90,18 @@ class Plan:
     #: 各建表脚本的当前校验和：版本 → 校验和（V1、V2…）
     checksums: dict[str, int] = field(default_factory=dict)
     rows: dict[str, int] = field(default_factory=dict)
-    #: True = --only-report：sn_ 表全部保留，只重建 rpt_ 表并搬数据
-    only_report: bool = False
+    #: 上次搬登记表中途失败留下的原表（tmp_rebuild_old_<表>，原数据在里面）
+    leftover: list[str] = field(default_factory=list)
 
     @property
     def drop(self) -> list[str]:
-        if self.only_report:
-            return [t for t in self.existing if t.startswith(REPORT_PREFIX)]
         return [t for t in self.existing if t not in self.keep]
 
     @property
     def carry(self) -> list[str]:
-        """--only-report：重建时搬数据的表（库里有、V1 也有的 rpt_ 表）。"""
-        if not self.only_report:
-            return []
+        """登记表：重建时搬数据的表（库里有、V1 也有的 rpt_ 表）。"""
         v1 = {t for t, _ in self.creates}
-        return [t for t in self.drop if t in v1]
+        return [t for t in self.drop if t.startswith(REPORT_PREFIX) and t in v1]
 
     @property
     def create(self) -> list[str]:
@@ -175,16 +173,8 @@ def diff_table(c, table: str, create_sql: str) -> list[str]:
     return out
 
 
-def report_keep() -> tuple[str, ...]:
-    """--only-report 保留的表：V1 里全部 sn_ 表。"""
-    creates, _, _ = v1()
-    return tuple(t for t, _ in creates if not t.startswith(REPORT_PREFIX))
-
-
-def inspect(c, keep: tuple[str, ...] = KEEP, only_report: bool = False) -> Plan:
-    """只读检查（只建、删比对用的临时表），返回执行计划。only_report：保留全部 sn_ 表，只重建 rpt_ 表。"""
-    if only_report:
-        keep = report_keep()
+def inspect(c, keep: tuple[str, ...] = KEEP) -> Plan:
+    """只读检查（只建、删比对用的临时表），返回执行计划。"""
     creates, inserts, checksums = v1()
     v1_tables = {t for t, _ in creates}
     bad = [t for t in keep if t not in v1_tables]
@@ -204,7 +194,7 @@ def inspect(c, keep: tuple[str, ...] = KEEP, only_report: bool = False) -> Plan:
         tuple(x.replace("_", "\\_") + "%" for x in PREFIXES),
     )
     existing = [r["t"] for r in c.fetchall()]
-    p = Plan(database, list(keep), creates, inserts, existing, checksums=checksums, only_report=only_report)
+    p = Plan(database, list(keep), creates, inserts, existing, checksums=checksums)
     sql = dict(creates)
     for t in keep:
         if t in existing:
@@ -214,9 +204,11 @@ def inspect(c, keep: tuple[str, ...] = KEEP, only_report: bool = False) -> Plan:
     for t in existing:
         c.execute(f"SELECT COUNT(*) AS n FROM `{t}`")
         p.rows[t] = c.fetchone()["n"]
-    if "sn_seq" in existing and not only_report:
+    if "sn_seq" in existing:
         c.execute("SELECT name, val FROM sn_seq WHERE name REGEXP %s ORDER BY name", (SEQ_KEEP,))
         p.seq_rows = list(c.fetchall())
+    c.execute("SHOW TABLES LIKE %s", (OLD.replace("_", "\\_") + "%",))
+    p.leftover = sorted(next(iter(r.values())) for r in c.fetchall())
     c.execute("SHOW TABLES LIKE %s", (HISTORY,))
     if c.fetchone():
         c.execute(f"SELECT installed_rank, version, type, checksum, success FROM {HISTORY} ORDER BY installed_rank")
@@ -229,19 +221,20 @@ def problems(p: Plan) -> list[str]:
     missing = [t for t in REQUIRED_KEEP if t not in p.existing]
     if missing:
         out.append(f"库里没有账户表 {', '.join(missing)}：没有账户可保留，按运维手册 8.1 删除整库、重建并授权")
+    if p.leftover:
+        fix = " ".join(
+            f"DROP TABLE IF EXISTS `{t[len(OLD) :]}`; RENAME TABLE `{t}` TO `{t[len(OLD) :]}`;" for t in p.leftover
+        )
+        out.append(
+            f"库里有上次搬登记表中途失败留下的 {', '.join(p.leftover)}（原数据在里面）：先人工恢复（{fix}）"
+            "或从备份恢复，再运行本工具"
+        )
     history = _history_problems(p)
     if history:
         # 迁移记录不对（库还没执行到当前脚本等）：先处理它，表结构等库到了当前脚本再比
         return out + history
-    if p.only_report:
-        gone = [t for t in p.keep if t not in p.existing and t not in REQUIRED_KEEP]
-        if gone:
-            out.append(
-                f"库里缺 V1 的表 {', '.join(gone)}：V1 改的不只是 rpt_ 表，不能用 --only-report，按运维手册 8.2 重建"
-            )
     for t, d in p.diffs.items():
-        hint = "（V1 改的不只是 rpt_ 表，不能用 --only-report，按运维手册 8.2 重建）" if p.only_report else ""
-        out.append(f"{t} 与 V1 结构不一致{hint}：" + "；".join(d))
+        out.append(f"{t} 与 V1 结构不一致：" + "；".join(d))
     return out
 
 
@@ -268,32 +261,19 @@ def _key(version: str) -> tuple[int, ...]:
 
 
 def report(p: Plan) -> None:
-    if p.only_report:
-        same = [t for t in p.keep if t in p.existing and t not in p.diffs]
-        print(f"保留全部 sn_ 表（{len(same)}/{len(p.keep)} 张与 V1 一致，原样不动）+ {HISTORY}")
-        for t in p.keep:
-            if t in p.diffs or t not in p.existing:
-                print(f"  {t:<24} {'库里没有' if t not in p.existing else '结构与 V1 不一致'}")
-        print(f"重建并搬数据（rpt_ 表）{len(p.carry)} 张：")
-        for t in p.carry:
-            print(f"  {t:<24} {p.rows.get(t, 0):>8} 行")
-        for t in p.obsolete:
-            print(f"  {t:<24} {p.rows.get(t, 0):>8} 行  V1 已没有：删除")
-        new = [t for t in p.create if t not in p.existing]
-        if new:
-            print(f"库里没有、按 V1 新建：{', '.join(new)}")
-        _report_history(p)
-        return
     print(f"保留（{len(p.keep)} 张 + {HISTORY}）：")
     for t in p.keep:
         if t not in p.existing:
             print(f"  {t:<24} 库里没有，按 V1 新建")
         else:
             print(f"  {t:<24} {p.rows.get(t, 0):>8} 行  结构{'与 V1 一致' if t not in p.diffs else '与 V1 不一致'}")
-    print(f"删除后按 V1 重建（空表）{len(p.drop) - len(p.obsolete)} 张：")
-    for t in p.drop:
-        if t not in p.obsolete:
-            print(f"  {t:<24} {p.rows.get(t, 0):>8} 行")
+    print(f"登记表：按 V1 重建、原数据搬到新表 {len(p.carry)} 张：")
+    for t in p.carry:
+        print(f"  {t:<24} {p.rows.get(t, 0):>8} 行")
+    rebuilt = [t for t in p.drop if t not in p.obsolete and t not in p.carry]
+    print(f"删除后按 V1 重建（空表）{len(rebuilt)} 张：")
+    for t in rebuilt:
+        print(f"  {t:<24} {p.rows.get(t, 0):>8} 行")
     if p.obsolete:
         print(f"删除、不再重建（V1 已没有的旧表）{len(p.obsolete)} 张：")
         for t in p.obsolete:
@@ -326,23 +306,37 @@ def _columns(c, table: str) -> list[str]:
     return [r["name"] for r in c.fetchall()]
 
 
+def auto_increment(c, table: str) -> int | None:
+    """表的下一个自增值（SHOW CREATE TABLE 里的 AUTO_INCREMENT=；没有自增列或还没插过行时为 None）。
+    不读 information_schema.tables：那里的值有缓存，可能是旧的。"""
+    c.execute(f"SHOW CREATE TABLE `{table}`")
+    m = _AUTO_INCREMENT.search(c.fetchone()["Create Table"])
+    return int(m.group(1)) if m else None
+
+
 def carry_over(c, table: str, create_sql: str) -> int:
-    """--only-report：原表改名为 tmp_rebuild_old_<表>，按 V1 建新表，同名字段的数据搬过去，删掉原表。返回搬的行数。
-    中途失败时原表留在 tmp_rebuild_old_<表>（数据还在），修好原因后人工改回原名，或从备份恢复。"""
+    """登记表：原表改名为 tmp_rebuild_old_<表>，按 V1 建新表，同名字段的数据搬过去，自增值接着原表的
+    （删掉的行、列的 id 不会被新行占用），删掉原表。返回搬的行数。
+    中途失败时原表留在 tmp_rebuild_old_<表>（数据还在），再执行本工具会先拦下（problems）：删掉同名的新表后
+    改回原名，或从备份恢复。"""
     old = OLD + table
-    c.execute(f"DROP TABLE IF EXISTS `{old}`")
+    nxt = auto_increment(c, table)
+    # 不先删同名的 tmp_ 表：那是上次失败留下的原数据，有它时改名会报错停下
     c.execute(f"RENAME TABLE `{table}` TO `{old}`")
     c.execute(create_sql)
     have, want = _columns(c, old), _columns(c, table)
     common = [x for x in want if x in have]
     cols = ", ".join(f"`{x}`" for x in common)
     n = c.execute(f"INSERT INTO `{table}` ({cols}) SELECT {cols} FROM `{old}`")
+    if nxt:
+        c.execute(f"ALTER TABLE `{table}` AUTO_INCREMENT = {int(nxt)}")
     c.execute(f"DROP TABLE `{old}`")
     return n
 
 
 def execute(c, p: Plan) -> None:
-    """按计划删表、重建。DDL 不能回滚：中途失败时修好原因再执行一次（缺的表照常补建），或从备份恢复。"""
+    """按计划删表、重建：先搬登记表，搬完才删其他表。DDL 不能回滚：中途失败时修好原因再执行一次
+    （缺的表照常补建；搬登记表时失败的先按 problems 的提示恢复原表），或从备份恢复。"""
     sql = dict(p.creates)
     carried = set()
     for t in p.carry:
@@ -384,26 +378,31 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--keep",
         default=",".join(KEEP),
-        help=f"保留的表，逗号分隔（默认 {','.join(KEEP)}；只能从这几张里选，sn_user、sn_user_factory 必须保留）",
+        help=f"保留的表，逗号分隔（默认 {','.join(KEEP)}；只能从这几张里选，sn_user、sn_user_factory 必须保留；"
+        "登记表总会保留）",
     )
     p.add_argument("--allow-db", default="", help="库名不是 sn_dev / sn_test 时，写上当前库名才执行")
-    p.add_argument(
-        "--only-report",
-        action="store_true",
-        help="只重建报表管理的 rpt_ 表并搬数据，所有 sn_ 表原样保留（V1 只改了 rpt_ 表时用；运维手册 8.2.1）",
-    )
+    # 原运维手册 8.2.1 的开关，2026-12-14 起去掉：照旧文档写了它时直接拒绝，不会按 8.2 清空 sn_ 表
+    p.add_argument("--only-report", action="store_true", help=argparse.SUPPRESS)
     a = p.parse_args(argv)
-    keep = tuple(dict.fromkeys(t.strip() for t in a.keep.split(",") if t.strip()))
-    if a.only_report and a.keep != ",".join(KEEP):
-        print("--only-report 保留全部 sn_ 表，不能再写 --keep")
+    if a.only_report:
+        print(
+            "--only-report（原运维手册 8.2.1：sn_ 表全部保留、只重建登记表）已去掉，什么也没改。"
+            "登记表现在由 8.2 保留（数据搬到新表）；但 8.2 会清空号池、规则、订单快照等，"
+            "确认要这样做时按运维手册 8.2 执行（不加 --only-report）"
+        )
         return 2
+    keep = tuple(dict.fromkeys(t.strip() for t in a.keep.split(",") if t.strip()))
     if not set(REQUIRED_KEEP) <= set(keep):
         print("--keep 必须包含 sn_user、sn_user_factory；账户也不保留时按运维手册 8.1 删除整库、重建并授权")
         return 2
     other = [x for x in keep if x not in KEEP]
     if other:
-        # 只有两种重建方式（运维手册第 8 章）：删整库重建，或只保留账户相关表、其他表全部按 V1 重建
-        print(f"--keep 只能保留账户相关表 {', '.join(KEEP)}，不能保留 {', '.join(other)}：其他表一律按 V1 重建")
+        # 只有两种重建方式（运维手册第 8 章）：删整库重建，或保留账户相关表与登记表、其他表全部按 V1 重建
+        print(
+            f"--keep 只能保留账户相关表 {', '.join(KEEP)}，不能保留 {', '.join(other)}："
+            "登记表总会保留，其他表一律按 V1 重建"
+        )
         return 2
     db.configure(settings.db_target(), 1)
     t = db.target
@@ -415,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"库名不是 {' / '.join(ALLOWED_DB)}：确认无误后加 --allow-db {t.database}")
         return 2
     with db.connection() as conn, conn.cursor() as c:
-        plan = inspect(c, keep, a.only_report)
+        plan = inspect(c, keep)
         scripts = "、".join(f"{m.script}（校验和 {plan.checksums[m.version]}）" for m in migrations())
         print(f"建表脚本 {scripts}，{len(plan.creates)} 张表")
         report(plan)
@@ -437,17 +436,18 @@ def main(argv: list[str] | None = None) -> int:
             print("检查通过。确认已停服务、已备份整库后，加 --yes 执行")
             return 0
         execute(c, plan)
-        after = inspect(c, keep, a.only_report)
-    if a.only_report:
-        moved = "，".join(f"{t} 搬 {plan.rows.get(t, 0)} 行" for t in plan.carry) or "无"
-        print(f"已完成：sn_ 表全部保留未动；按 V1 重建 rpt_ 表 {len(plan.create)} 张（{moved}）")
-    else:
-        print(f"已完成：保留 {', '.join(keep)}；重建 {len(plan.create)} 张表；sn_seq 写回 {len(plan.seq_rows)} 行")
+        after = inspect(c, keep)
+    moved = "，".join(f"{t} {plan.rows.get(t, 0)} 行" for t in plan.carry) or "无"
+    print(
+        f"已完成：保留 {', '.join(keep)}；登记表搬到新表（{moved}）；按 V1 重建 {len(plan.create)} 张表；"
+        f"sn_seq 写回 {len(plan.seq_rows)} 行"
+    )
     missing = [t for t, _ in after.creates if t not in after.existing]
     if problems(after) or missing:
         print("复查发现问题：", problems(after), f"缺表 {missing}" if missing else "")
         return 1
     print("启动服务后日志应有 partition_added、sn_center_ready，不应有 migration_checksum_mismatch")
+    print("登记表已保留：不要再导入重建前导出的登记表文件（导入是追加，会重复）")
     return 0
 
 

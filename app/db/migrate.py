@@ -237,7 +237,7 @@ def check_tables(db: Db) -> None:
     if missing:
         raise MigrationError(
             f"数据库 {db.target.database} 缺少建表脚本里的表 {', '.join(missing)}（库是按旧版建表脚本建的）。"
-            "表结构只按完整的 V1 建，不另补建表：测试库按运维手册 8.2 保留账户相关表、"
+            "表结构只按完整的 V1 建，不另补建表：测试库按运维手册 8.2 保留账户相关表与登记表、"
             "按 V1 重建其他表（uv run python -m devtools.rebuild_keep_accounts），或按 8.1 删除整库、重建并授权"
         )
     cols = missing_columns(db)
@@ -246,6 +246,7 @@ def check_tables(db: Db) -> None:
         raise MigrationError(
             f"数据库 {db.target.database} 的表缺少建表脚本里的字段 "
             + "、".join(f"{t}.{c}" for t, c, _d, _p in cols)
-            + "（库是按旧版建表脚本建的）。表结构只按完整的 V1 建，不另补字段：测试库按运维手册 8.2 保留账户相关表、"
-            "按 V1 重建其他表（uv run python -m devtools.rebuild_keep_accounts），或按 8.1 删除整库、重建并授权"
+            + "（库是按旧版建表脚本建的）。表结构只按完整的 V1 建，不另补字段：测试库按运维手册 8.2 保留账户相关表"
+            "与登记表、按 V1 重建其他表（uv run python -m devtools.rebuild_keep_accounts），"
+            "或按 8.1 删除整库、重建并授权"
         )

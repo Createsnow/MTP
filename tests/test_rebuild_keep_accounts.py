@@ -1,7 +1,8 @@
-"""devtools/rebuild_keep_accounts：保留账户、按 V1 重建其他表。用单独的库，不碰集成测试的会话库。"""
+"""devtools/rebuild_keep_accounts：保留账户与登记表、按 V1 重建其他表。用单独的库，不碰集成测试的会话库。"""
 
 from __future__ import annotations
 
+import pymysql
 import pytest
 
 from app.db.migrate import HISTORY, HISTORY_DDL, migrations
@@ -14,6 +15,9 @@ pytestmark = pytest.mark.skipif(not mysql_available(), reason="MySQL 不可用")
 
 NOW = "2026-11-01 00:00:00"
 
+#: 登记表（报表管理）的 5 张表：8.2 保留，数据搬到按 V1 新建的表
+RPT = ["rpt_register", "rpt_register_change", "rpt_register_col", "rpt_register_commit", "rpt_register_release"]
+
 
 def _history(c) -> None:
     """迁移记录：当前全部建表脚本都已执行（V1、V2…），校验和是旧的（12345 + 版本序号），重建后应改成当前的。"""
@@ -25,8 +29,13 @@ def _history(c) -> None:
         )
 
 
+def _rows(c, table: str) -> list[tuple]:
+    c.execute(f"SELECT * FROM `{table}` ORDER BY id")
+    return [tuple(r.values()) for r in c.fetchall()]
+
+
 def _build_old_db(c) -> None:
-    """按 V1 建库后模拟「测试阶段的旧库」：业务表结构有变、有旧表、有账户和业务数据、V1 校验和是旧的。"""
+    """按 V1 建库后模拟「测试阶段的旧库」：业务表结构有变、有旧表、有账户、登记表和业务数据、V1 校验和是旧的。"""
     c.execute(f"DROP DATABASE IF EXISTS {REBUILD_DB}")
     c.execute(f"CREATE DATABASE {REBUILD_DB} CHARACTER SET utf8mb4")
     c.execute(f"USE {REBUILD_DB}")
@@ -55,6 +64,34 @@ def _build_old_db(c) -> None:
     # 业务数据与序号
     c.execute("INSERT INTO sn_seq(name, val) VALUES ('PS-110-20261101', 7), ('PL-110-20261101', 2), ('#daily', 9)")
     c.execute("UPDATE sn_sync_state SET last_message = 'old'")
+    # 登记表：3 行删掉最后一行（自增值已到 4，删掉的 id 3 后退 / 恢复时要按原 id 写回）、新增列、提交、改动、发布版本
+    c.execute(
+        "INSERT INTO rpt_register(order_text, year_no, factory_code, ext, ver, created_by, created_name, created_at, "
+        "updated_by, updated_name, updated_at) VALUES "
+        "('PO-1', 2026, '110', JSON_OBJECT('c1', '红'), 3, 'op1', '操作员', %s, 'admin', '管理员', %s), "
+        "('PO-2', NULL, NULL, NULL, 1, 'op1', '', %s, NULL, NULL, NULL), "
+        "('PO-3', NULL, NULL, NULL, 1, 'op1', '', %s, NULL, NULL, NULL)",
+        (NOW, NOW, NOW, NOW),
+    )
+    c.execute("DELETE FROM rpt_register WHERE order_text = 'PO-3'")
+    c.execute(
+        "INSERT INTO rpt_register_col(label, after_key, created_by, created_at) "
+        "VALUES ('颜色', 'order_text', 'op1', %s)",
+        (NOW,),
+    )
+    c.execute(
+        "INSERT INTO rpt_register_commit(kind, summary, row_id, n_changes, created_by, created_at) "
+        "VALUES ('ROW_DELETE', '删除 PO-3', 3, 1, 'op1', %s)",
+        (NOW,),
+    )
+    c.execute(
+        "INSERT INTO rpt_register_change(commit_id, entity, entity_id, before_json, after_json) "
+        "VALUES (1, 'row', 3, JSON_OBJECT('order_text', 'PO-3'), NULL)"
+    )
+    c.execute(
+        "INSERT INTO rpt_register_release(name, commit_id, created_by, created_at) VALUES ('基线', 1, 'admin', %s)",
+        (NOW,),
+    )
 
 
 @pytest.fixture
@@ -72,6 +109,9 @@ def test_rebuild_keeps_accounts_and_rebuilds_others(cur) -> None:
     assert "sn_item" in plan.drop and "sn_import_item" in plan.drop and "sn_batch" in plan.obsolete
     assert not set(rk.KEEP) & set(plan.drop)
     assert [r["name"] for r in plan.seq_rows] == ["PL-110-20261101", "PS-110-20261101"]
+    # 登记表 5 张都搬数据，不按空表重建
+    assert sorted(plan.carry) == RPT
+    register = {t: _rows(cur, t) for t in RPT}
 
     rk.execute(cur, plan)
 
@@ -94,7 +134,10 @@ def test_rebuild_keeps_accounts_and_rebuilds_others(cur) -> None:
     assert cur.fetchone()["n"] == 1
     cur.execute("SELECT mes_url FROM sn_factory")
     assert cur.fetchone()["mes_url"] == "http://mes/110"
-    # 批次号序号写回，其他序号清掉；订单同步状态回到初始一行
+    # 登记表一行不差（id、内容、创建 / 修改人与时间、版本），结构与 V1 一致
+    assert {t: _rows(cur, t) for t in RPT} == register
+    assert all(rk.diff_table(cur, t, sql[t]) == [] for t in RPT)
+    # 批次号序号写回，其他序号清掉；订单同步状态回到初始一行；号池等业务表清空
     cur.execute("SELECT name, val FROM sn_seq ORDER BY name")
     assert [(r["name"], r["val"]) for r in cur.fetchall()] == [("PL-110-20261101", 2), ("PS-110-20261101", 7)]
     cur.execute("SELECT id, last_message FROM sn_sync_state")
@@ -104,9 +147,12 @@ def test_rebuild_keeps_accounts_and_rebuilds_others(cur) -> None:
     assert [(r["version"], r["checksum"]) for r in cur.fetchall()] == [(m.version, m.checksum()) for m in migrations()]
     # V2 的前缀历史水位表也按建表脚本重建（空表）
     assert "sn_prefix_floor" in v1_tables and rk.diff_table(cur, "sn_prefix_floor", sql["sn_prefix_floor"]) == []
-    # 比对用的临时表不留
-    cur.execute("SHOW TABLES LIKE 'tmp\\_rebuild\\_chk\\_%'")
+    # 比对、搬数据用的临时表不留
+    cur.execute("SHOW TABLES LIKE 'tmp\\_rebuild\\_%'")
     assert cur.fetchall() == ()
+    # 自增值不回退：删掉的 id 3 不给新行（后退 / 恢复时按原 id 写回 PO-3 不冲突）
+    cur.execute("INSERT INTO rpt_register(order_text, created_by, created_at) VALUES ('PO-4', 'op1', NOW())")
+    assert cur.lastrowid == 4
 
 
 def test_refuses_when_kept_table_differs(cur) -> None:
@@ -149,16 +195,44 @@ def test_refuses_until_latest_migration_applied(cur) -> None:
     assert any("V99" in b and "库比代码新" in b for b in rk.problems(rk.inspect(cur)))
 
 
+def test_refuses_leftover_of_failed_carry(cur) -> None:
+    """上次搬登记表中途失败（原表还叫 tmp_rebuild_old_<表>，新表已建好）：不执行、给出恢复的 SQL；
+    直接执行也不会删掉留下的原数据（改名撞上它就报错停下）。"""
+    cur.execute("RENAME TABLE rpt_register TO tmp_rebuild_old_rpt_register")
+    cur.execute(dict(rk.v1()[0])["rpt_register"])
+    plan = rk.inspect(cur)
+    assert plan.leftover == ["tmp_rebuild_old_rpt_register"]
+    bad = rk.problems(plan)
+    assert any(
+        "tmp_rebuild_old_rpt_register" in b and "RENAME TABLE `tmp_rebuild_old_rpt_register` TO `rpt_register`" in b
+        for b in bad
+    ), bad
+    with pytest.raises(pymysql.MySQLError):
+        rk.execute(cur, plan)
+    cur.execute("SELECT COUNT(*) n FROM tmp_rebuild_old_rpt_register")
+    assert cur.fetchone()["n"] == 2
+    cur.execute("SELECT COUNT(*) n FROM sn_item")
+    assert cur.fetchone()["n"] == 0 and "sn_batch" in rk.inspect(cur).existing, "登记表搬不过去时其他表也没动"
+
+
 def test_keep_only_account_tables(capsys) -> None:
     """只有两种重建方式：--keep 只能从账户相关的 4 张表里选（sn_user、sn_user_factory 必须保留），
     写别的表（如订单快照）直接拒绝，不连库、不改库。"""
     assert rk.main(["--keep", "sn_user,sn_user_factory,sn_prd_mo"]) == 2
-    assert "不能保留 sn_prd_mo" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "不能保留 sn_prd_mo" in out and "登记表总会保留" in out
     assert rk.main(["--keep", "sn_factory"]) == 2
     assert "必须包含 sn_user、sn_user_factory" in capsys.readouterr().out
 
 
-# ---------------------------------------------------------------------- --only-report（只重建 rpt_ 表，2026-12-08）
+def test_only_report_removed(capsys) -> None:
+    """原 8.2.1 的 --only-report 已去掉：照旧文档写了它时直接拒绝、不连库，不会按 8.2 清空 sn_ 表。"""
+    assert rk.main(["--only-report", "--yes"]) == 2
+    out = capsys.readouterr().out
+    assert "已去掉" in out and "8.2.1" in out and "什么也没改" in out
+
+
+# ---------------------------------------------------------------------- 旧结构的登记表（2026-12-08 之前建的库）
 
 OLD_REGISTER = """CREATE TABLE rpt_register (
   id BIGINT NOT NULL AUTO_INCREMENT, order_text VARCHAR(500) NOT NULL, label_text VARCHAR(500) NOT NULL DEFAULT '',
@@ -174,8 +248,8 @@ OLD_REGISTER = """CREATE TABLE rpt_register (
 
 @pytest.fixture
 def report_cur():
-    """sn_ 表与 V1 相同且有数据；rpt_register 是加年度、新增列之前的旧结构（有数据），没有 rpt_register_col，
-    另有一张 V1 已没有的 rpt_ 旧表。"""
+    """rpt_register 是加年度、新增列之前的旧结构（有数据），没有 rpt_register_col 等，另有一张 V1 已没有的 rpt_ 旧表；
+    sn_ 表与 V1 相同且有数据。"""
     with raw_conn(None) as conn, conn.cursor() as c:
         c.execute(f"DROP DATABASE IF EXISTS {REBUILD_DB}")
         c.execute(f"CREATE DATABASE {REBUILD_DB} CHARACTER SET utf8mb4")
@@ -204,65 +278,41 @@ def report_cur():
         c.execute(f"DROP DATABASE IF EXISTS {REBUILD_DB}")
 
 
-def test_only_report_keeps_sn_tables_and_carries_register(report_cur) -> None:
+def test_carries_register_from_old_structure(report_cur) -> None:
+    """登记表是旧结构时也保留：按 V1 建新表，同名字段搬过去，新字段为空；缺的登记表按 V1 新建，V1 已没有的删除。"""
     cur = report_cur
-    plan = rk.inspect(cur, only_report=True)
+    plan = rk.inspect(cur)
     assert rk.problems(plan) == [] and plan.diffs == {}
-    assert plan.drop == ["rpt_old", "rpt_register"] and plan.carry == ["rpt_register"]
-    assert plan.obsolete == ["rpt_old"] and plan.seq_rows == []
-    assert sorted(plan.create) == [
-        "rpt_register",
-        "rpt_register_change",
-        "rpt_register_col",
-        "rpt_register_commit",
-        "rpt_register_release",
-    ]
+    assert plan.carry == ["rpt_register"] and plan.obsolete == ["rpt_old"]
+    assert [r["name"] for r in plan.seq_rows] == ["PS-110-20261101"]
+    assert {"rpt_register_change", "rpt_register_col", "rpt_register_commit", "rpt_register_release"} <= set(
+        plan.create
+    ) - set(plan.existing)
 
     rk.execute(cur, plan)
 
-    after = rk.inspect(cur, only_report=True)
+    after = rk.inspect(cur)
     assert rk.problems(after) == []
     assert sorted(after.existing) == sorted(t for t, _ in after.creates)
     sql = dict(after.creates)
     assert rk.diff_table(cur, "rpt_register", sql["rpt_register"]) == []
     # 登记表的数据原样搬过来（id、创建 / 修改人与时间、版本不变），新字段为空
     cur.execute(
-        "SELECT id, order_text, remark, ver, created_by, created_name, updated_by, year_no, ext FROM rpt_register"
+        "SELECT id, order_text, remark, ver, created_by, created_name, updated_by, year_no, factory_code, ext "
+        "FROM rpt_register ORDER BY id"
     )
     assert [tuple(r.values()) for r in cur.fetchall()] == [
-        (5, "PO-5", "刘", 3, "u1", "张三", "u2", None, None),
-        (9, "PO-9", "", 1, "u1", "", None, None, None),
+        (5, "PO-5", "刘", 3, "u1", "张三", "u2", None, None, None),
+        (9, "PO-9", "", 1, "u1", "", None, None, None, None),
     ]
     cur.execute("INSERT INTO rpt_register(order_text, created_by, created_at) VALUES ('new', 'x', NOW())")
-    assert cur.lastrowid == 10, "自增从搬过来的最大 id 之后继续"
-    # sn_ 表一行没动：序号（含非批次号的）、同步状态都还在
+    assert cur.lastrowid == 10, "自增从原表的自增值继续"
+    # 其他 sn_ 表照 8.2 重建：序号只写回批次号的，同步状态回到初始一行
     cur.execute("SELECT name, val FROM sn_seq ORDER BY name")
-    assert [(r["name"], r["val"]) for r in cur.fetchall()] == [("#daily", 9), ("PS-110-20261101", 7)]
+    assert [(r["name"], r["val"]) for r in cur.fetchall()] == [("PS-110-20261101", 7)]
     cur.execute("SELECT last_message FROM sn_sync_state")
-    assert cur.fetchone()["last_message"] == "old"
+    assert cur.fetchone()["last_message"] == ""
     cur.execute(f"SELECT version, checksum FROM {HISTORY} ORDER BY installed_rank")
     assert [(r["version"], r["checksum"]) for r in cur.fetchall()] == [(m.version, m.checksum()) for m in migrations()]
     cur.execute("SHOW TABLES LIKE 'tmp\\_rebuild\\_%'")
     assert cur.fetchall() == ()
-
-
-def test_only_report_refuses_when_sn_table_differs(report_cur) -> None:
-    report_cur.execute("ALTER TABLE sn_item ADD COLUMN old_col INT NULL")
-    plan = rk.inspect(report_cur, only_report=True)
-    bad = rk.problems(plan)
-    assert set(plan.diffs) == {"sn_item"} and any("sn_item" in b and "8.2" in b for b in bad)
-    report_cur.execute("DROP TABLE sn_prd_mo")
-    assert any("sn_prd_mo" in b for b in rk.problems(rk.inspect(report_cur, only_report=True)))
-
-
-def test_only_report_until_latest_migration_applied(report_cur) -> None:
-    """--only-report 时库还没执行 V2（没有 sn_prefix_floor）：只提示先启动一次，不误报「按 8.2 重建」。"""
-    report_cur.execute(f"DELETE FROM {HISTORY} WHERE version = '2'")
-    report_cur.execute("DROP TABLE sn_prefix_floor")
-    bad = rk.problems(rk.inspect(report_cur, only_report=True))
-    assert len(bad) == 1 and "还没执行 V2" in bad[0] and "8.2" not in bad[0], bad
-
-
-def test_only_report_rejects_keep(capsys) -> None:
-    assert rk.main(["--only-report", "--keep", "sn_user,sn_user_factory"]) == 2
-    assert "不能再写 --keep" in capsys.readouterr().out
