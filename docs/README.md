@@ -69,7 +69,7 @@
 | 新增页面词条 | `frontend/scripts/ui_messages.py`（公共）或 `frontend/scripts/ui/<页面>.py`，再运行 `gen_locales.py` |
 | 痕迹动作 | 前端 `constants.ts` 的 `AUDIT_ACTIONS` 与 `actions.*` 词条 |
 | 业务口径变化 | 需求文档（PRD）→ 业务流程说明 → 系统技术方案 |
-| 运维手册章节编号 | 代码、脚本（`ops/go_live/`、`devtools/`、`app/`）、页面词条与其他文档中引用的编号（已发布的建表脚本不能改，`V2__prefix_floor.sql` 注释里的旧编号在运维手册 5.4 注明对应） |
+| 运维手册章节编号 | 代码、脚本（`ops/go_live/`、`devtools/`、`app/`）、页面词条与其他文档中引用的编号（已发布的建表脚本不能改：`V2__prefix_floor.sql` 注释里的「运维手册 7.2」「10.3」是旧编号，即现在的 4.4、5.4） |
 
 `系统技术方案.md` 改动后重新生成 Word 版（仓库根目录）：
 
