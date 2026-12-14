@@ -58,8 +58,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 case $ASPECT in
-  accounts) TITLE="账户与 MES 对接配置（运维手册 7.1）" ;;
-  rules) TITLE="规则、前缀水位与历史用量（运维手册 7.2，不带号）" ;;
+  accounts) SECTION=7.1 TITLE="账户与 MES 对接配置（运维手册 7.1）" ;;
+  rules) SECTION=7.2 TITLE="规则、前缀水位与历史用量（运维手册 7.2，不带号）" ;;
   *) fail_usage "方面只能是 accounts（账户，7.1）或 rules（规则，7.2）" ;;
 esac
 case $ACTION in
@@ -113,12 +113,7 @@ do_check() {
   echo "== 检查（手册第 2 步）"
   if ! run_checks "${ASPECT}_check.sql"; then
     echo
-    if [[ $ASPECT == rules ]]; then
-      echo "检查没通过，不要执行 run。[2b] 正式库已有规则 / 号：已经同步过，要重新迁移时先清空正式库（运维手册 8.1）。"
-      echo "[2c] 有连接：停掉两边的后端（docker compose stop api），关掉连着的 Navicat 等。"
-    else
-      echo "检查没通过，不要执行 run。[2] 结构不同：测试库是按旧版建表脚本建的，联系开发。"
-    fi
+    echo "检查没通过，不要执行 run。按运维手册 $SECTION 的「编号处理」表处理。"
     return 1
   fi
 }
@@ -131,7 +126,7 @@ do_verify() {
   echo "== 正式库现状"
   show_report || ok=1
   if [[ $ok -ne 0 ]]; then
-    echo "核对有需处理的项，按运维手册 $([[ $ASPECT == rules ]] && echo 7.2 || echo 7.1) 第 4 步下面的说明处理。"
+    echo "核对有需处理的项，按运维手册 $SECTION 的「编号处理」表处理。"
   fi
   return $ok
 }
