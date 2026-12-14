@@ -750,6 +750,7 @@ _SN_TABLES = (
     "sn_pi_dual",
     "sn_prefix_role",
     "sn_prefix_counter",
+    "sn_prefix_floor",
     "sn_rule_version",
     "sn_rule",
     "sn_bill_ledger",

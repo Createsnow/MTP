@@ -4,7 +4,8 @@
   只删现在挂在这张 PI 下的号；号的状态不限（待分配、已分配、待推送、已推送都可删），普通操作员只能删授权组织的号。
 - 号从号池移除（完整 SN 与流水腾出，之后可以重新生成同样的号，不考虑旧号），删除前的号与挂靠存入 sn_item_deleted 备查。
 - 前缀最大号按删后现存的号退回（以前缀为准，不按 PI）：删的是前缀最后一段时，最大号退回到前缀现存号的最大流水
-  （全删光退回 0），尾部不算空号段，下次默认接着生成（可能生成与删掉的号同名的 SN）；删中间或前面的号，最大号不变，
+  （全删光退回 0；有历史水位的前缀不低于水位，见 rules.prefix_floor），尾部不算空号段，下次默认接着生成
+  （可能生成与删掉的号同名的 SN）；删中间或前面的号，最大号不变，
   删掉的号在流水里留下空号段，重新生成时可选用（见 generate 的流水来源 RANGE）。先删中间、再删到它后面时，
   相连的空号段一起变成尾部、不再列出。被删号涉及几个前缀（含转入号）逐个前缀算。
   流水归属 PI 自己生成到的最大号（sn_pi_counter.last_seq_dec，统计用）同样按该 PI 现存号的最大流水退回。
@@ -136,18 +137,22 @@ def import_scope(import_no: str, bills: list[str]) -> tuple[str, list]:
 
 def _prefix_after(where: str, args: list, prefixes: list[str]) -> list[dict]:
     """删掉范围内的号之后各前缀的最大号：只列会退回的前缀（删的是前缀最后一段）。
-    new_last = 前缀里范围外现存号的最大流水（没有为 0），next_seq 为下次默认生成的起号。"""
+    new_last = 前缀里范围外现存号的最大流水（没有为 0），不低于前缀历史水位（rules.prefix_floor：
+    水位及以下的号在测试库），next_seq 为下次默认生成的起号。"""
     out = []
     for p in sorted(x for x in prefixes if x):
         last = rules.prefix_last(p)
-        keep = int(
-            db.scalar(
-                "SELECT COALESCE(MAX(i.seq_dec), 0) FROM sn_item i "
-                f"WHERE i.seq_prefix = %s AND NOT IFNULL(({where}), FALSE)",
-                p,
-                *args,
-            )
-            or 0
+        keep = max(
+            rules.prefix_floor(p),
+            int(
+                db.scalar(
+                    "SELECT COALESCE(MAX(i.seq_dec), 0) FROM sn_item i "
+                    f"WHERE i.seq_prefix = %s AND NOT IFNULL(({where}), FALSE)",
+                    p,
+                    *args,
+                )
+                or 0
+            ),
         )
         if keep < last:
             out.append({"prefix": p, "last_seq": last, "new_last": keep, "next_seq": keep + 1})
@@ -155,18 +160,22 @@ def _prefix_after(where: str, args: list, prefixes: list[str]) -> list[dict]:
 
 
 def _prefix2_after(where: str, args: list, prefixes: list[str]) -> list[dict]:
-    """双 SN：删掉范围内的号（连同它们的第二 SN）之后各第二前缀的最大号（同 _prefix_after，只列会退回的）。"""
+    """双 SN：删掉范围内的号（连同它们的第二 SN）之后各第二前缀的最大号（同 _prefix_after，只列会退回的；
+    同样不低于前缀历史水位）。"""
     out = []
     for p in sorted(x for x in prefixes if x):
         last = rules.prefix_last(p)
-        keep = int(
-            db.scalar(
-                "SELECT COALESCE(MAX(s.seq_dec), 0) FROM sn_item_sub s JOIN sn_item i ON i.id = s.item_id "
-                f"WHERE s.seq_prefix = %s AND NOT IFNULL(({where}), FALSE)",
-                p,
-                *args,
-            )
-            or 0
+        keep = max(
+            rules.prefix_floor(p),
+            int(
+                db.scalar(
+                    "SELECT COALESCE(MAX(s.seq_dec), 0) FROM sn_item_sub s JOIN sn_item i ON i.id = s.item_id "
+                    f"WHERE s.seq_prefix = %s AND NOT IFNULL(({where}), FALSE)",
+                    p,
+                    *args,
+                )
+                or 0
+            ),
         )
         if keep < last:
             out.append({"prefix": p, "last_seq": last, "new_last": keep, "next_seq": keep + 1})
@@ -485,21 +494,26 @@ def _execute(
                 now,
                 r["seq_pi_no"],
             )
-        # 前缀最大号按删后现存的号退回（只降不升）：删的是前缀最后一段时尾部不留空号段，下次接着生成
+        # 前缀最大号按删后现存的号退回（只降不升）：删的是前缀最后一段时尾部不留空号段，下次接着生成；
+        # 不低于前缀历史水位（sn_prefix_floor：水位及以下的号在测试库，退回到它之下会重编出这些号）
         for x in s["prefix_rollback"]:
             db.exec(
-                "UPDATE sn_prefix_counter SET last_seq_dec = LEAST(last_seq_dec, "
-                "(SELECT COALESCE(MAX(seq_dec), 0) FROM sn_item WHERE seq_prefix = %s)), updated_at = %s "
+                "UPDATE sn_prefix_counter SET last_seq_dec = LEAST(last_seq_dec, GREATEST("
+                "(SELECT COALESCE(MAX(seq_dec), 0) FROM sn_item WHERE seq_prefix = %s), "
+                "COALESCE((SELECT floor_seq_dec FROM sn_prefix_floor WHERE prefix = %s), 0))), updated_at = %s "
                 "WHERE prefix = %s",
+                x["prefix"],
                 x["prefix"],
                 now,
                 x["prefix"],
             )
         for x in s["prefix_rollback2"]:
             db.exec(
-                "UPDATE sn_prefix_counter SET last_seq_dec = LEAST(last_seq_dec, "
-                "(SELECT COALESCE(MAX(seq_dec), 0) FROM sn_item_sub WHERE seq_prefix = %s)), updated_at = %s "
+                "UPDATE sn_prefix_counter SET last_seq_dec = LEAST(last_seq_dec, GREATEST("
+                "(SELECT COALESCE(MAX(seq_dec), 0) FROM sn_item_sub WHERE seq_prefix = %s), "
+                "COALESCE((SELECT floor_seq_dec FROM sn_prefix_floor WHERE prefix = %s), 0))), updated_at = %s "
                 "WHERE prefix = %s",
+                x["prefix"],
                 x["prefix"],
                 now,
                 x["prefix"],

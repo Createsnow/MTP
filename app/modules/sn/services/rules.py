@@ -993,11 +993,14 @@ def _inc_rows(head: str) -> list[dict]:
 
 
 def _live(prefix: str, memo: dict[str, bool] | None = None) -> bool:
-    """这个完整前缀（号段）上现在还有号（不论号已转到哪张 PI）。"""
+    """这个完整前缀（号段）上现在还有号（不论号已转到哪张 PI）。有历史水位的前缀（prefix_floor > 0：号在测试库、没有
+    带过来）也算有号：规则不能删、前缀不算腾空 / 废弃（格式锁定，与它互为开头的前缀照常拦下）。"""
     if memo is not None and prefix in memo:
         return memo[prefix]
-    hit = db.exists("SELECT EXISTS(SELECT 1 FROM sn_item WHERE seq_prefix = %s)", prefix) or db.exists(
-        "SELECT EXISTS(SELECT 1 FROM sn_item_sub WHERE seq_prefix = %s)", prefix
+    hit = (
+        db.exists("SELECT EXISTS(SELECT 1 FROM sn_item WHERE seq_prefix = %s)", prefix)
+        or db.exists("SELECT EXISTS(SELECT 1 FROM sn_item_sub WHERE seq_prefix = %s)", prefix)
+        or prefix_floor(prefix) > 0
     )
     if memo is not None:
         memo[prefix] = hit
@@ -2813,11 +2816,29 @@ def prefix_grow(prefix: str) -> bool:
     return True if v is None else bool(v)
 
 
-def prefix_last(prefix: str | None) -> int:
-    """前缀最大流水（生成时只增；删号删到前缀最后一段时退回到现存号的最大流水，见 deletion）；没有为 0。"""
+def prefix_floor(prefix: str | None) -> int:
+    """前缀历史水位（sn_prefix_floor，V2）：正式库上线时从测试库带来的前缀最大流水（运维手册 7.2）。水位及以下的流水
+    视为已用（号在测试库、没有带过来）：生成接在它之后、不算空号段、删号退回不低于它、前缀算「有号」（_live）。
+    没有记录为 0，与原来完全相同。"""
     if not prefix:
         return 0
-    return int(db.scalar("SELECT last_seq_dec FROM sn_prefix_counter WHERE prefix = %s", prefix) or 0)
+    return int(db.scalar("SELECT floor_seq_dec FROM sn_prefix_floor WHERE prefix = %s", prefix) or 0)
+
+
+def prefix_last(prefix: str | None) -> int:
+    """前缀最大流水（生成时只增；删号删到前缀最后一段时退回到现存号的最大流水，见 deletion）；没有为 0。
+    不低于前缀历史水位（prefix_floor）：带过来的前缀接着测试库的最大号编。"""
+    if not prefix:
+        return 0
+    return int(
+        db.scalar(
+            "SELECT GREATEST(COALESCE((SELECT last_seq_dec FROM sn_prefix_counter WHERE prefix = %s), 0), "
+            "COALESCE((SELECT floor_seq_dec FROM sn_prefix_floor WHERE prefix = %s), 0))",
+            prefix,
+            prefix,
+        )
+        or 0
+    )
 
 
 def ensure_prefix(cu: CurrentUser, prefix: str, grow: bool | None) -> None:

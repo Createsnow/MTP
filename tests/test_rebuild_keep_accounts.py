@@ -15,16 +15,25 @@ pytestmark = pytest.mark.skipif(not mysql_available(), reason="MySQL 不可用")
 NOW = "2026-11-01 00:00:00"
 
 
+def _history(c) -> None:
+    """迁移记录：当前全部建表脚本都已执行（V1、V2…），校验和是旧的（12345 + 版本序号），重建后应改成当前的。"""
+    c.execute(HISTORY_DDL)
+    for rank, m in enumerate(migrations(), 1):
+        c.execute(
+            f"INSERT INTO {HISTORY} VALUES (%s,%s,%s,'SQL',%s,%s,'appuser',NOW(),10,1)",
+            (rank, m.version, m.description, m.script, 12345 + rank),
+        )
+
+
 def _build_old_db(c) -> None:
     """按 V1 建库后模拟「测试阶段的旧库」：业务表结构有变、有旧表、有账户和业务数据、V1 校验和是旧的。"""
     c.execute(f"DROP DATABASE IF EXISTS {REBUILD_DB}")
     c.execute(f"CREATE DATABASE {REBUILD_DB} CHARACTER SET utf8mb4")
     c.execute(f"USE {REBUILD_DB}")
-    m = migrations()[0]
-    for s in m.statements():
-        c.execute(s)
-    c.execute(HISTORY_DDL)
-    c.execute(f"INSERT INTO {HISTORY} VALUES (1,'1','init','SQL','V1__init.sql',12345,'appuser',NOW(),10,1)")
+    for m in migrations():
+        for s in m.statements():
+            c.execute(s)
+    _history(c)
     # 旧结构：号池多一列、导入表少一列、旧版本留下的表
     c.execute("ALTER TABLE sn_item ADD COLUMN old_col INT NULL")
     c.execute("ALTER TABLE sn_import_item DROP COLUMN serial_text")
@@ -90,9 +99,11 @@ def test_rebuild_keeps_accounts_and_rebuilds_others(cur) -> None:
     assert [(r["name"], r["val"]) for r in cur.fetchall()] == [("PL-110-20261101", 2), ("PS-110-20261101", 7)]
     cur.execute("SELECT id, last_message FROM sn_sync_state")
     assert [(r["id"], r["last_message"]) for r in cur.fetchall()] == [(1, "")]
-    # 迁移记录：V1 校验和改成当前脚本的
-    cur.execute(f"SELECT checksum FROM {HISTORY} WHERE version = '1'")
-    assert cur.fetchone()["checksum"] == migrations()[0].checksum()
+    # 迁移记录：各建表脚本（V1、V2…）的校验和改成当前脚本的
+    cur.execute(f"SELECT version, checksum FROM {HISTORY} ORDER BY installed_rank")
+    assert [(r["version"], r["checksum"]) for r in cur.fetchall()] == [(m.version, m.checksum()) for m in migrations()]
+    # V2 的前缀历史水位表也按建表脚本重建（空表）
+    assert "sn_prefix_floor" in v1_tables and rk.diff_table(cur, "sn_prefix_floor", sql["sn_prefix_floor"]) == []
     # 比对用的临时表不留
     cur.execute("SHOW TABLES LIKE 'tmp\\_rebuild\\_chk\\_%'")
     assert cur.fetchall() == ()
@@ -126,6 +137,18 @@ def test_refuses_without_history(cur) -> None:
     assert any(HISTORY in b for b in rk.problems(rk.inspect(cur)))
 
 
+def test_refuses_until_latest_migration_applied(cur) -> None:
+    """库还没执行 V2（代码已更新、服务还没启动过）：先启动一次再重建，否则重建出的 V2 表与迁移记录对不上。
+    只给这一条（表结构等库到了当前脚本再比）。"""
+    cur.execute(f"DELETE FROM {HISTORY} WHERE version = '2'")
+    cur.execute("DROP TABLE sn_prefix_floor")
+    bad = rk.problems(rk.inspect(cur))
+    assert len(bad) == 1 and "还没执行 V2" in bad[0] and "启动一次" in bad[0], bad
+    # 库比代码新（有当前建表脚本没有的迁移）也不执行
+    cur.execute(f"INSERT INTO {HISTORY} VALUES (9,'99','future','SQL','V99__x.sql',1,'appuser',NOW(),1,1)")
+    assert any("V99" in b and "库比代码新" in b for b in rk.problems(rk.inspect(cur)))
+
+
 def test_keep_only_account_tables(capsys) -> None:
     """只有两种重建方式：--keep 只能从账户相关的 4 张表里选（sn_user、sn_user_factory 必须保留），
     写别的表（如订单快照）直接拒绝，不连库、不改库。"""
@@ -157,13 +180,13 @@ def report_cur():
         c.execute(f"DROP DATABASE IF EXISTS {REBUILD_DB}")
         c.execute(f"CREATE DATABASE {REBUILD_DB} CHARACTER SET utf8mb4")
         c.execute(f"USE {REBUILD_DB}")
-        for s in migrations()[0].statements():
-            if not s.startswith("CREATE TABLE rpt_"):
-                c.execute(s)
+        for m in migrations():
+            for s in m.statements():
+                if not s.startswith("CREATE TABLE rpt_"):
+                    c.execute(s)
         c.execute(OLD_REGISTER)
         c.execute("CREATE TABLE rpt_old (id INT PRIMARY KEY) ENGINE=InnoDB")
-        c.execute(HISTORY_DDL)
-        c.execute(f"INSERT INTO {HISTORY} VALUES (1,'1','init','SQL','V1__init.sql',12345,'appuser',NOW(),10,1)")
+        _history(c)
         c.execute(
             "INSERT INTO sn_user(emp_no, name, role, factory_code, password_hash, created_at, updated_at) "
             "VALUES ('admin', 'admin', 'admin', NULL, 'h', %s, %s)",
@@ -217,8 +240,8 @@ def test_only_report_keeps_sn_tables_and_carries_register(report_cur) -> None:
     assert [(r["name"], r["val"]) for r in cur.fetchall()] == [("#daily", 9), ("PS-110-20261101", 7)]
     cur.execute("SELECT last_message FROM sn_sync_state")
     assert cur.fetchone()["last_message"] == "old"
-    cur.execute(f"SELECT checksum FROM {HISTORY} WHERE version = '1'")
-    assert cur.fetchone()["checksum"] == migrations()[0].checksum()
+    cur.execute(f"SELECT version, checksum FROM {HISTORY} ORDER BY installed_rank")
+    assert [(r["version"], r["checksum"]) for r in cur.fetchall()] == [(m.version, m.checksum()) for m in migrations()]
     cur.execute("SHOW TABLES LIKE 'tmp\\_rebuild\\_%'")
     assert cur.fetchall() == ()
 
@@ -230,6 +253,14 @@ def test_only_report_refuses_when_sn_table_differs(report_cur) -> None:
     assert set(plan.diffs) == {"sn_item"} and any("sn_item" in b and "8.2" in b for b in bad)
     report_cur.execute("DROP TABLE sn_prd_mo")
     assert any("sn_prd_mo" in b for b in rk.problems(rk.inspect(report_cur, only_report=True)))
+
+
+def test_only_report_until_latest_migration_applied(report_cur) -> None:
+    """--only-report 时库还没执行 V2（没有 sn_prefix_floor）：只提示先启动一次，不误报「按 8.2 重建」。"""
+    report_cur.execute(f"DELETE FROM {HISTORY} WHERE version = '2'")
+    report_cur.execute("DROP TABLE sn_prefix_floor")
+    bad = rk.problems(rk.inspect(report_cur, only_report=True))
+    assert len(bad) == 1 and "还没执行 V2" in bad[0] and "8.2" not in bad[0], bad
 
 
 def test_only_report_rejects_keep(capsys) -> None:

@@ -1,5 +1,9 @@
 """保留账户相关表、按 V1 重建其他表（测试阶段 V1__init.sql 改过表结构，又不想重建账户时用；运维手册 8.2）。
 
+「按 V1」= 按全部建表脚本（V1__init.sql 及之后只建表的增量脚本，如 V2__prefix_floor.sql，2026-12-14）：
+库须已执行到当前全部脚本（用当前版本启动一次服务即自动执行），重建后各脚本的校验和都改成当前的。
+之后的脚本里有 ALTER 等建表之外的语句时本工具不执行（按运维手册 8.1 删除整库重建）。正式库一律不用本工具。
+
 保留（不删不改）：sn_user、sn_user_factory（账户与授权组织）、sn_factory（生产组织与 MES 对接配置）、
 sn_k3_config（金蝶连接）、flyway_schema_history（迁移记录）。保留的表先逐张与 V1 比对结构（字段、索引），
 有一张不一致就不执行、列出差异。sn_seq 里批次号的当天序号（PS- / PL- / XO- 开头的行）重建后写回，
@@ -81,7 +85,8 @@ class Plan:
     diffs: dict[str, list[str]] = field(default_factory=dict)
     seq_rows: list[dict] = field(default_factory=list)
     history: list[dict] = field(default_factory=list)
-    checksum: int = 0
+    #: 各建表脚本的当前校验和：版本 → 校验和（V1、V2…）
+    checksums: dict[str, int] = field(default_factory=dict)
     rows: dict[str, int] = field(default_factory=dict)
     #: True = --only-report：sn_ 表全部保留，只重建 rpt_ 表并搬数据
     only_report: bool = False
@@ -110,17 +115,22 @@ class Plan:
         return [t for t in self.drop if t not in v1]
 
 
-def v1() -> tuple[list[tuple[str, str]], list[tuple[str, str]], int]:
-    m = next(m for m in migrations() if m.version == "1")
-    creates, inserts = [], []
-    for s in m.statements():
-        if c := _CREATE.match(s):
-            creates.append((c.group(1), s))
-        elif i := _INSERT.match(s):
-            inserts.append((i.group(1), s))
-        else:
-            raise SystemExit(f"V1 里有不认识的语句：{s[:60]}")
-    return creates, inserts, m.checksum()
+def v1() -> tuple[list[tuple[str, str]], list[tuple[str, str]], dict[str, int]]:
+    """全部建表脚本（V1 及之后的增量脚本，按版本顺序）的建表语句、初始行与各脚本的校验和。
+    只认 CREATE TABLE、INSERT INTO：增量脚本里有 ALTER 等别的语句时不执行（按运维手册 8.1 删除整库重建）。"""
+    creates, inserts, checksums = [], [], {}
+    for m in migrations():
+        checksums[m.version] = m.checksum()
+        for s in m.statements():
+            if c := _CREATE.match(s):
+                creates.append((c.group(1), s))
+            elif i := _INSERT.match(s):
+                inserts.append((i.group(1), s))
+            else:
+                raise SystemExit(
+                    f"V{m.version} 里有不认识的语句：{s[:60]}（本工具只处理建表脚本，按运维手册 8.1 删除整库重建）"
+                )
+    return creates, inserts, checksums
 
 
 def _shape(c, table: str) -> tuple[list[tuple], list[tuple], tuple]:
@@ -175,7 +185,7 @@ def inspect(c, keep: tuple[str, ...] = KEEP, only_report: bool = False) -> Plan:
     """只读检查（只建、删比对用的临时表），返回执行计划。only_report：保留全部 sn_ 表，只重建 rpt_ 表。"""
     if only_report:
         keep = report_keep()
-    creates, inserts, checksum = v1()
+    creates, inserts, checksums = v1()
     v1_tables = {t for t, _ in creates}
     bad = [t for t in keep if t not in v1_tables]
     if bad:
@@ -194,7 +204,7 @@ def inspect(c, keep: tuple[str, ...] = KEEP, only_report: bool = False) -> Plan:
         tuple(x.replace("_", "\\_") + "%" for x in PREFIXES),
     )
     existing = [r["t"] for r in c.fetchall()]
-    p = Plan(database, list(keep), creates, inserts, existing, checksum=checksum, only_report=only_report)
+    p = Plan(database, list(keep), creates, inserts, existing, checksums=checksums, only_report=only_report)
     sql = dict(creates)
     for t in keep:
         if t in existing:
@@ -219,6 +229,10 @@ def problems(p: Plan) -> list[str]:
     missing = [t for t in REQUIRED_KEEP if t not in p.existing]
     if missing:
         out.append(f"库里没有账户表 {', '.join(missing)}：没有账户可保留，按运维手册 8.1 删除整库、重建并授权")
+    history = _history_problems(p)
+    if history:
+        # 迁移记录不对（库还没执行到当前脚本等）：先处理它，表结构等库到了当前脚本再比
+        return out + history
     if p.only_report:
         gone = [t for t in p.keep if t not in p.existing and t not in REQUIRED_KEEP]
         if gone:
@@ -228,13 +242,29 @@ def problems(p: Plan) -> list[str]:
     for t, d in p.diffs.items():
         hint = "（V1 改的不只是 rpt_ 表，不能用 --only-report，按运维手册 8.2 重建）" if p.only_report else ""
         out.append(f"{t} 与 V1 结构不一致{hint}：" + "；".join(d))
-    if not p.history:
-        out.append(f"库里没有 {HISTORY}（或为空）：不是本系统按 V1 建的库，按运维手册 8.1 删除整库、重建并授权")
-    elif any(not h["success"] for h in p.history):
-        out.append(f"{HISTORY} 里有失败的迁移记录，先人工处理")
-    elif any(h["version"] not in (None, "0", "1") for h in p.history):
-        out.append(f"{HISTORY} 里有 V1 之外的迁移（{[h['version'] for h in p.history]}），本工具只处理 V1")
     return out
+
+
+def _history_problems(p: Plan) -> list[str]:
+    """迁移记录的问题：没有记录、有失败的、有当前脚本没有的（库比代码新）、还没执行到当前全部脚本。"""
+    if not p.history:
+        return [f"库里没有 {HISTORY}（或为空）：不是本系统按 V1 建的库，按运维手册 8.1 删除整库、重建并授权"]
+    if any(not h["success"] for h in p.history):
+        return [f"{HISTORY} 里有失败的迁移记录，先人工处理"]
+    out = []
+    unknown = [h["version"] for h in p.history if h["version"] not in (None, "0", *p.checksums)]
+    if unknown:
+        out.append(f"{HISTORY} 里有当前建表脚本没有的迁移 V{'、V'.join(unknown)}（库比代码新），先更新代码")
+    base = max((_key(h["version"]) for h in p.history if h["type"] == "BASELINE" and h["version"]), default=())
+    done = {h["version"] for h in p.history}
+    todo = [v for v in p.checksums if v not in done and not (base and _key(v) <= base)]
+    if todo:
+        out.append(f"库里还没执行 V{'、V'.join(todo)}：先用当前版本启动一次服务（启动时自动执行），再运行本工具")
+    return out
+
+
+def _key(version: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.split(r"[._]", version))
 
 
 def report(p: Plan) -> None:
@@ -276,10 +306,11 @@ def report(p: Plan) -> None:
 
 
 def _report_history(p: Plan) -> None:
-    v1_row = next((h for h in p.history if h["version"] == "1" and h["type"] == "SQL"), None)
-    if v1_row is not None:
-        same = v1_row["checksum"] == p.checksum
-        print(f"{HISTORY}：V1 校验和 {v1_row['checksum']} → {p.checksum}{'（已一致）' if same else ''}")
+    for h in p.history:
+        want = p.checksums.get(h["version"])
+        if h["type"] == "SQL" and want is not None:
+            same = h["checksum"] == want
+            print(f"{HISTORY}：V{h['version']} 校验和 {h['checksum']} → {want}{'（已一致）' if same else ''}")
 
 
 def _seq_text(p: Plan) -> str:
@@ -335,10 +366,8 @@ def execute(c, p: Plan) -> None:
             "INSERT INTO sn_seq(name, val) VALUES (%s, %s) ON DUPLICATE KEY UPDATE val = GREATEST(val, VALUES(val))",
             [(r["name"], r["val"]) for r in p.seq_rows],
         )
-    c.execute(
-        f"UPDATE {HISTORY} SET checksum = %s WHERE version = '1' AND type = 'SQL'",
-        (p.checksum,),
-    )
+    for version, checksum in p.checksums.items():
+        c.execute(f"UPDATE {HISTORY} SET checksum = %s WHERE version = %s AND type = 'SQL'", (checksum, version))
 
 
 def other_connections(c) -> list[dict]:
@@ -387,7 +416,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     with db.connection() as conn, conn.cursor() as c:
         plan = inspect(c, keep, a.only_report)
-        print(f"建表脚本 {migrations()[0].path}（校验和 {plan.checksum}，{len(plan.creates)} 张表）")
+        scripts = "、".join(f"{m.script}（校验和 {plan.checksums[m.version]}）" for m in migrations())
+        print(f"建表脚本 {scripts}，{len(plan.creates)} 张表")
         report(plan)
         bad = problems(plan)
         if bad:

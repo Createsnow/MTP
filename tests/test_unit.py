@@ -419,11 +419,31 @@ def test_locale_json_matches_sources(tmp_path, capsys):
 # ---------------------------------------------------------------------- 建表脚本
 
 
-def test_migration_flyway_checksum():
-    """测试阶段只保留一个 V1__init.sql；校验和按 Flyway 算法固定，改了建表脚本须同步更新这里（并重建测试库）。"""
+#: 已发布（测试库在用、正式库按它建库）的迁移脚本与 Flyway 校验和：一个字节都不能再改（注释也算）。
+#: 改了的脚本不会在已建好的库上再执行（只报 migration_checksum_mismatch），正式库从此与代码对不上。
+#: 表结构变化一律新增 V{n}__说明.sql（增量：加表、加字段、加索引，旧数据见运维手册 10.3），发布后登记到这里。
+RELEASED_MIGRATIONS = {
+    "V1__init.sql": 1939426580,
+    # 前缀历史水位（2026-12-14）：正式库只从测试库带规则、不带号时防重（运维手册 7.2）
+    "V2__prefix_floor.sql": 819729882,
+}
+
+
+def test_released_migrations_frozen():
+    """已发布的迁移脚本冻结：都还在、校验和不变、按版本排在最前；之后只能在后面新增更高版本的脚本。"""
     ours = {m.script: m for m in migrations()}
-    assert list(ours) == ["V1__init.sql"]
-    assert ours["V1__init.sql"].checksum() == 1939426580
+    assert list(ours)[: len(RELEASED_MIGRATIONS)] == list(RELEASED_MIGRATIONS), list(ours)
+    for script, checksum in RELEASED_MIGRATIONS.items():
+        assert ours[script].checksum() == checksum, f"{script} 已发布，不能再改：表结构变化新增 V{{n}} 脚本"
+    # V2 只新建一张空表，不改 V1 的表、不动已有数据（在用的测试库升级时自动执行，不用重建）
+    v2 = ours["V2__prefix_floor.sql"].statements()
+    assert len(v2) == 1 and v2[0].startswith("CREATE TABLE sn_prefix_floor "), v2
+
+
+def test_migration_flyway_checksum():
+    """V1__init.sql 的内容（已冻结，见 RELEASED_MIGRATIONS）：校验和按 Flyway 算法计算。"""
+    ours = {m.script: m for m in migrations()}
+    assert ours["V1__init.sql"].checksum() == RELEASED_MIGRATIONS["V1__init.sql"]
     statements = ours["V1__init.sql"].statements()
     assert len(statements) == 52
     text = "\n".join(statements)
@@ -466,9 +486,9 @@ def test_migration_flyway_checksum():
         "rpt_register_release",
     ):
         assert f"CREATE TABLE {table}" in text, table
-    # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）
+    # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：V1 的 51 张 + V2 的 1 张
     tables = schema_tables()
-    assert len(tables) == len(set(tables)) == 51, tables
+    assert len(tables) == len(set(tables)) == 52, tables
     for table in tables:
         assert create_statement(table).startswith(f"CREATE TABLE {table} "), table
     assert "ADDED_TABLES" not in ours["V1__init.sql"].text() and "补建" not in ours["V1__init.sql"].text()
