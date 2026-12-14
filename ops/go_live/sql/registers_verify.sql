@@ -1,4 +1,4 @@
--- 运维手册 4.5.2 第 4 步：执行后核对（go_live.sh registers verify 调用，run 结束时自动执行）。
+-- 运维手册 4.5.2 第 7 步：执行后核对（go_live.sh registers verify 调用，run 结束时自动执行）。
 -- 每条查询只在有需处理的项时返回行，第一列是检查项编号。
 SET SESSION information_schema_stats_expiry = 0;
 

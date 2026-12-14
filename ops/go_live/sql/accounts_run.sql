@@ -1,4 +1,4 @@
--- 运维手册 4.3.2 第 3 步：账户与 MES 对接配置从测试库同步到正式库（go_live.sh accounts run 调用）。
+-- 运维手册 4.3.2 第 4 步：账户与 MES 对接配置从测试库同步到正式库（go_live.sh accounts run 调用）。
 -- 一个事务：中途出错整体回滚，库不改。可重复执行：正式库已有的同工号跳过、已配过 MES 的组织不覆盖。
 -- __SAME_SECRET__：正式、测试环境 .env 的 SN_SECRET 相同为 1，不同为 0（脚本参数 --same-secret）。
 SET NAMES utf8mb4;

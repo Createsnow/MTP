@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # 上线迁移：把测试库的账户（运维手册 4.3）、规则（4.4）、登记表（4.5）带到正式库。在【数据库服务器】执行：
 #
-#   sudo bash go_live.sh accounts check                    # 4.3.2 第 2 步：只检查，不改库
-#   sudo bash go_live.sh accounts run --same-secret 1      # 4.3.2 第 3、4 步：检查 → 同步 → 核对
-#   sudo bash go_live.sh accounts verify                   # 4.3.2 第 4 步：只核对
-#   sudo bash go_live.sh rules check                       # 4.4.3 第 2 步
-#   sudo bash go_live.sh rules run                         # 4.4.3 第 3、4 步
-#   sudo bash go_live.sh rules verify                      # 4.4.3 第 4 步（正式库出号前再执行一次）
-#   sudo bash go_live.sh registers check                   # 4.5.2 第 2 步
-#   sudo bash go_live.sh registers run                     # 4.5.2 第 3、4 步
-#   sudo bash go_live.sh registers verify                  # 4.5.2 第 4 步
+#   sudo bash go_live.sh accounts check                    # 4.3.2 第 3 步：只检查，不改库
+#   sudo bash go_live.sh accounts run --same-secret 1      # 4.3.2 第 4 步：检查 → 同步 → 核对
+#   sudo bash go_live.sh accounts verify                   # 4.3.2 第 5 步：只核对
+#   sudo bash go_live.sh rules check                       # 4.4.3 第 5 步
+#   sudo bash go_live.sh rules run                         # 4.4.3 第 6 步
+#   sudo bash go_live.sh rules verify                      # 4.4.3 第 7、10 步（第 10 步：正式库出号前）
+#   sudo bash go_live.sh registers check                   # 4.5.2 第 5 步
+#   sudo bash go_live.sh registers run                     # 4.5.2 第 6 步
+#   sudo bash go_live.sh registers verify                  # 4.5.2 第 7 步
 #
 # 参数：
 #   --src <库名>          测试库，默认 sn_test
@@ -61,9 +61,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 case $ASPECT in
-  accounts) STEPS=4.3.2 CODES=4.3.3 TITLE="账户与 MES 对接配置（运维手册 4.3）" ;;
-  rules) STEPS=4.4.3 CODES=4.4.4 TITLE="规则、前缀水位与历史用量（运维手册 4.4，不带号）" ;;
-  registers) STEPS=4.5.2 CODES=4.5.3 TITLE="登记表：登记行、新增列、提交记录、发布版本（运维手册 4.5）" ;;
+  accounts) STEPS=4.3.2 CODES=4.3.3 STEP_CHECK=3 STEP_RUN=4 STEP_VERIFY=5 NEXT="第 6 步在页面核对" TITLE="账户与 MES 对接配置（运维手册 4.3）" ;;
+  rules) STEPS=4.4.3 CODES=4.4.4 STEP_CHECK=5 STEP_RUN=6 STEP_VERIFY=7 NEXT="第 8 步启动正式环境、第 9 步在页面核对" TITLE="规则、前缀水位与历史用量（运维手册 4.4，不带号）" ;;
+  registers) STEPS=4.5.2 CODES=4.5.3 STEP_CHECK=5 STEP_RUN=6 STEP_VERIFY=7 NEXT="第 8 步启动正式环境、第 9 步在页面核对" TITLE="登记表：登记行、新增列、提交记录、发布版本（运维手册 4.5）" ;;
   *) fail_usage "方面只能是 accounts（账户，4.3）、rules（规则，4.4）或 registers（登记表，4.5）" ;;
 esac
 case $ACTION in
@@ -114,7 +114,7 @@ show_report() {
 }
 
 do_check() {
-  echo "== 检查（手册第 2 步）"
+  echo "== 检查（手册 $STEPS 第 $STEP_CHECK 步）"
   if ! run_checks "${ASPECT}_check.sql"; then
     echo
     echo "检查没通过，不要执行 run。按运维手册 $CODES「检查项处理」表处理。"
@@ -123,7 +123,7 @@ do_check() {
 }
 
 do_verify() {
-  echo "== 核对（手册第 4 步）"
+  echo "== 核对（手册 $STEPS 第 $STEP_VERIFY 步）"
   local ok=0
   run_checks "${ASPECT}_verify.sql" || ok=1
   echo
@@ -152,7 +152,7 @@ do_run() {
     fi
   fi
   echo
-  echo "== 同步（手册第 3 步，一个事务）"
+  echo "== 同步（手册 $STEPS 第 $STEP_RUN 步，一个事务）"
   if ! render "${ASPECT}_run.sql" | $MYSQL_CMD --default-character-set=utf8mb4 -N -B 2>"$ERR"; then
     echo "  ✗ 执行失败，事务已回滚，正式库没有改动："
     sed 's/^/    /' "$ERR"
@@ -169,5 +169,5 @@ echo
 case $ACTION in
   check) do_check && echo && echo "检查通过，可以执行 run。" ;;
   verify) do_verify && echo && echo "核对通过。" ;;
-  run) do_run && echo && echo "完成。按运维手册 $STEPS 第 5 步在页面核对。" ;;
+  run) do_run && echo && echo "完成。按运维手册 $STEPS $NEXT。" ;;
 esac

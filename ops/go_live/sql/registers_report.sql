@@ -1,4 +1,4 @@
--- 运维手册 4.5.2 第 4 步：正式库现状（go_live.sh registers verify 显示，供人工核对）。
+-- 运维手册 4.5.2 第 7 步：正式库现状（go_live.sh registers verify 显示，供人工核对）。
 SET NAMES utf8mb4;
 -- 4c. 各表行数：测试库与正式库应相同
 SELECT 'rpt_register' AS table_name, (SELECT COUNT(*) FROM __SRC__.rpt_register) AS src_rows,

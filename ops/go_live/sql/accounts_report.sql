@@ -1,4 +1,4 @@
--- 运维手册 4.3.2 第 4 步：正式库现状（go_live.sh accounts verify 显示，供人工核对）。
+-- 运维手册 4.3.2 第 5 步：正式库现状（go_live.sh accounts verify 显示，供人工核对）。
 SET NAMES utf8mb4;
 -- 4a. 正式库账户与授权组织（MES 接口账户看 mes_factory；mes_ip 是测试环境的白名单，MES 正式地址不同时在「用户」页改）
 SELECT p.emp_no, p.name, p.role, p.status, p.factory_code AS mes_factory,
