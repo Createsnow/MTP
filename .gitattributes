@@ -1,0 +1,2 @@
+# 上线迁移脚本在库机（Linux）上用 bash 执行：不论在哪拉代码，一律 LF 换行（CRLF 时 bash 报错）
+ops/go_live/** text eol=lf

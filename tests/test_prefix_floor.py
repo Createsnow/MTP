@@ -177,19 +177,19 @@ def test_second_sn_prefix_floor(w, api, sql):
 
 # ---------------------------------------------------------------------- 前缀历史用量（V2，规则库显示）
 
-MANUAL = Path(__file__).resolve().parents[1] / "docs" / "运维手册.md"
+RULES_RUN = Path(__file__).resolve().parents[1] / "ops" / "go_live" / "sql" / "rules_run.sql"
 
 
-def manual_3d() -> str:
-    """运维手册 7.2 第 3d 步的 SQL（照手册原文执行，手册改了这里跟着测）。"""
-    text = MANUAL.read_text(encoding="utf-8")
-    got = re.search(r"^INSERT INTO sn_prod\.sn_prefix_floor_usage\b.*?;$", text, re.S | re.M)
-    assert got, "运维手册 7.2 缺少第 3d 步"
-    return got.group(0)
+def manual_3d(src: str) -> str:
+    """上线迁移脚本（运维手册 7.2，ops/go_live/sql/rules_run.sql）第 3d 步的 SQL，源库换成 src、目标库换成本库。"""
+    text = RULES_RUN.read_text(encoding="utf-8")
+    got = re.search(r"^INSERT INTO __DST__\.sn_prefix_floor_usage\b.*?;$", text, re.S | re.M)
+    assert got, "rules_run.sql 缺少第 3d 步"
+    return got.group(0).replace("__SRC__", src).replace("__DST__", DB)
 
 
 def carry_usage(sql, prefixes: list[str], pis: list[str]) -> None:
-    """模拟 7.2：把本库这几个前缀的号当成「测试库」，按手册 3d 的 SQL 写前缀历史用量，再把号、PI 流水从本库拿掉
+    """模拟 7.2：把本库这几个前缀的号当成「测试库」，按 7.2 第 3d 步的 SQL 写前缀历史用量，再把号、PI 流水从本库拿掉
     （7.2 不带号、不带 sn_pi_counter），按前缀最大号写水位。"""
     src = f"{DB}_src72"
     sql.exec(f"CREATE DATABASE IF NOT EXISTS {src}")
@@ -202,7 +202,7 @@ def carry_usage(sql, prefixes: list[str], pis: list[str]) -> None:
         sql.exec(f"DROP TABLE IF EXISTS {src}.{t}")
         sql.exec(f"CREATE TABLE {src}.{t} LIKE {DB}.{t}")
         sql.exec(f"INSERT INTO {src}.{t} SELECT * FROM {DB}.{t} WHERE {cond}", *args)
-    sql.exec(manual_3d().replace("sn_test.", f"{src}.").replace("sn_prod.", f"{DB}."))
+    sql.exec(manual_3d(src))
     sql.exec(f"DELETE FROM sn_item_sub WHERE seq_prefix IN ({pm})", *prefixes)
     sql.exec(f"DELETE FROM sn_item WHERE seq_prefix IN ({pm})", *prefixes)
     sql.exec(f"DELETE FROM sn_pi_counter WHERE pi_no IN ({im})", *pis)
@@ -261,7 +261,7 @@ def test_carried_usage_shown_in_rule_library(w, api, sql):
 
     # 3d 可重复执行（按测试库重写，不翻倍）
     src = f"{DB}_src72"
-    sql.exec(manual_3d().replace("sn_test.", f"{src}.").replace("sn_prod.", f"{DB}."))
+    sql.exec(manual_3d(src))
     assert sql.scalar("SELECT SUM(qty) FROM sn_prefix_floor_usage WHERE prefix IN (%s, %s)", a, b) == 10
 
     # 对照：正式库自己的前缀没有历史用量，与原来相同
