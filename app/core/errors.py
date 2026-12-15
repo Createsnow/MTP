@@ -331,7 +331,6 @@ class ErrorCode(Enum):
     REPORT_BOX_QTY = (400, "箱数须为 1～{max} 的整数")
     REPORT_BOX_SITE = (400, "厂区「{site}」不存在，请从下拉中选择")
     REPORT_BOX_DATE = (400, "填写时间须为有效日期（yyyy-MM-dd）")
-    REPORT_BOX_OPERATOR = (400, "操作人必填，不超过 {max} 字")
     REPORT_BOX_BATCH_NOT_FOUND = (404, "这一批不存在或已作废，请刷新")
     REPORT_BOX_VOID_NOT_LAST = (409, "只能作废最新一批（第 {batch} 批），以保证本 PI 的号段连续")
 

@@ -353,7 +353,6 @@ export interface Box0832Batch {
   qty: number;
   start_no: number;
   end_no: number;
-  op_name: string;
   status: "valid" | "voided";
   created_by: string;
   created_name: string;
@@ -370,7 +369,6 @@ export interface Box0832Overview {
   sites: Box0832Site[];
   next_pi: string;
   qty_max: number;
-  op_max: number;
 }
 
 export interface Box0832Detail {

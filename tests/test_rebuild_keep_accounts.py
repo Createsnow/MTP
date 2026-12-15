@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(not mysql_available(), reason="MySQL 不可用")
 
 NOW = "2026-11-01 00:00:00"
 
-#: 登记管理的表：SN号登记 5 张 + 0832箱号登记 2 张（V3，2026-12-15），重建时都搬数据
+#: 登记管理的表：SN号登记 5 张 + 0832箱号登记 2 张（2026-12-15），重建时都搬数据
 RPT = [
     "rpt_box_batch",
     "rpt_box_pi",
@@ -109,10 +109,10 @@ def _build_old_db(c) -> None:
         (NOW,),
     )
     c.execute(
-        "INSERT INTO rpt_box_batch(pi_no, batch_no, site_code, fill_date, qty, start_no, end_no, op_name, status, "
-        "live_batch, live_start, idem_key, created_by, created_at) VALUES "
-        "('0832-2534', 1, 'X2-VN', '2026-12-02', 30, 1, 30, '谢倩', 1, 1, 1, 'k1', 'op1', %s), "
-        "('0832-2534', 2, 'X3-VN', '2026-12-04', 65, 31, 95, '谢倩', 0, NULL, NULL, 'k2', 'op1', %s)",
+        "INSERT INTO rpt_box_batch(pi_no, batch_no, site_code, fill_date, qty, start_no, end_no, status, "
+        "live_batch, live_start, idem_key, created_by, created_name, created_at) VALUES "
+        "('0832-2534', 1, 'X2-VN', '2026-12-02', 30, 1, 30, 1, 1, 1, 'k1', 'op1', '谢倩', %s), "
+        "('0832-2534', 2, 'X3-VN', '2026-12-04', 65, 31, 95, 0, NULL, NULL, 'k2', 'op1', '谢倩', %s)",
         (NOW, NOW),
     )
 

@@ -234,7 +234,6 @@
   "REPORT_BOX_QTY": "Số thùng phải là số nguyên từ 1 đến {max}",
   "REPORT_BOX_SITE": "Xưởng “{site}” không tồn tại, vui lòng chọn trong danh sách",
   "REPORT_BOX_DATE": "Thời gian điền phải là ngày hợp lệ (yyyy-MM-dd)",
-  "REPORT_BOX_OPERATOR": "Người nhập bắt buộc, tối đa {max} ký tự",
   "REPORT_BOX_BATCH_NOT_FOUND": "Lô này không tồn tại hoặc đã bị hủy, vui lòng làm mới",
   "REPORT_BOX_VOID_NOT_LAST": "Chỉ hủy được lô mới nhất (lô {batch}) để dải số của PI này liên tục"
 }

@@ -8,6 +8,7 @@
 - 作废：只能作废最新一批（保证号段连续），号段回收，下一批从它的起始箱号重新起号；作废的批次留在表里（status = 0）。
 - 结单：已结单的 PI 只读，不能追加、作废；可恢复进行中（留操作痕迹）。删除 PI：只能删没有有效批次的 PI。
 - 所有页面账户（系统管理员、管理员、普通操作员、审计员）都可查看和登记，不按授权组织过滤（与 SN号登记相同）。
+- 操作人取登录账户（批次的 created_by / created_name），页面不填。
 - 每次写都留操作痕迹（sn_audit，与写入同一事务）。与号池、MES 接口无关：不读写 SN 的表。
 """
 
@@ -29,7 +30,6 @@ PI_RE = re.compile(rf"^{CUSTOMER}-(\d{{4}})$")
 #: 新建 PI 时建议的编号：现有最大的 4 位号 + 1（还没有 PI 时从 PI_SEED + 1 起）
 PI_SEED = 2533
 QTY_MAX = 9999
-OP_MAX = 20
 IDEM_MAX = 64
 OPEN, CLOSED = 1, 0
 VALID, VOIDED = 1, 0
@@ -50,14 +50,13 @@ EXPORT_HEADERS = [
     "厂区编码",
     "厂区",
     "填写时间",
-    "操作人",
     "箱数",
     "累计箱号",
     "起始箱号",
     "结束箱号",
     "箱号范围",
     "订单状态",
-    "登记账户",
+    "操作人",
     "登记时间",
 ]
 
@@ -104,7 +103,6 @@ def _batch_json(r: dict) -> dict:
         "qty": r["qty"],
         "start_no": r["start_no"],
         "end_no": r["end_no"],
-        "op_name": r["op_name"],
         "status": "valid" if r["status"] == VALID else "voided",
         "created_by": r["created_by"],
         "created_name": r["created_name"],
@@ -145,7 +143,6 @@ def overview() -> dict:
         "sites": sites(),
         "next_pi": next_pi(rows),
         "qty_max": QTY_MAX,
-        "op_max": OP_MAX,
     }
 
 
@@ -251,13 +248,6 @@ def _fill_date(v: str | None) -> date:
     return d
 
 
-def _op_name(v: str | None) -> str:
-    s = util.trim(v)
-    if not s or len(s) > OP_MAX:
-        raise biz(ErrorCode.REPORT_BOX_OPERATOR, max=OP_MAX)
-    return s
-
-
 def _idem(v: str | None) -> str:
     s = util.trim(v)
     if not s or len(s) > IDEM_MAX or not re.fullmatch(r"[A-Za-z0-9_.:-]+", s):
@@ -282,10 +272,9 @@ def generate(cu: CurrentUser, pi_no: str, body: dict) -> dict:
     if site not in SITES:
         raise biz(ErrorCode.REPORT_BOX_SITE, site=util.cut(site, 40) or "—")
     fill = _fill_date(body.get("fill_date"))
-    op = _op_name(body.get("op_name"))
     key = _idem(body.get("idem_key"))
     try:
-        return _generate(cu, pi_no, qty, site, fill, op, key)
+        return _generate(cu, pi_no, qty, site, fill, key)
     except Exception as e:
         # 两个相同的请求同时到：后一个在唯一键上撞了，返回先到的那个生成的批次
         if is_duplicate(e):
@@ -300,7 +289,7 @@ def generate(cu: CurrentUser, pi_no: str, body: dict) -> dict:
         raise
 
 
-def _generate(cu: CurrentUser, pi_no: str, qty: int, site: str, fill: date, op: str, key: str) -> dict:
+def _generate(cu: CurrentUser, pi_no: str, qty: int, site: str, fill: date, key: str) -> dict:
     with db.tx():
         p = _pi(pi_no, lock=True)
         same = _same_batch(pi_no, key)
@@ -313,9 +302,9 @@ def _generate(cu: CurrentUser, pi_no: str, qty: int, site: str, fill: date, op: 
         start, end, no = top + 1, top + qty, n + 1
         last = valid[-1]["fill_date"] if valid else None
         new_id = db.insert(
-            "INSERT INTO rpt_box_batch(pi_no, batch_no, site_code, fill_date, qty, start_no, end_no, op_name, status, "
+            "INSERT INTO rpt_box_batch(pi_no, batch_no, site_code, fill_date, qty, start_no, end_no, status, "
             "live_batch, live_start, idem_key, created_by, created_name, created_at) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             pi_no,
             no,
             site,
@@ -323,7 +312,6 @@ def _generate(cu: CurrentUser, pi_no: str, qty: int, site: str, fill: date, op: 
             qty,
             start,
             end,
-            op,
             VALID,
             no,
             start,
@@ -343,7 +331,7 @@ def _generate(cu: CurrentUser, pi_no: str, qty: int, site: str, fill: date, op: 
             .count(qty)
             .batch(str(no))
             .request(key)
-            .info(f"{pi_no} 第 {no:02d} 批 {site_name(site)} {fill.isoformat()} {qty} 箱 {start}-{end} 操作人 {op}"),
+            .info(f"{pi_no} 第 {no:02d} 批 {site_name(site)} {fill.isoformat()} {qty} 箱 {start}-{end}"),
         )
         p = _pi(pi_no)
     earlier = last.isoformat() if last is not None and fill < last else None
@@ -384,7 +372,7 @@ def void(cu: CurrentUser, pi_no: str, batch_id: int) -> dict:
             .request(hit["idem_key"])
             .info(
                 f"{pi_no} 作废第 {hit['batch_no']:02d} 批 {site_name(hit['site_code'])} {hit['fill_date'].isoformat()} "
-                f"{hit['qty']} 箱 {hit['start_no']}-{hit['end_no']} 操作人 {hit['op_name']}"
+                f"{hit['qty']} 箱 {hit['start_no']}-{hit['end_no']}"
             ),
         )
         p = _pi(pi_no)
@@ -455,7 +443,6 @@ def _export_rows(pi_no: str | None, tz_offset_min: int) -> Iterator[list]:
             r["site_code"],
             site_name(r["site_code"]),
             r["fill_date"].isoformat(),
-            r["op_name"],
             r["qty"],
             r["end_no"],
             r["start_no"],

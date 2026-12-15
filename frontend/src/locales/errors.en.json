@@ -234,7 +234,6 @@
   "REPORT_BOX_QTY": "Cartons must be a whole number from 1 to {max}",
   "REPORT_BOX_SITE": "Site “{site}” does not exist; choose one from the list",
   "REPORT_BOX_DATE": "Entry date must be a valid date (yyyy-MM-dd)",
-  "REPORT_BOX_OPERATOR": "Operator is required, at most {max} characters",
   "REPORT_BOX_BATCH_NOT_FOUND": "This batch does not exist or has been voided; please refresh",
   "REPORT_BOX_VOID_NOT_LAST": "Only the latest batch (batch {batch}) can be voided, to keep this PI’s numbering continuous"
 }

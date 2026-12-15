@@ -249,7 +249,6 @@ E = {
 "REPORT_BOX_QTY": ("Cartons must be a whole number from 1 to {max}", "Số thùng phải là số nguyên từ 1 đến {max}"),
 "REPORT_BOX_SITE": ("Site “{site}” does not exist; choose one from the list", "Xưởng “{site}” không tồn tại, vui lòng chọn trong danh sách"),
 "REPORT_BOX_DATE": ("Entry date must be a valid date (yyyy-MM-dd)", "Thời gian điền phải là ngày hợp lệ (yyyy-MM-dd)"),
-"REPORT_BOX_OPERATOR": ("Operator is required, at most {max} characters", "Người nhập bắt buộc, tối đa {max} ký tự"),
 "REPORT_BOX_BATCH_NOT_FOUND": ("This batch does not exist or has been voided; please refresh", "Lô này không tồn tại hoặc đã bị hủy, vui lòng làm mới"),
 "REPORT_BOX_VOID_NOT_LAST": ("Only the latest batch (batch {batch}) can be voided, to keep this PI’s numbering continuous", "Chỉ hủy được lô mới nhất (lô {batch}) để dải số của PI này liên tục"),
 }

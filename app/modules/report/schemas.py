@@ -91,11 +91,10 @@ class BoxPiIn(In):
 
 
 class BoxBatchIn(In):
-    """生成下一批箱号：厂区编码、填写时间（yyyy-MM-dd）、箱数（1～9999 的整数）、操作人、幂等键（页面每次提交生成）。
-    起止箱号由系统按本 PI 当前最大箱号计算，不收。"""
+    """生成下一批箱号：厂区编码、填写时间（yyyy-MM-dd）、箱数（1～9999 的整数）、幂等键（页面每次提交生成）。
+    起止箱号由系统按本 PI 当前最大箱号计算，操作人取登录账户，都不收。"""
 
     site_code: str | None = None
     fill_date: str | None = None
     qty: str | None = None
-    op_name: str | None = None
     idem_key: str | None = None
