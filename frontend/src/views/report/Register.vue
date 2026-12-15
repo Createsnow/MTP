@@ -102,7 +102,7 @@
       <!-- 像 xlsx 一样：列宽固定、不压缩，超出时左右滑动（所有列都随表格滑动，含末尾「操作」列）；长内容换行完整显示；双击行（单元格）修改 -->
       <div class="fill-body">
         <el-table ref="tableRef" v-loading="state.loading" :data="items" size="small" height="100%" border scrollbar-always-on class="reg-table"
-          :class="{ compact: view.compact }" :empty-text="t('common.empty')" row-key="_key" :row-class-name="rowClass" @sort-change="onSort"
+          :class="{ compact: view.compact }" :empty-text="t('common.empty')" row-key="_key" :row-class-name="rowClass" :cell-class-name="editCellClass" @sort-change="onSort"
           @row-dblclick="onRowDblclick" @mousedown="onTableMouseDown" @selection-change="onSel" @header-dragend="onColResize"
           @header-contextmenu="onHeaderMenu">
           <el-table-column type="selection" width="36" align="center" :selectable="(r: Row) => !!r.id" />
@@ -685,6 +685,9 @@ async function loadCols() {
 /** 正在改的单元格：key = 行键:列键；value 为编辑中的文字 */
 const edit = reactive<{ key: string; row: Row | null; col: string; value: string }>({ key: "", row: null, col: "", value: "" });
 const isEditing = (row: Row, col: string) => edit.key === `${row._key}:${col}`;
+/** 正在改的单元格整格标记 is-editing：整个格子就是填写框（像 Excel 选中格的粗框），不再在格子里出现一个圆角小框（2026-12-15） */
+const editCellClass = ({ row, column }: { row: Row; column: { columnKey?: string } }) =>
+  column.columnKey && isEditing(row, column.columnKey) ? "is-editing" : "";
 let draftSeq = 0;
 
 function startEdit(row: Row, col: string) {
@@ -786,11 +789,12 @@ function commitAndDown(row: Row, col: string) {
   if (next) startEdit(next, col);
 }
 
-/** 点在正在改的单元格和下拉框以外：保存 */
+/** 点在正在改的单元格和下拉框以外：保存。点在这一格的空白边上（整格都是填写框）：不保存、也不让输入框失去焦点 */
 function onDocDown(e: MouseEvent) {
   if (!edit.key) return;
   const el = e.target as HTMLElement | null;
   if (el?.closest(`[data-edit="${edit.key}"]`) || el?.closest(".el-popper")) return;
+  if (el?.closest("td.is-editing")) return e.preventDefault();
   commitEdit();
 }
 
@@ -1569,8 +1573,18 @@ usePageRefresh(async () => {
 .cell-view { min-height: 24px; padding: 2px 4px; line-height: 20px; white-space: pre-wrap; word-break: break-all; cursor: default; border-radius: 2px; }
 .cell-view:hover { background: var(--el-fill-color-light); outline: 1px dashed var(--el-border-color); }
 .cell-view.saving { opacity: 0.5; cursor: progress; }
-.cell-edit { padding: 2px 0; }
-.cell-edit :deep(.el-textarea__inner) { padding: 2px 6px; line-height: 20px; word-break: break-all; }
+/* 双击修改：整个单元格就是填写框（像 Excel），格子四周一圈主色粗框；里面的输入框去掉圆角边框、底色，文字位置与平时一致（2026-12-15） */
+.reg-table :deep(.el-table__body tr > td.is-editing) { background: var(--el-bg-color) !important; }
+.reg-table :deep(td.is-editing::after) { content: ""; position: absolute; inset: 0; z-index: 1; border: 2px solid var(--el-color-primary); pointer-events: none; }
+.cell-edit { padding: 0; }
+.cell-edit :deep(.el-textarea__inner),
+.cell-edit :deep(.el-input__wrapper),
+.cell-edit :deep(.el-select__wrapper) { box-shadow: none !important; border-radius: 0; background: transparent; }
+.cell-edit :deep(.el-textarea__inner) { min-height: 24px !important; padding: 2px 4px; line-height: 20px; word-break: break-all; resize: none; }
+.cell-edit :deep(.el-input__wrapper) { padding: 0 4px; }
+.cell-edit :deep(.el-select__wrapper) { padding: 0 4px; min-height: 24px; }
+.cell-edit :deep(.el-input__inner) { height: 24px; line-height: 24px; }
+.cell-edit :deep(.el-textarea), .cell-edit :deep(.el-input), .cell-edit :deep(.el-select__wrapper) { font-size: inherit; }
 .reg-table :deep(.draft-row > td) { background: var(--el-color-warning-light-9) !important; }
 .date-cell { display: flex; width: 100%; gap: 4px; }
 .date-cell > .el-input { flex: 1; min-width: 0; }
