@@ -44,14 +44,16 @@ def regs(sql, rid: int) -> int:
 
 def test_wrong_rule_deleted_after_all_sns_deleted_then_shorter_prefix(w, api, sql):
     """PI 用规则 X3 生成后发现规则写错：号还在时不能删；号全删掉后能删（PI 登记一并解除）；之后规则库可新建与它
-    互为开头的 X 并给 PI 用。"""
+    互为开头的 X 并给 PI 用（旧规则还在时 2026-12-15 起也能建，提示重号风险）。"""
     pre = P()
     _, pi, bill = mk(w, ("M1", 2))
     rid = ok(lib_rule(api, w, pre + "3"))["rule"]["id"]
     ok(w.select(pi, [(bill, 1)], rule_id=rid))
     w.generate(pi)
     assert sns(sql, pi) == [f"{pre}30001", f"{pre}30002"]
-    assert lib_rule(api, w, pre).code == "RULE_PREFIX_OVERLAP", "旧规则还在：互为开头"
+    # 旧规则还在：互为开头 2026-12-15 起不拦，编辑时提示重号风险（号长相同：X 的 5 位流水 30000～39999 一段）
+    pv = ok(api.post("/api/rules/preview", m(prefix=pre, base=10, seq_len=5, with_length=False), w.admin))
+    assert [x["other"] for x in pv["risks"]] == [pre + "3"]
     r = api.delete(f"/api/rules/{rid}", w.admin)
     assert r.code == "RULE_IN_USE" and pre + "3" in r.body["message"], "有号不能删"
     # 规则库页面：有号不能删

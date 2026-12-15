@@ -68,20 +68,19 @@ def test_preview_expired_changed_and_rule_exhausted(w, sql):
 
 
 def test_duplicate_full_sn_rolls_back_whole_generation(w, sql):
-    """NFR-01：前缀一个是另一个的开头（P1 与 P10）不能建；万一号池里已有拼出的完整 SN（如早先的数据），
-    由号池唯一约束拦下、整次回滚、不跳号。"""
+    """NFR-01：前缀一个是另一个的开头（P1 与 P10）2026-12-15 起可以建，返回重号风险（生成时逐号查重，见
+    test_dup_skip）；不查重的批次万一号池里已有拼出的完整 SN（如早先的数据、直接改库），仍由号池唯一约束拦下、
+    整次回滚、不跳号。"""
     p = P()
     _, pi1, _ = mk(w, ("M1", 1))
     ok(w.bind_pi(pi1, w.rule(p + "1", seq_len=2, with_length=False)))
     w.generate(pi1)
-    assert (
-        w.api.post(
-            "/api/rules",
-            m(rule_code=uid("R"), rule_name="x", category_value=uid("PI"), prefix=p + "10", base=10, seq_len=1),
-            w.admin,
-        ).code
-        == "RULE_PREFIX_OVERLAP"
+    r = w.api.post(
+        "/api/rules",
+        m(rule_code=uid("R"), rule_name="x", category_value=uid("PI"), prefix=p + "10", base=10, seq_len=1),
+        w.admin,
     )
+    assert [x["other"] for x in ok(r)["risks"]] == [p + "1"]
     _, pi2, bill2 = mk(w, ("M1", 2))
     ok(w.bind_pi(pi2, w.rule(P(), seq_len=1, with_length=False)))
     pv = ok(w.preview(pi2))

@@ -94,7 +94,8 @@ export const api = {
   genPreview: (data: Q, silent = false) => post("/generate/preview", data, silent),
   /** PI 双 SN 开关：本 PI 下有号时不能改（须全部删号后才能修改） */
   genDual: (pi_no: string, dual: boolean) => post("/generate/dual", { pi_no, dual }),
-  genRun: (token: string) => post("/generate/run", { token }),
+  /** skipDups：预演有重号时确认跳过这些号继续生成（2026-12-15；没有重号时不传） */
+  genRun: (token: string, skipDups = false) => post("/generate/run", skipDups ? { token, skip_dups: true } : { token }),
   genJobs: (pi: string, limit?: number) => get("/generate/jobs", { pi, limit }),
   genProgress: (batch: string) => get(`/generate/batches/${enc(batch)}`),
   cancelGen: (batch: string) => post(`/generate/batches/${enc(batch)}/cancel`, {}),
@@ -253,6 +254,8 @@ export const urls = {
   /** 0832箱号登记导出：pi_no 为一张 PI，不传为全部 PI（2026-12-15） */
   box0832Export: (piNo?: string) => withQuery(`${base}/report/box0832/export`, { pi_no: piNo }),
   rankExport: (params: Q) => withQuery(`${base}/dashboard/rank/export`, params),
+  /** 预演的重号明细（xlsx，只对发起人有效，2026-12-15） */
+  genDupExport: (token: string) => withQuery(`${base}/generate/dups-export`, { token }),
 };
 
 export default http;

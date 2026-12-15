@@ -137,6 +137,8 @@ E = {
 "GEN_PREVIEW_REQUIRED": ("Run the preview first before generating", "Phải chạy xem trước rồi mới tạo"),
 "GEN_PREVIEW_EXPIRED": ("Preview expired, please preview again", "Bản xem trước đã hết hạn, vui lòng xem trước lại"),
 "GEN_PREVIEW_CHANGED": ("Preview conditions changed, please preview again", "Điều kiện xem trước đã thay đổi, vui lòng xem trước lại"),
+"GEN_DUP_CONFIRM_REQUIRED": ("{n} numbers in this batch duplicate existing numbers. Choose \"Skip these and generate\" in the confirm dialog, or cancel and change the rule or prefix", "Lô này có {n} số trùng với số đã có. Hãy chọn \"Bỏ qua các số này và tiếp tục tạo\" trong hộp xác nhận, hoặc hủy để đổi quy tắc / tiền tố"),
+"GEN_DUP_TOO_MANY": ("Duplicates keep appearing after skipping ({n} skipped). Please change the prefix", "Sau khi bỏ qua số trùng vẫn liên tục gặp số trùng (đã bỏ qua {n}), vui lòng đổi tiền tố"),
 "GEN_PREVIEW_STALE": ("Max SN of PI {pi} changed from {expected} to {actual}; preview is stale, please preview again", "SN lớn nhất của PI {pi} đã đổi từ {expected} thành {actual}; bản xem trước không còn hiệu lực, vui lòng xem trước lại"),
 "GEN_PREVIEW_USED": ("This preview was already used for a generation, please preview again", "Bản xem trước này đã được dùng để tạo, vui lòng xem trước lại"),
 "GEN_BUSY": ("PI {pi} is generating, please retry later", "PI {pi} đang tạo, vui lòng thử lại sau"),
@@ -208,6 +210,7 @@ E = {
 "QUERY_PI_NOT_OWNED": ("Your production org has no SNs of PI {pi}; other orgs cannot be viewed", "Tổ chức sản xuất của bạn không có SN nào của PI {pi}, không thể xem tổ chức khác"),
 "QUERY_RANGE_PI_REQUIRED": ("A PI is required when querying by serial range", "Phải chỉ định PI khi truy vấn theo khoảng tuần tự"),
 "QUERY_RANGE_INVALID": ("{value} is not a serial or full SN of PI {pi}", "{value} không phải số tuần tự hoặc SN đầy đủ của PI {pi}"),
+"QUERY_RANGE_AMBIGUOUS": ("{value} is not in the pool and parses under several prefixes of PI {pi} ({prefixes}); invalid range, enter an SN that exists in the pool", "{value} không có trong kho số và có thể hiểu theo nhiều tiền tố của PI {pi} ({prefixes}); phạm vi không hợp lệ, hãy nhập SN có trong kho số"),
 "QUERY_RANGE_REVERSED": ("Start serial {start} is greater than end serial {end}", "Tuần tự bắt đầu {start} lớn hơn tuần tự kết thúc {end}"),
 "EXPORT_TOO_LARGE": ("At most {max} rows per export; please narrow the filters", "Mỗi lần xuất tối đa {max} dòng, vui lòng thu hẹp bộ lọc"),
 # ---------- 登记管理 · SN号登记（原登记表） ----------

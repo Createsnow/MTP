@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import OperatorDep, page_of
+from app.api.deps import OperatorDep, download, page_of
 from app.modules.order.services import line_void, orders
 from app.modules.sn.services import deletion, dual, generate, workbench
 from app.schemas.common import OptInt
@@ -97,9 +97,18 @@ def gen_segment_sns(
     return generate.segment_sns(cu, pi, bill_no, seq_pi, start, end, page, size, bill_seq, seq_prefix)
 
 
-@router.post("/run", summary="凭预演令牌生成：数量不大时当场完成，否则返回 RUNNING，轮询进度")
+@router.post(
+    "/run",
+    summary="凭预演令牌生成：数量不大时当场完成，否则返回 RUNNING，轮询进度；预演有重号时须带 skip_dups = true"
+    "（跳过这些号继续生成）",
+)
 def gen_run(body: RunIn, cu: OperatorDep) -> dict:
-    return generate.generate(cu, body.token)
+    return generate.generate(cu, body.token, bool(body.skip_dups))
+
+
+@router.get("/dups-export", summary="导出预演的重号明细（xlsx）：SN、流水、第一/第二 SN、物料行、和谁重号")
+def gen_dups_export(cu: OperatorDep, token: str | None = None):
+    return download("dup_sns", generate.dup_export(cu, token))
 
 
 @router.get("/jobs", summary="生成任务（最近 N 条）")

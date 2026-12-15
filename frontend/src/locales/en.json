@@ -623,6 +623,30 @@
       "title": "SN generation board"
     }
   },
+  "dupSn": {
+    "riskTitle": "Duplicate SN risk (not blocked; each SN is checked at generation and duplicates can be skipped)",
+    "riskLine": "Prefix {prefix} and {other}: one starts with the other, so the same SN may be produced{range}; {other} {state}{pis}",
+    "riskRange": " ({short} serial {start}~{end})",
+    "riskHas": "already has SNs",
+    "riskNone": "has no SNs yet",
+    "riskPis": ", used by PI: {pis}",
+    "riskMore": " and {n} in total",
+    "riskTag": "Duplicate risk",
+    "riskTagTip": "One of this prefix and these prefixes starts with the other, so the same SN may be produced: {list}",
+    "title": "{n} SNs in this batch duplicate existing SNs ({percent}%)",
+    "hint": "Skip these SNs and continue (skipped SNs are not used; later SNs make up the quantity; first generated wins), or cancel and change the rule or prefix.",
+    "warn": "Duplicates are {percent}% of this batch, over {limit}%; consider changing the prefix",
+    "slot1": "first SN",
+    "slot2": "second SN",
+    "seg": "{slot} {range} ({qty}, bill {bill} line {line}) duplicates {who}",
+    "whoGen": "the {slot} generated for PI {pi}",
+    "whoImport": "the {slot} imported for PI {pi}",
+    "whoBatch": "the {slot} of {line} in this batch",
+    "more": "{n} segments in total; only the first {m} are listed, see the export for all",
+    "export": "Export duplicates",
+    "skipBtn": "Skip these SNs and continue ({n})",
+    "skipped": "{n} duplicate SNs skipped"
+  },
   "export": {
     "qty": "SNs",
     "snFrom": "From SN",

@@ -1044,16 +1044,19 @@ async function afterGenerated(job: any) {
   ElMessage.success(t("generate.genDone", { n: num(job.qty) }));
   // 确认时同前缀别的 PI 先生成了：号段自动顺延到新的最大号之后，提示实际号段
   if (job.shifted) ElMessage.warning({ message: t("generate.genShifted", { start: job.start_sn, end: job.end_sn }), duration: 8000 });
+  // 跳过了重号：提示跳过的枚数（明细见生成记录与审计）
+  if (job.dup?.qty) ElMessage.warning({ message: t("dupSn.skipped", { n: num(job.dup.qty) }), duration: 8000 });
   clearSelection();
   resetGen();
   await reloadCtx();
 }
 
-async function runGen() {
+/** skipDups：确认框里点「跳过这些号继续生成」（预演有重号时，2026-12-15） */
+async function runGen(skipDups = false) {
   const p = gen.preview;
   busy.value = "run";
   try {
-    const job = await api.genRun(p.token);
+    const job = await api.genRun(p.token, skipDups);
     genDlg.value = false;
     if (job.status === "RUNNING") startPoll(job);
     else await afterGenerated(job);

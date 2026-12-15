@@ -22,7 +22,8 @@
             <span class="meta" :title="ruleCodes(g)">
               <span class="sn-mono">{{ ruleCodes(g) }}</span> · {{ t("rules.usedByPis", { n: groupPis(g).length }) }}
             </span>
-            <span class="slot">{{ g.role === 2 ? t("rules.slotSecond") : t("rules.slotFirst") }}</span>
+            <span class="slot">{{ g.role === 2 ? t("rules.slotSecond") : t("rules.slotFirst") }}<el-tag v-if="g.dup_risk?.length" size="small"
+              type="danger" effect="plain" class="ml" :title="t('dupSn.riskTagTip', { list: g.dup_risk.join('、') })">{{ t("dupSn.riskTag") }}</el-tag></span>
           </div>
           <el-empty v-if="!loading && !shown.length" :image-size="72" :description="t('common.empty')" />
         </div>
@@ -42,6 +43,10 @@
                 {{ t("generate.rule.charsetTag") }}</el-tag>
               <el-tag :type="cur.used ? 'success' : 'info'" effect="light">{{ cur.used ? t("rules.used") : t("rules.unused") }}</el-tag>
               <el-tag v-if="cur.role === 2" type="warning" effect="plain">{{ t("rules.roleSecond") }}</el-tag>
+              <!-- 重号风险（2026-12-15）：与这些前缀互为开头、可能编出相同号（不拦，生成时逐号查重） -->
+              <el-tooltip v-if="cur.dup_risk?.length" placement="bottom" :content="t('dupSn.riskTagTip', { list: cur.dup_risk.join('、') })">
+                <el-tag type="danger" effect="plain">{{ t("dupSn.riskTag") }}</el-tag>
+              </el-tooltip>
               <el-tooltip v-if="cur.inc" placement="bottom" :content="t('generate.rule.incTip')">
                 <el-tag type="success" effect="plain">{{ incTagText(cur.inc) }}</el-tag>
               </el-tooltip>
@@ -252,6 +257,10 @@
             <div class="muted">{{ t("rules.maxSeq", { n: Number(sample.max_seq).toLocaleString() }) }}</div>
           </div>
           <span v-else class="err">{{ sampleError }}</span>
+          <!-- 重号风险（2026-12-15）：与别的普通前缀互为开头，不拦，生成时逐号查重 -->
+          <el-alert v-if="sampleRisks.length" type="warning" :closable="false" show-icon class="risk" :title="t('dupSn.riskTitle')">
+            <div v-for="(x, i) in sampleRisks" :key="i">{{ x }}</div>
+          </el-alert>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -280,6 +289,7 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { api } from "@/api";
+import { type DupRisk, riskLines } from "@/views/generate/dupRisk";
 import FactorySelect from "@/components/FactorySelect.vue";
 import HelpTip from "@/components/HelpTip.vue";
 import PageHead from "@/components/PageHead.vue";
@@ -307,6 +317,16 @@ const page = ref(1);
 const pageSize = 20;
 const dialog = ref(false);
 const editing = ref<any>(null);
+/** 编辑中的重号风险提示文字（2026-12-15） */
+const sampleRisks = ref<string[]>([]);
+/** 一个前缀一条规则：编辑时与规则原来的前缀互为开头的那条就是它自己（就地改前缀），不算 */
+const ownRiskOut = (risks: DupRisk[] | undefined): DupRisk[] =>
+  (risks || []).filter((x) => !editing.value || x.other !== editing.value.current?.prefix);
+/** 保存成功后另提示一次重号风险（不拦） */
+function warnRisks(risks: DupRisk[] | undefined) {
+  const rl = riskLines(risks, t);
+  if (rl.length) ElMessage.warning({ message: `${t("dupSn.riskTitle")}：${rl.join("；")}`, duration: 10000, showClose: true });
+}
 const saving = ref(false);
 const sample = ref<any>(null);
 const sampleError = ref("");
@@ -568,8 +588,10 @@ watch(() => [form.prefix, form.suffix, form.base, form.seq_len, form.charset, fo
     try {
       sample.value = await api.previewRule({ ...spec(), length: sampleLength.value, unit: sampleUnit.value });
       sampleError.value = "";
+      sampleRisks.value = riskLines(ownRiskOut(sample.value?.risks), t);
     } catch (e: any) {
       sample.value = null;
+      sampleRisks.value = [];
       sampleError.value = e?.message || "";
     }
   }, 250);
@@ -582,9 +604,11 @@ async function save() {
       // 不传 PI：规则原有的分类与 PI 不变
       const r: any = await api.updateRule(editing.value.rule.id, spec());
       ElMessage.success(t(`rules.result${r.action}`, { v: r.rule?.current?.display_version ?? r.rule?.rule?.current_version }));
+      warnRisks(r.risks);
     } else {
-      await api.createRule({ rule_code: form.rule_code, factory_code: form.factory_code || null, ...spec() });
+      const r: any = await api.createRule({ rule_code: form.rule_code, factory_code: form.factory_code || null, ...spec() });
       ElMessage.success(t("common.saved"));
+      warnRisks(r?.risks);
     }
     dialog.value = false;
     await load();
@@ -620,6 +644,7 @@ usePageRefresh(load);
 
 <style scoped>
 .ml { margin-left: 6px; }
+.risk { margin-top: 8px; width: 100%; }
 .mb { margin-bottom: 12px; }
 .hint { width: 100%; line-height: 1.5; margin-top: 2px; }
 .full { width: 100%; }

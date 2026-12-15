@@ -88,6 +88,8 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/register/batch-delete", "register_batch_delete"),
         )
     ),
+    # 生成确认框导出预演的重号明细（2026-12-15，页面内部接口，非 MES 接口）
+    ("/api/generate/dups-export", "app.modules.sn.routes.generate.gen_dups_export"),
     # 登记管理 · 0832箱号登记（2026-12-15）：只在 /api/report/box0832 下，不碰已有接口与 MES 接口
     *(
         (p, f"app.modules.report.routes.box0832.{fn}")

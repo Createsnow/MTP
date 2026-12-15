@@ -623,6 +623,30 @@
       "title": "SN 生成看板"
     }
   },
+  "dupSn": {
+    "riskTitle": "存在重号风险（不拦截，生成时逐号查重，重号可跳过）",
+    "riskLine": "前缀 {prefix} 与 {other} 一个是另一个的开头，可能编出相同的号{range}；{other} {state}{pis}",
+    "riskRange": "（{short} 流水 {start}～{end} 一段）",
+    "riskHas": "已生成过号",
+    "riskNone": "还没有号",
+    "riskPis": "，用于 PI：{pis}",
+    "riskMore": " 等 {n} 个",
+    "riskTag": "重号风险",
+    "riskTagTip": "与这些前缀一个是另一个的开头，可能编出相同的号：{list}",
+    "title": "本批有 {n} 枚号与已有号重号（占 {percent}%）",
+    "hint": "可跳过这些号继续生成（跳过的号不用，后面的号补足数量，谁先生成谁用）；或取消，回去改规则或改前缀。",
+    "warn": "重号占本批 {percent}%，超过 {limit}%，建议更换前缀",
+    "slot1": "第一 SN",
+    "slot2": "第二 SN",
+    "seg": "{slot} {range}（{qty} 枚，单据 {bill} 行 {line}）与 {who} 重号",
+    "whoGen": "PI {pi} 生成的{slot}",
+    "whoImport": "PI {pi} 导入的{slot}",
+    "whoBatch": "本批 {line} 的{slot}",
+    "more": "共 {n} 段，只列前 {m} 段，全部见导出",
+    "export": "导出重号明细",
+    "skipBtn": "跳过这些号继续生成（{n} 枚）",
+    "skipped": "已跳过 {n} 枚重号"
+  },
   "export": {
     "qty": "SN 枚数",
     "snFrom": "SN 起始号",

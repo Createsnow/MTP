@@ -89,8 +89,10 @@ def read_scope(cu: CurrentUser, factory: str | None, pi: str | None, pi_all: boo
     return Scope(cu.read_factories(factory), False)
 
 
-def _seq_of(text: str, specs: list[codec.Spec]) -> int | None:
-    """流水号（可省略左侧补位）或完整 SN → 十进制流水；按 PI 用过的规则版本逐个试。"""
+def _seq_of(text: str, specs: list[codec.Spec], pi: str = "") -> int | None:
+    """流水号（可省略左侧补位）或完整 SN → 十进制流水；按 PI 用过的规则版本逐个试。
+    完整 SN 能按本 PI 两个以上不同前缀的规则反解时（前缀互为开头，2026-12-15 起允许）不猜，报
+    QUERY_RANGE_AMBIGUOUS（号池里有这个号时按号池精确取，不走这里）。"""
     for s in specs:
         if len(text) <= s.seq_len and all(c in s.charset for c in text):
             n = codec.decode_seq(text, s)
@@ -98,6 +100,9 @@ def _seq_of(text: str, specs: list[codec.Spec]) -> int | None:
                 return n
         hit = codec.parse(text, s)
         if hit is not None:
+            both = sorted({x.prefix for x in specs if x.prefix != s.prefix and codec.parse(text, x) is not None})
+            if both:
+                raise biz(ErrorCode.QUERY_RANGE_AMBIGUOUS, value=text, pi=pi, prefixes="、".join([s.prefix, *both]))
             return hit
     return None
 
@@ -131,7 +136,7 @@ def seq_range(f: Filter) -> tuple[str, int | None, int | None, str | None] | Non
                 raise biz(ErrorCode.QUERY_RANGE_INVALID, value=v.strip(), pi=pi)
             prefixes.append(hit["seq_prefix"])
         if n is None:
-            n = _seq_of(v.strip(), specs)
+            n = _seq_of(v.strip(), specs, pi)
         if n is None:
             raise biz(ErrorCode.QUERY_RANGE_INVALID, value=v.strip(), pi=pi)
         bounds.append(n)

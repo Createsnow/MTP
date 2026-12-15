@@ -193,6 +193,11 @@ class ErrorCode(Enum):
     GEN_PREVIEW_REQUIRED = (400, "没有完成本次预演，不能生成")
     GEN_PREVIEW_EXPIRED = (400, "预演已过期，请重新预演")
     GEN_PREVIEW_CHANGED = (409, "预演条件已改变，请重新预演")
+    GEN_DUP_CONFIRM_REQUIRED = (
+        409,
+        "本批有 {n} 个号与已有的号相同，请在确认框中选择「跳过这些号继续生成」，或取消后改规则、改前缀",
+    )
+    GEN_DUP_TOO_MANY = (409, "跳过重号后仍不断遇到相同的号（已跳过 {n} 个），请更换前缀")
     GEN_PREVIEW_STALE = (409, "PI {pi} 的最大号已从 {expected} 变为 {actual}，预演失效，请重新预演")
     GEN_PREVIEW_USED = (409, "该预演已用于一次生成，请重新预演")
     GEN_BUSY = (409, "PI {pi} 正在生成，请稍后再试")
@@ -284,6 +289,10 @@ class ErrorCode(Enum):
     QUERY_PI_NOT_OWNED = (403, "本生产组织没有 PI {pi} 的号，不能查看其他生产组织")
     QUERY_RANGE_PI_REQUIRED = (400, "按流水范围查询时必须指定 PI")
     QUERY_RANGE_INVALID = (400, "{value} 不是 PI {pi} 的流水号或完整 SN")
+    QUERY_RANGE_AMBIGUOUS = (
+        400,
+        "{value} 不在号池里，按 PI {pi} 的前缀 {prefixes} 都能解出流水，范围无效，请输入号池里存在的 SN",
+    )
     QUERY_RANGE_REVERSED = (400, "起始流水 {start} 大于截止流水 {end}")
     EXPORT_TOO_LARGE = (400, "单次导出最多 {max} 条，请缩小筛选范围")
     # ---------- 登记管理 · SN号登记（原登记表） ----------

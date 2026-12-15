@@ -21,6 +21,8 @@ class PreviewIn(In):
 
 class RunIn(In):
     token: str | None = None
+    #: 预演有重号时须为 true：用户在确认框选「跳过这些号继续生成」（2026-12-15）
+    skip_dups: bool | None = None
 
 
 class RevokeConfigIn(In):

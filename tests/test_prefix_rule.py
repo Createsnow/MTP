@@ -189,7 +189,8 @@ def test_released_prefix_revert_format(w, api, sql):
 
 
 def test_prefix_not_released_when_other_pi_used_or_registered(w, api, sql):
-    """别的 PI 用过（号还在）或登记过这个前缀：本 PI 号全删掉后格式仍锁定，前缀仍挡住互为开头的前缀。"""
+    """别的 PI 用过（号还在）或登记过这个前缀：本 PI 号全删掉后格式仍锁定；改用与它互为开头的前缀不拦（2026-12-15），
+    提示重号风险。"""
     org = w.org(uid("O")[:10])
     pre = P()
     _, p1, b1 = mk(w, ("M1", 2), org=org)
@@ -201,15 +202,17 @@ def test_prefix_not_released_when_other_pi_used_or_registered(w, api, sql):
     ok(w.delete(p1, bills=[b1]))
     assert _ctx(api, w, p1)["prefix_locked"].get(pre), "别的 PI 登记过：仍锁定"
     assert w.select(p1, [(b1, 1)], custom=custom(pre, seq_len=6)).code == "RULE_PREFIX_FORMAT_LOCKED"
-    assert w.select(p1, [(b1, 1)], custom=custom(pre + "9")).code == "RULE_PREFIX_OVERLAP"
+    assert pre in [x["other"] for x in ok(w.select(p1, [(b1, 1)], custom=custom(pre + "9")))["risks"]]
     # 别的 PI 生成了（号还在）
     w.generate(p2)
     assert w.select(p1, [(b1, 1)], custom=custom(pre, seq_len=6)).code == "RULE_PREFIX_FORMAT_LOCKED"
-    assert w.select(p1, [(b1, 1)], custom=custom(pre + "9")).code == "RULE_PREFIX_OVERLAP"
+    risk = ok(w.select(p1, [(b1, 1)], custom=custom(pre + "9")))["risks"]
+    assert [(x["other"], x["generated"]) for x in risk] == [(pre, True)]
 
 
 def test_released_prefix_allows_overlapping_prefix(w, api, sql):
-    """本 PI 号全删掉后可以改用与旧前缀一个是另一个开头的前缀；之后别的 PI 不能再用旧前缀（与新前缀互为开头）。"""
+    """本 PI 号全删掉后可以改用与旧前缀一个是另一个开头的前缀；之后别的 PI 用旧前缀不拦（2026-12-15），提示与新前缀
+    的重号风险。"""
     org = w.org(uid("O")[:10])
     pre = P()
     _, pi, b = mk(w, ("M1", 2), org=org)
@@ -221,15 +224,16 @@ def test_released_prefix_allows_overlapping_prefix(w, api, sql):
     assert sns(sql, pi) == [f"{pre}90001", f"{pre}90002"]
     rid = sql.scalar("SELECT id FROM sn_rule WHERE prefix = %s", pre)
     _, p2, b2 = mk(w, ("M1", 1), org=org)
-    assert w.select(p2, [(b2, 1)], rule_id=rid).code == "RULE_PREFIX_OVERLAP"
-    assert w.select(p2, [(b2, 1)], custom=custom(pre)).code == "RULE_PREFIX_OVERLAP"
+    assert [x["other"] for x in ok(w.select(p2, [(b2, 1)], rule_id=rid))["risks"]] == [pre + "9"]
+    assert [x["other"] for x in ok(w.select(p2, [(b2, 1)], custom=custom(pre)))["risks"]] == [pre + "9"]
     # 本 PI 有号时也不能回到旧前缀
     assert w.select(pi, [(b, 1)], custom=custom(pre)).code == "RULE_BILL_PREFIX_LOCKED"
 
 
 def test_abandoned_prefix_does_not_block_sharing_new_prefix(w, api, sql):
     """本 PI 前缀腾空后改用与旧前缀互为开头的新前缀：旧前缀没有号、也没有 PI 登记（已废弃），不挡别的 PI 共用新前缀
-    （按规则、按自定义都可以，流水接续）；之后本 PI 要回到旧前缀，与还在用的新前缀互为开头，照常挡住。"""
+    （按规则、按自定义都可以，流水接续）；之后别的 PI、本 PI 用旧前缀不拦（2026-12-15），提示与还在用的新前缀的
+    重号风险。"""
     org = w.org(uid("O")[:10])
     pre = P()
     _, p1, b1 = mk(w, ("M1", 2), org=org)
@@ -247,15 +251,15 @@ def test_abandoned_prefix_does_not_block_sharing_new_prefix(w, api, sql):
     ok(w.select(p3, [(b3, 1)], custom=custom(pre + "9")))
     w.generate(p3)
     assert sns(sql, p3) == [f"{pre}90004"]
-    # 旧前缀仍不能给别的 PI 用
+    # 旧前缀给别的 PI 用：不拦，提示重号风险
     old = sql.scalar("SELECT id FROM sn_rule WHERE prefix = %s", pre)
     _, p4, b4 = mk(w, ("M1", 1), org=org)
-    assert w.select(p4, [(b4, 1)], rule_id=old).code == "RULE_PREFIX_OVERLAP"
-    assert w.select(p4, [(b4, 1)], custom=custom(pre)).code == "RULE_PREFIX_OVERLAP"
-    # 本 PI 删光自己的号后要回到旧前缀（本 PI 已有的版本）：别的 PI 还在用新前缀，挡住
+    assert [x["other"] for x in ok(w.select(p4, [(b4, 1)], rule_id=old))["risks"]] == [pre + "9"]
+    assert [x["other"] for x in ok(w.select(p4, [(b4, 1)], custom=custom(pre)))["risks"]] == [pre + "9"]
+    # 本 PI 删光自己的号后回到旧前缀（本 PI 已有的版本）：别的 PI 还在用新前缀，提示重号风险
     ok(w.delete(p1, bills=[b1]))
-    assert w.select(p1, [(b1, 1)], rule_id=old).code == "RULE_PREFIX_OVERLAP"
-    assert w.select(p1, [(b1, 1)], custom=custom(pre)).code == "RULE_PREFIX_OVERLAP"
+    assert [x["other"] for x in ok(w.select(p1, [(b1, 1)], rule_id=old))["risks"]] == [pre + "9"]
+    assert [x["other"] for x in ok(w.select(p1, [(b1, 1)], custom=custom(pre)))["risks"]] == [pre + "9"]
 
 
 def test_rule_select_shares_pi_lock(w, api, sql):

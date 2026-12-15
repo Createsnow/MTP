@@ -14,10 +14,12 @@
   后缀与规则不同时为本 PI 另出版本（不改规则的当前版本）。页面显示的版本号只按后缀区分（display_no）。
 - 同一前缀下进制、流水位数、字符表锁定（流水紧跟前缀、定长，前缀 + 流水才能唯一区分号）；米数（补 0、前后分隔符）、
   单位、后缀可各不相同。规则库保存时前缀不能与已有前缀相同。
-- 任何两个不同的前缀都不能一个是另一个的开头（如 SD 与 SDD：流水不同也可能拼出相同的号）；例外（2026-12-10）：
-  短前缀之后紧跟的第一个字符拼不出长前缀多出部分的第一个字符时可以共存（如 20190916 + 十进制流水与 20190916-SOP-，
-  见 _overlap_safe）。识别码前缀层不在此列。
-  万一拼出的完整 SN 相同，仍由号池唯一约束拦下、整次生成回滚。
+- 两个不同的普通前缀一个是另一个的开头（如 SD 与 SDD）时流水不同也可能拼出相同的号：2026-12-15 起不拦截，选规则、
+  规则库保存时只提示重号风险（overlap_risks），生成时逐号查重（generate：本批里与已有的号相同、本批内部相同的号列出，
+  用户确认后跳过、往后补足，先生成的先用）。短前缀之后紧跟的第一个字符拼不出长前缀多出部分的第一个字符时编不出相同
+  的号（_overlap_safe，如 20190916 + 十进制流水与 20190916-SOP-），号长对不上时也编不出，都不提示。
+  识别码前缀层、双 SN 本 PI 第一与第二前缀之间仍按原规则拦下（RULE_PREFIX_OVERLAP / RULE2_SAME_PREFIX）。
+  万一拼出的完整 SN 相同，仍由号池唯一约束与全公司 SN 登记拦下、整次生成回滚。
 
 自定义规则（前缀、进制、位数、米数及其补 0 位数与前后分隔符、是否带单位、后缀、起始号）：只登记在 PI 上，
 生成成功后才落库，PI 登记改记为规则：前缀已有规则时归到那条规则下（见 _attach），前缀是新的才新建规则
@@ -544,7 +546,8 @@ def check_prefix(
       与 spec 相同，否则 RULE_PREFIX_CONFLICT（尚未归属的版本在用，或规则库保存时前缀已被用）/
       RULE_PREFIX_FORMAT_LOCKED（流水部分不同）。别的 PI 已用的前缀可共用：同一前缀下各 PI 共用一套流水
       （sn_prefix_counter、号上的 seq_prefix 唯一）。
-    - 与任何别的前缀一个是另一个的开头、可能编出相同的号（见 _overlap_safe）：RULE_PREFIX_OVERLAP。
+    - 与识别码前缀层（及其号段）一个是另一个的开头：RULE_PREFIX_OVERLAP。与别的普通前缀互为开头不拦（2026-12-15，
+      只提示重号风险，见 overlap_risks；生成时逐号查重，见 generate）。
     在事务内调用：先拿这个前缀的前缀锁（锁到事务结束），并发占用同一前缀时后到的等前一个提交。
     规则库保存等短事务另对同前缀的版本加锁（FOR UPDATE，没有时锁住索引间隙）。
     gen（生成事务内）：不加 FOR UPDATE，按本事务所见与最新已提交的数据各判断一次。生成事务长（写几千到几十万个号），
@@ -696,16 +699,17 @@ def _prefix_rules(
             continue
         raise format_locked(prefix, spec_of(b), spec)
     for v in _overlapping(prefix, pi, spec, exclude_version):
-        # 不论是否同一 PI：不同前缀一个是另一个的开头时，流水不同也可能拼出相同的号（如 P1+03+后缀 5 与 P103+5）；
-        # 短前缀之后的第一个字符拼不出长前缀多出的部分时编不出相同的号，可以共存（见 _overlap_safe）
+        # 与识别码号段（版本前缀为前缀层 + 识别码 + 固定字符）互为开头：号段归一张 PI 独占，照原规则拦下。
+        # 与别的普通前缀互为开头不在这里拦（2026-12-15）：只提示重号风险，生成时逐号查重
         raise biz(ErrorCode.RULE_PREFIX_OVERLAP, prefix=prefix, other=v["prefix"], pi=v["claimed_pi"] or "-")
 
 
 def _overlapping(
     prefix: str, pi: str | None = None, spec: codec.Spec | None = None, exclude_version: int | None = None
 ) -> list[dict]:
-    """与 prefix 一个是另一个开头、可能编出相同的号的别的前缀（最多一行，每个前缀取最早建的版本、按建的先后逐个看，
-    没有可共存的前缀时与原来整表扫描时报的是同一个）。
+    """与 prefix 一个是另一个开头的识别码号段（最多一行，每个前缀取最早建的版本、按建的先后逐个看）。
+    2026-12-15 起普通前缀之间互为开头不再算冲突（只提示重号风险，见 overlap_risks），这里只返回识别码号段；
+    普通前缀的判断（_overlap_safe、_plain_skip）挪到 overlap_risks。
     两头都走前缀索引 ix_rule_prefix，不随规则版本数变慢：以 prefix 开头的更长前缀按 LIKE 'prefix%' 取索引区间；
     是 prefix 开头的更短前缀就是 prefix 的各个真前缀，按等值查。
     不算可以共存的前缀（_overlap_safe：短前缀之后的第一个字符拼不出长前缀多出的部分，如 20190916 + 十进制流水
@@ -728,15 +732,146 @@ def _overlapping(
         *args,
         *args,
     ):
-        if r["inc_head"] is not None:
-            # 识别码号段（版本前缀为前缀层 + 识别码 + 固定字符）照原规则：互为开头即冲突
-            if pi is None or not _inc_head_skip(r["inc_head"], pi):
-                return [r]
-        elif _overlap_safe(prefix, r["prefix"], spec, exclude_version):
-            continue
-        elif pi is None or not _plain_skip(r["prefix"], pi):
+        # 识别码号段（版本前缀为前缀层 + 识别码 + 固定字符）照原规则：互为开头即冲突
+        if r["inc_head"] is not None and (pi is None or not _inc_head_skip(r["inc_head"], pi)):
             return [r]
     return []
+
+
+#: 重号风险最多列出几个前缀
+RISK_MAX = 20
+
+
+def overlap_exists(prefix: str | None) -> bool:
+    """有别的前缀与 prefix 一个是另一个的开头（任何版本的前缀，含识别码号段；或正在别的生成里首次使用、还没提交的
+    前缀，见前缀入场的在途登记）：生成时要逐号查重（见 generate）。只看前缀，不细分能否编出相同的号，宁可多查。"""
+    if not prefix:
+        return False
+    heads = _heads(prefix)
+    hs = f" OR prefix IN ({marks(len(heads))})" if heads else ""
+    args = [prefix, util.like_prefix(prefix), *heads]
+    return db.exists(
+        f"SELECT EXISTS(SELECT 1 FROM sn_rule_version WHERE prefix <> %s AND (prefix LIKE %s{hs}))", *args
+    ) or db.exists(f"SELECT EXISTS(SELECT 1 FROM sn_prefix_claim WHERE prefix <> %s AND (prefix LIKE %s{hs}))", *args)
+
+
+def enter_overlap(prefix: str, pi: str) -> None:
+    """生成事务内（已持有 prefix 的前缀锁）、要逐号查重时：按前缀入场排队——与 prefix 互为开头的前缀正在别的生成里
+    时等它结束（提交或回滚），并把本前缀登记为在途，本事务结束时删掉。之后再按最新已提交的数据查重，先生成的先用
+    （2026-12-15）。首次使用前缀的生成在 check_prefix 里已入场，这里再入场一次不影响（只认别的 PI 的在途登记）。"""
+    _enter(CLAIM_PLAIN, prefix, pi, lambda: None, True)
+
+
+def _fixed_len(s: codec.Spec, grow: bool) -> int | None:
+    """号长固定时的号长（不带米数、单位、附件项次，也不自动突破）；不固定为 None。"""
+    if grow or s.with_length or s.with_unit or s.with_attach:
+        return None
+    return len(s.prefix) + s.seq_len + len(s.suffix)
+
+
+def _pair_range(a: codec.Spec, a_grow: bool, b: codec.Spec, b_grow: bool) -> dict | bool | None:
+    """两个互为开头的前缀的格式 a、b 能否编出相同的号（长度预判）：False 编不出（号长固定且对不上）；
+    dict 可能重号的短前缀流水范围 {prefix, start, end}（号长固定、后缀相同、短前缀的流水正好装下长前缀多出的部分与
+    它的流水时）；None 可能重号、给不出范围（号长不固定等）。只用于提示，是否重号以生成时逐号查重为准。"""
+    la, lb = _fixed_len(a, a_grow), _fixed_len(b, b_grow)
+    if la is None or lb is None:
+        return None
+    if la != lb:
+        return False
+    short, long_ = (a, b) if len(a.prefix) < len(b.prefix) else (b, a)
+    extra = long_.prefix[len(short.prefix) :]
+    if short.suffix != long_.suffix or short.seq_len != len(extra) + long_.seq_len:
+        return None
+    if any(c not in short.charset for c in extra):
+        return False
+    lo = codec.decode_seq(extra + short.charset[0] * long_.seq_len, short)
+    hi = codec.decode_seq(extra + short.charset[-1] * long_.seq_len, short)
+    if lo is None or hi is None:
+        return None
+    return {"prefix": short.prefix, "start": lo, "end": hi}
+
+
+def overlap_risks(
+    prefix: str | None,
+    spec: codec.Spec | None,
+    pi: str | None = None,
+    exclude_version: int | None = None,
+    grow: bool | None = None,
+) -> list[dict]:
+    """重号风险（2026-12-15）：与 prefix 一个是另一个开头、可能编出相同号的别的普通前缀（含规则库里还没生成过的
+    规则的前缀）。不拦截，选规则、规则库保存时提示，规则库前缀卡片上标出；是否真的重号以生成时逐号查重为准。
+    不算：编不出相同号的（_overlap_safe：短前缀之后的第一个字符拼不出长前缀多出的部分）、号长对不上的（_pair_range）、
+    已废弃的、pi 给出时已腾空只归 pi 的（_plain_skip）。spec：本次要用的格式（None 时按可能重号）；grow：本次的上限
+    自动突破（None 按前缀的设置）。返回 [{prefix, other, pis, pi_count, generated, range}]：pis 用 other 的 PI
+    （生成过的与已选未生成的，最多 5 个，pi_count 为合计），generated 为 other 上现在有号，range 为可能重号的流水
+    范围（{prefix 短前缀, start, end}，给不出为 None）。exclude_version：不算的版本（就地改前缀时本规则的旧版本）。
+    在事务里时按最新已提交的数据另开短事务读（与入场判断相同：等过在途的生成后要看到对方刚提交的版本）。"""
+    if not prefix:
+        return []
+    if db.tx_local() is not None:
+        with db.new_tx():
+            return _overlap_risks(prefix, spec, pi, exclude_version, grow)
+    return _overlap_risks(prefix, spec, pi, exclude_version, grow)
+
+
+def _overlap_risks(
+    prefix: str, spec: codec.Spec | None, pi: str | None, exclude_version: int | None, grow: bool | None
+) -> list[dict]:
+    heads = _heads(prefix)
+    others = db.column(
+        "SELECT DISTINCT prefix FROM sn_rule_version WHERE inc_head IS NULL AND prefix <> %s AND id <> %s "
+        "AND (prefix LIKE %s" + (f" OR prefix IN ({marks(len(heads))})" if heads else "") + ") ORDER BY prefix",
+        prefix,
+        exclude_version or 0,
+        util.like_prefix(prefix),
+        *heads,
+    )
+    mine_grow = prefix_grow(prefix) if grow is None else bool(grow)
+    out: list[dict] = []
+    for other in others:
+        if _overlap_safe(prefix, other, spec, exclude_version) or _plain_skip(other, pi):
+            continue
+        rng: dict | None = None
+        if spec is not None:
+            og = prefix_grow(other)
+            verdicts = [
+                _pair_range(spec, mine_grow, spec_of(v), og)
+                for v in db.all(
+                    "SELECT * FROM sn_rule_version WHERE prefix = %s AND id <> %s", other, exclude_version or 0
+                )
+            ]
+            if verdicts and all(x is False for x in verdicts):
+                continue
+            ranges = [x for x in verdicts if isinstance(x, dict)]
+            if ranges and len(ranges) == len([x for x in verdicts if x is not False]):
+                rng = {
+                    "prefix": ranges[0]["prefix"],
+                    "start": min(x["start"] for x in ranges),
+                    "end": max(x["end"] for x in ranges),
+                }
+        pis = sorted(
+            set(
+                db.column(
+                    "SELECT DISTINCT claimed_pi FROM sn_rule_version WHERE prefix = %s AND claimed_pi IS NOT NULL",
+                    other,
+                )
+            )
+            | set(db.column(f"SELECT DISTINCT pi_no FROM {REG_ALL} b WHERE prefix = %s", other))
+            - ({pi} if pi else set())
+        )
+        out.append(
+            {
+                "prefix": prefix,
+                "other": other,
+                "pis": pis[:5],
+                "pi_count": len(pis),
+                "generated": _live(other),
+                "range": rng,
+            }
+        )
+        if len(out) >= RISK_MAX:
+            break
+    return out
 
 
 def _overlap_safe(prefix: str, other: str, spec: codec.Spec | None, exclude_version: int | None = None) -> bool:
@@ -1563,6 +1698,8 @@ def preview(
         "sample_attach": sample_attach if spec.with_attach else None,
         "samples": samples,
         "inc": inc_out,
+        # 重号风险（2026-12-15）：与别的普通前缀互为开头时编辑中即时提示（不拦）；识别码按前缀层另有防重
+        "risks": [] if inc is not None else overlap_risks(spec.prefix, spec, util.trim(pi_in) or None, grow=grow),
     }
 
 
@@ -1854,6 +1991,7 @@ def prefix_archive(q: str | None = None, pi: str | None = None, facs: tuple[str,
         }
     res = []
     seconds = second_prefixes()
+    risky = _archive_risks([g["prefix"] for g in groups.values() if g["inc"] is None])
     for g in sorted(out, key=lambda x: (x["last_at"], x["prefix"]), reverse=True):
         c = counters.get(g["prefix"])
         top = 0 if c is None else int(c["last_seq_dec"] or 0)
@@ -1876,6 +2014,8 @@ def prefix_archive(q: str | None = None, pi: str | None = None, facs: tuple[str,
                 "seq_grow": True if c is None else bool(c["seq_grow"]),
                 # 前缀用途：2 = 第二 SN 用，1 = 第一 SN（含还没用过的）
                 "role": SLOT2 if g["prefix"] in seconds else SLOT1,
+                # 重号风险（2026-12-15）：与这些普通前缀互为开头、可能编出相同的号（不拦，生成时逐号查重）
+                "dup_risk": sorted(risky.get(g["prefix"], ())),
                 # 识别码前缀：{head, start, end, width, rule_id, customers,
                 #   values: [{value, text, pi_no, prefix, customer, status}]}；
                 # 各 PI 的号段各自排号（最大号、自动突破按各号段），组上不给 top_seq
@@ -1898,6 +2038,28 @@ def prefix_archive(q: str | None = None, pi: str | None = None, facs: tuple[str,
             }
         )
     return res
+
+
+def _archive_risks(prefixes: list[str]) -> dict[str, set[str]]:
+    """规则库前缀卡片的重号风险：各普通前缀与哪些别的普通前缀互为开头、可能编出相同的号（按 _overlap_safe，
+    不算已废弃的；号长是否对得上不在卡片上细分，选规则时按本次格式另行提示）。先在内存里找互为开头的前缀对，
+    只对找到的对查库。"""
+    names = set(prefixes)
+    out: dict[str, set[str]] = {}
+    memo: dict[str, bool] = {}
+
+    def gone(p: str) -> bool:
+        if p not in memo:
+            memo[p] = prefix_abandoned(p)
+        return memo[p]
+
+    for p in sorted(names):
+        for h in _heads(p):
+            if h not in names or _overlap_safe(p, h, None, None) or gone(p) or gone(h):
+                continue
+            out.setdefault(p, set()).add(h)
+            out.setdefault(h, set()).add(p)
+    return out
 
 
 def _group_key(v: dict) -> str:
@@ -2232,7 +2394,10 @@ def create(
         if db.exists("SELECT EXISTS(SELECT 1 FROM sn_rule WHERE rule_code = %s)", c):
             raise biz(ErrorCode.RULE_CODE_EXISTS, rule_code=c)
         rid = _insert_rule(cu, c, n, spec, cat, factory=owner)
-        return view(get_rule(rid))
+        out = view(get_rule(rid))
+        # 重号风险（2026-12-15）：与别的普通前缀互为开头时不拦，页面提示
+        out["risks"] = overlap_risks(spec.prefix, spec)
+        return out
 
 
 def _next_version(rule_id: int) -> int:
@@ -2354,7 +2519,13 @@ def update(cu: CurrentUser, rule_id: int, name: str | None, s: SpecIn, category=
             now,
             r["id"],
         )
-        return {"action": action, "rule": view(get_rule(r["id"]))}
+        # 重号风险（2026-12-15）：前缀或格式改了时按新的提示（与别的普通前缀互为开头不拦）
+        risks = (
+            []
+            if spec.prefix == before.prefix and same_seq_format(spec, before)
+            else overlap_risks(spec.prefix, spec, exclude_version=cur["id"])
+        )
+        return {"action": action, "rule": view(get_rule(r["id"])), "risks": risks}
 
 
 #: 登记了规则的四张登记表（第一 / 第二 SN 的 PI 默认规则与单据规则）及留痕用的名称
@@ -3375,7 +3546,9 @@ def select_for_lines(
             _resume_released(res.version["prefix"])
         res = replace(res, seq_grow=prefix_grow(res.version["prefix"]))
         n = len(_pi_lines(pi)) if layer == "PI" else _lines_of_bills(pi, sorted(bills))
-        return {"pi_no": pi, "rule": info(res), "lines": n, "layer": layer}
+        # 重号风险（2026-12-15）：与别的普通前缀互为开头时不拦，页面提示（识别码按前缀层另有防重，不在此列）
+        risks = [] if res.inc is not None else overlap_risks(res.version["prefix"], res.spec(), pi, grow=res.seq_grow)
+        return {"pi_no": pi, "rule": info(res), "lines": n, "layer": layer, "risks": risks}
 
 
 def _resume_released(prefix: str) -> None:

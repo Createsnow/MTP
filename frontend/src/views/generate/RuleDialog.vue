@@ -100,6 +100,10 @@
           </template>
           <span v-else class="muted">—</span>
         </div>
+        <!-- 重号风险（2026-12-15）：不拦，生成时逐号查重，重号在确认生成时列出、可跳过 -->
+        <el-alert v-if="risks.length" type="warning" :closable="false" show-icon class="mt" :title="t('dupSn.riskTitle')">
+          <div v-for="(x, i) in risks" :key="i">{{ x }}</div>
+        </el-alert>
       </div>
 
       <div class="cols">
@@ -349,6 +353,7 @@ import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Bottom, Delete, Lock, QuestionFilled, Top } from "@element-plus/icons-vue";
 import { api } from "@/api";
+import { riskLines } from "./dupRisk";
 import { ApiError } from "@/api/http";
 import { BASES } from "@/constants";
 import { useTime } from "@/composables/useTime";
@@ -469,6 +474,8 @@ const sample = reactive<{ min: Sample | null; max: Sample | null; brk: Sample | 
 const busy = ref("");
 /** 识别码的预显示（随示例号一起从后台取） */
 const incPreview = ref<IncPreview | null>(null);
+/** 重号风险（2026-12-15）：与别的普通前缀互为开头、可能编出相同号时的提示文字（不拦，生成时逐号查重） */
+const risks = ref<string[]>([]);
 /** 识别码取不到值的原因（已用完须改前缀、前缀已锁定别的客户等），按当前语言 */
 const incErrorText = (e: IncPreview["error"]) => (e ? translateApiError({ code: e.code, params: e.params ?? {} }, e.message) : "");
 
@@ -853,6 +860,7 @@ async function previewCustom() {
   sample.max = null;
   sample.brk = null;
   sample.error = "";
+  risks.value = [];
   const { spec, errors } = built.value;
   if (errors.length || !spec.prefix || attachLockError.value) return;
   try {
@@ -864,9 +872,12 @@ async function previewCustom() {
       // 附件项次：示例按第一个物料行的（比位数长时后台用示例值 1）
       attach: l?.attach_no || undefined,
       // 带识别码：按本 PI 将取的值出示例（后台按客户编码下的 PI 取，只预显示）
-      ...(spec.inc_end != null ? { pi_no: props.pi, inc_customers: incCustomers.value, inc_pick: incPick.value } : {}),
+      // pi_no：重号风险不算已腾空只归本 PI 的前缀（2026-12-15 起一直带）
+      pi_no: props.pi,
+      ...(spec.inc_end != null ? { inc_customers: incCustomers.value, inc_pick: incPick.value } : {}),
     });
     incPreview.value = r.inc ?? null;
+    risks.value = riskLines(r.risks, t);
     if (r.inc?.error) sample.error = incErrorText(r.inc.error);
     const list: any[] = r.samples ?? [];
     const len = spec.length_pad ? String(r.sample_length ?? "").padStart(spec.length_pad, "0") : String(r.sample_length ?? "");
@@ -954,6 +965,9 @@ async function save() {
     // 按单据选规则：后台按所选物料行所在的整张单据保存（勾选了本 PI 全部单据时同时改 PI 默认规则），返回作用的物料行数
     const r: any = await api.selectLineRule(body);
     ElMessage.success(t("generate.rule.savedPi", { n: r?.lines ?? props.lines.length }));
+    // 重号风险：保存成功（不拦），另提示一次
+    const rl = riskLines(r?.risks, t);
+    if (rl.length) ElMessage.warning({ message: `${t("dupSn.riskTitle")}：${rl.join("；")}`, duration: 10000, showClose: true });
     if (r?.rule?.inc?.prefix) ElMessage.info(t("generate.rule.savedInc", { prefix: r.rule.inc.prefix }));
     emit("saved");
     emit("update:modelValue", false);

@@ -130,7 +130,7 @@ def test_entry_rechecks_after_inflight_finishes(w, api, sql, short_wait):
 
 
 def test_entry_inflight_generation_then_overlap(w, api, sql):
-    """真实生成在途时选互为开头的前缀：等生成提交后按已提交的版本判断，报前缀冲突（与生成先提交时相同）；
+    """真实生成在途时选互为开头的前缀：等生成提交后按已提交的版本判断（2026-12-15 起不拦，提示重号风险，对方已有号）；
     生成结束后在途登记已删。"""
     pre = P()
     _, p1, b1 = mk(w, ("M1", 15000))
@@ -138,13 +138,14 @@ def test_entry_inflight_generation_then_overlap(w, api, sql):
     p = ok(w.preview(p1))
     j = ok(api.post("/api/generate/run", m(token=p["token"]), w.admin))
     _, p2, b2 = mk(w, ("M1", 1))
-    r = w.select(p2, [(b2, 1)], custom=custom(pre + "9"))
+    r = w.select(p2, [(b2, 1)], custom=custom(pre + "9", seq_len=5))
     for _ in range(300):
         if sql.scalar("SELECT status FROM sn_gen_job WHERE gen_batch = %s", j["gen_batch"]) != "RUNNING":
             break
         time.sleep(0.1)
     assert sql.scalar("SELECT status FROM sn_gen_job WHERE gen_batch = %s", j["gen_batch"]) == "SUCCESS"
-    assert r.code == "RULE_PREFIX_OVERLAP", r.body
+    assert r.status == 200, r.body
+    assert [(x["other"], x["generated"]) for x in r["risks"]] == [(pre, True)], "等在途的生成提交后才判断"
     assert sql.count("SELECT COUNT(*) FROM sn_prefix_claim WHERE prefix = %s", pre) == 0, "生成结束删掉在途登记"
 
 

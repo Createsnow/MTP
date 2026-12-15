@@ -1,6 +1,7 @@
 """前缀一个是另一个的开头时可以共存的情况（2026-12-10）：短前缀之后紧跟的第一个字符（流水第一位；带附件项次时为前
 连接符第一个字符或项次第一位）拼不出长前缀多出部分的第一个字符时，两个前缀编不出相同的号，可以共存，
-如 20190916（十进制流水）与 20190916-SOP-。其余互为开头的照旧报 RULE_PREFIX_OVERLAP。"""
+如 20190916（十进制流水）与 20190916-SOP-，选规则时不提示重号风险。其余互为开头的 2026-12-15 起也不拦，提示重号
+风险（risks），生成时逐号查重（见 test_dup_skip）；识别码前缀层照旧报 RULE_PREFIX_OVERLAP。"""
 
 from __future__ import annotations
 
@@ -72,9 +73,13 @@ def test_shorter_prefix_after_longer(w, api, sql):
     assert sns(sql, p2) == [f"{pre}0001"]
 
 
-def test_overlap_that_can_collide_still_blocked(w, api, sql):
-    """短前缀之后可能拼出长前缀多出的部分时照旧报 RULE_PREFIX_OVERLAP（两个方向都查）：
-    十进制流水 + 多出部分以数字开头；36 进制流水 + 多出部分以字母开头；带附件项次、前连接符与多出部分开头相同。"""
+def risk_of(r) -> list[str]:
+    return [x["other"] for x in ok(r)["risks"]]
+
+
+def test_overlap_that_can_collide_warns(w, api, sql):
+    """短前缀之后可能拼出长前缀多出的部分时提示重号风险（两个方向都查，不拦）：十进制流水 + 多出部分以数字开头；
+    36 进制流水 + 多出部分以字母开头；带附件项次、前连接符与多出部分开头相同。拼不出的不提示。"""
     org = w.org(uid("O")[:10])
     pre, pre36, pre_att, pre_rev = P(), P(), P(), P()
     _, p1, b1 = mk(w, ("M1", 1), org=org)
@@ -90,18 +95,18 @@ def test_overlap_that_can_collide_still_blocked(w, api, sql):
     w.generate(p3)
     ok(w.select(p4, [(b4, 1)], custom=custom(pre_rev + "SOP")))
     w.generate(p4)
-    assert w.select(px, [(bx, 1)], custom=custom(pre + "5")).code == "RULE_PREFIX_OVERLAP"
-    assert w.select(px, [(bx, 1)], custom=custom(pre36 + "SOP")).code == "RULE_PREFIX_OVERLAP"
-    ok(w.select(px, [(bx, 1)], custom=custom(pre36 + "-SOP-")))
-    assert w.select(px, [(bx, 1)], custom=custom(pre_att + "-SOP-")).code == "RULE_PREFIX_OVERLAP"
-    ok(w.select(px, [(bx, 1)], custom=custom(pre_att + "_SOP")))
+    assert risk_of(w.select(px, [(bx, 1)], custom=custom(pre + "5"))) == [pre]
+    assert risk_of(w.select(px, [(bx, 1)], custom=custom(pre36 + "SOP"))) == [pre36]
+    assert risk_of(w.select(px, [(bx, 1)], custom=custom(pre36 + "-SOP-"))) == []
+    assert risk_of(w.select(px, [(bx, 1)], custom=custom(pre_att + "-SOP-"))) == [pre_att]
+    assert risk_of(w.select(px, [(bx, 1)], custom=custom(pre_att + "_SOP"))) == []
     # 反方向：已有长前缀 pre_rev + SOP，短前缀按本次的格式判断（36 进制可能拼出 S…，十进制不会）
-    assert w.select(px, [(bx, 1)], custom=custom(pre_rev, base=36)).code == "RULE_PREFIX_OVERLAP"
-    ok(w.select(px, [(bx, 1)], custom=custom(pre_rev)))
+    assert risk_of(w.select(px, [(bx, 1)], custom=custom(pre_rev, base=36))) == [pre_rev + "SOP"]
+    assert risk_of(w.select(px, [(bx, 1)], custom=custom(pre_rev))) == []
 
 
 def test_rule_library_save(w, api):
-    """规则库新建规则同样按这条判断。"""
+    """规则库新建规则同样按这条判断（不拦，返回重号风险）。"""
     stem = P()
     w.rule(stem)
 
@@ -112,11 +117,11 @@ def test_rule_library_save(w, api):
             w.admin,
         )
 
-    assert new(stem + "1").code == "RULE_PREFIX_OVERLAP"
-    assert new(stem + "-SOP-").status == 200
+    assert risk_of(new(stem + "1")) == [stem]
+    assert risk_of(new(stem + "-SOP-")) == []
     stem2 = P()
-    assert new(stem2 + "-SOP-").status == 200
-    assert new(stem2, base=36).status == 200, "多出的部分以 - 开头，36 进制流水也拼不出"
+    assert risk_of(new(stem2 + "-SOP-")) == []
+    assert risk_of(new(stem2, base=36)) == [], "多出的部分以 - 开头，36 进制流水也拼不出"
 
 
 def test_inc_head_unchanged(w, api, sql):

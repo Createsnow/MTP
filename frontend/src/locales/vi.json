@@ -623,6 +623,30 @@
       "title": "Bảng theo dõi tạo SN"
     }
   },
+  "dupSn": {
+    "riskTitle": "Có nguy cơ trùng SN (không chặn; khi tạo sẽ kiểm tra từng số, số trùng có thể bỏ qua)",
+    "riskLine": "Tiền tố {prefix} và {other}: một cái là phần đầu của cái kia, có thể tạo ra cùng một số{range}; {other} {state}{pis}",
+    "riskRange": " ({short} số thứ tự {start}~{end})",
+    "riskHas": "đã có số",
+    "riskNone": "chưa có số",
+    "riskPis": ", dùng cho PI: {pis}",
+    "riskMore": " v.v., tổng {n}",
+    "riskTag": "Nguy cơ trùng số",
+    "riskTagTip": "Tiền tố này và các tiền tố sau, một cái là phần đầu của cái kia, có thể tạo ra cùng một số: {list}",
+    "title": "Lô này có {n} số trùng với số đã có ({percent}%)",
+    "hint": "Có thể bỏ qua các số này và tiếp tục tạo (số bị bỏ qua không dùng, các số sau bù đủ số lượng; ai tạo trước người đó dùng), hoặc hủy để sửa quy tắc hoặc tiền tố.",
+    "warn": "Số trùng chiếm {percent}% lô này, vượt {limit}%, nên đổi tiền tố",
+    "slot1": "SN thứ nhất",
+    "slot2": "SN thứ hai",
+    "seg": "{slot} {range} ({qty} số, chứng từ {bill} dòng {line}) trùng với {who}",
+    "whoGen": "{slot} đã tạo của PI {pi}",
+    "whoImport": "{slot} đã nhập của PI {pi}",
+    "whoBatch": "{slot} của {line} trong lô này",
+    "more": "Tổng {n} đoạn, chỉ liệt kê {m} đoạn đầu, xem đầy đủ trong tệp xuất",
+    "export": "Xuất chi tiết số trùng",
+    "skipBtn": "Bỏ qua các số này và tiếp tục tạo ({n})",
+    "skipped": "Đã bỏ qua {n} số trùng"
+  },
   "export": {
     "qty": "Số SN",
     "snFrom": "SN bắt đầu",

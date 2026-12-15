@@ -1,6 +1,18 @@
 <template>
   <el-dialog :model-value="modelValue" :title="t('generate.genTitle')" width="min(1380px, 96vw)" @update:model-value="(v: boolean) => emit('update:modelValue', v)">
     <template v-if="preview?.generatable">
+      <!-- 重号（2026-12-15）：本批里与已有号（生成 / 导入）或本批前面的号相同的号，列出具体号段；可跳过这些号继续生成
+           （后面的号补足数量），或取消回去改规则 / 前缀。重号占比超过 SN_DUP_WARN_PERCENT 时另提示建议更换前缀（不拦） -->
+      <el-alert v-if="dup.qty" type="error" :closable="false" show-icon class="usage"
+        :title="t('dupSn.title', { n: num(dup.qty), percent: dup.percent })">
+        <div>{{ t("dupSn.hint") }}</div>
+        <div v-if="dup.warn" class="dup-warn">{{ t("dupSn.warn", { percent: dup.percent, limit: dup.warn_percent }) }}</div>
+        <div class="dup-list">
+          <div v-for="(g, i) in dup.segments" :key="i" class="sn-mono">{{ segText(g, t) }}</div>
+        </div>
+        <div v-if="dup.truncated" class="muted">{{ t("dupSn.more", { n: num(dup.segment_total), m: num(dup.segments.length) }) }}</div>
+        <el-button link type="primary" :loading="exporting" @click="exportDups">{{ t("dupSn.export") }}</el-button>
+      </el-alert>
       <!-- 手动起止号：提示用了多少个空闲流水、溢出多少枚从最大号之后接着编 -->
       <el-alert v-if="preview.seq?.mode === 'RANGE'" :type="preview.overflow_qty ? 'warning' : 'info'" :closable="false" show-icon class="usage"
         :title="t('generate.seqUsage', { start: preview.seq.start, end: preview.seq.end, used: num(preview.range_qty), gap: num(preview.gap_qty || 0), over: num(preview.overflow_qty), next: overflowFrom })" />
@@ -85,7 +97,10 @@
     </template>
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">{{ t("common.cancel") }}</el-button>
-      <el-button type="primary" :loading="loading" :disabled="!!unlockLimit && !unlocked" @click="emit('confirm')">
+      <el-button v-if="dup.qty" type="danger" :loading="loading" :disabled="!!unlockLimit && !unlocked" @click="emit('confirm', true)">
+        {{ t("dupSn.skipBtn", { n: num(dup.qty) }) }}
+      </el-button>
+      <el-button v-else type="primary" :loading="loading" :disabled="!!unlockLimit && !unlocked" @click="emit('confirm', false)">
         {{ preview?.dual ? t("generate.dual.genBtn", { n: num(preview?.qty || 0), m: num((preview?.qty || 0) * 2) }) : t("generate.genBtn", { n: num(preview?.qty || 0) }) }}
       </el-button>
     </template>
@@ -98,14 +113,20 @@
  *  溢出多少枚从最大号之后接着编；
  *  附件项次相同（不分单据）时顶部提示同一项次内按单据勾选先后、单据内按行号（单据序号）从小到大生成；
  *  「号来源」列：指定起止号 / 接在最后（另注接在最后、用空号段的枚数）；
- *  超过单次默认上限（unlockLimit > 0）时须先勾选解除限制。确认后由父组件凭预演令牌生成。 */
+ *  超过单次默认上限（unlockLimit > 0）时须先勾选解除限制。确认后由父组件凭预演令牌生成。
+ *  重号（2026-12-15）：预演带 dup（qty > 0）时顶部列出重号号段、可导出明细，确认按钮改为「跳过这些号继续生成」
+ *  （confirm 带 true，后台 skip_dups），取消即回去改规则或前缀。 */
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { num } from "./format";
 import { dupAttach } from "@/genScope.js";
+import { segText } from "./dupRisk";
+import { urls } from "@/api";
+import { downloadWithToken } from "@/utils/download";
+import { ElMessage } from "element-plus";
 
 const props = defineProps<{ modelValue: boolean; preview: any; unlockLimit: number; loading: boolean }>();
-const emit = defineEmits<{ "update:modelValue": [open: boolean]; confirm: [] }>();
+const emit = defineEmits<{ "update:modelValue": [open: boolean]; confirm: [skipDups: boolean] }>();
 const { t } = useI18n();
 const unlocked = ref(false);
 /** 物料行的号段：一段或几段（用空号段时）。 */
@@ -138,6 +159,19 @@ function srcLabel(src: string): string {
 const dups = computed<any[]>(() => (props.preview?.generatable ? dupAttach(props.preview.items || [], (x: any) => x.attach) : []));
 /** 同前缀没选中、更小项次未生成的物料行（后台 lower_pending；旧预演没带时为空） */
 const lower = computed<{ total: number; items: any[] }>(() => props.preview?.lower_pending || { total: 0, items: [] });
+/** 重号汇总（后台 dup；没有重号或旧预演没带时 qty 为 0） */
+const dup = computed<any>(() => (props.preview?.generatable && props.preview?.dup) || { qty: 0, segments: [] });
+const exporting = ref(false);
+async function exportDups() {
+  exporting.value = true;
+  try {
+    await downloadWithToken(urls.genDupExport(props.preview.token), "dup_sns.xlsx");
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e));
+  } finally {
+    exporting.value = false;
+  }
+}
 // 每次打开都要重新勾选
 watch(() => props.modelValue, (open) => { if (open) unlocked.value = false; });
 </script>
@@ -147,4 +181,7 @@ watch(() => props.modelValue, (open) => { if (open) unlocked.value = false; });
 .usage { margin-bottom: 10px; }
 .unlock :deep(.el-checkbox__label) { color: var(--el-color-warning-dark-2); }
 .sn-mono { word-break: break-all; }
+.dup-warn { color: var(--el-color-danger); font-weight: 600; margin-top: 4px; }
+.dup-list { max-height: 160px; overflow: auto; margin: 6px 0; }
+.muted { color: var(--app-muted); }
 </style>

@@ -22,6 +22,13 @@
 必须先预演（只给出起止号、各物料行数量和号段，不落库），预演只对发起人有效、默认 30 分钟、只能生成一次。
 确认生成时在前缀锁内按最新数据重算：物料行、数量、规则不变而只是同前缀别的 PI 先生成了（最大号变大）时，
 自动顺延到新的最大号之后（任务计划 shifted）；手动起止号内的号被占用、项次拦截、规则或额度变了时预演失效。
+重号（2026-12-15）：本次前缀与别的普通前缀互为开头（选规则时只提示风险，见 rules.overlap_risks）、或规则带附件项次且
+后连接符拼不开（Spec.attach_safe 为假）时，预演逐号查重：本批的号（双 SN 含第二 SN）与全公司 SN 登记（sn_registry：
+第一 SN、第二 SN、导入的号）相同、或本批内部相同的，这一件的号（双 SN 第一、第二 SN 一起）跳过、往后补足，预演列出
+重号（dup，按号段合并）；确认生成须带 skip_dups（用户在确认框选「跳过这些号继续生成」）。确认生成时在前缀入场排队
+（互为开头的前缀串行，先生成的先用）之后按最新已提交的数据再查一遍：出现预演之后才有的重号报预演已失效（重新预演即
+列出）；预演时确认过的号即使现在不重了也照样跳过。跳过的流水不登记，成为本前缀的空号段（对方删号后可手动选用，
+选用时照样查重）；跳过了哪些号记在生成任务的计划与操作痕迹里。
 一次生成在一个事务里完成（共用一个生成批次），撞号整次回滚（含与 SN 导入登记的号相同，见 sn_import）；
 不超过 SN_GEN_SYNC_THRESHOLD 当场完成，更多转后台任务（进度、可取消）；服务重启时没跑完的任务视为失败。
 生成（含取消）、删号与分配共用 PI 操作锁；同一前缀的生成另由前缀锁串行。
@@ -33,9 +40,11 @@
 
 from __future__ import annotations
 
+import bisect
 import json
 import re
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -54,7 +63,7 @@ from app.db.session import ER_LOCK_NOWAIT, db, error_no, is_deadlock, is_duplica
 from app.modules.order.services import changes, line_void, orders
 from app.modules.org.services import factories
 from app.modules.sn.services import bill_stats, registry, rules, seg
-from app.platform import audit, locks
+from app.platform import audit, files, locks
 
 log = structlog.get_logger()
 
@@ -72,6 +81,14 @@ SEQ_MAX = "MAX"
 SEQ_RANGE = "RANGE"
 #: 生成详情、预演里最多列出的空号段数（合计枚数照常给全）
 GAP_LIST_MAX = 500
+#: 预演、生成详情里最多列出的重号段数（合计枚数照常给全）
+DUP_LIST_MAX = 100
+#: 预演里存下的重号明细（导出用）最多几条
+DUP_DETAIL_MAX = 100_000
+#: 跳过重号、往后补足最多几轮（每轮补上的号再查一遍；成段重号通常两轮）
+DUP_ROUNDS = 50
+#: 重号来源：本批内部相同
+DUP_BATCH = "BATCH"
 
 JOB_FIELDS = (
     "id",
@@ -158,6 +175,8 @@ def job_json(j: dict | None) -> dict | None:
         out["revoked_qty"] = sum(x["qty"] for x in plan["items"] if x.get("revoked"))
         # 确认生成时同前缀别的 PI 先生成了：号段自动顺延到新的最大号之后（与预演时不同）
         out["shifted"] = bool(plan.get("shifted"))
+        # 重号（2026-12-15）：用户确认跳过的号（汇总，见 _dup_summary）；没有为 None
+        out["dup"] = plan.get("dup") if (plan.get("dup") or {}).get("qty") else None
     return out
 
 
@@ -528,9 +547,15 @@ def seq_choice(
 
 
 class _Taker:
-    """按流水来源依次切号：先用 free（升序的空闲段），用完从 overflow 起接着编。"""
+    """按流水来源依次切号：先用 free（升序的空闲段），用完从 overflow 起接着编。
+    avoid：要跳过的流水（重号，见 _plan），free 与接着编的号里都不用它们。"""
 
-    def __init__(self, free: list[tuple[int, int]], overflow: int) -> None:
+    def __init__(self, free: list[tuple[int, int]], overflow: int, avoid: list[tuple[int, int]] | None = None) -> None:
+        self.avoid = seg.merge(avoid or [])
+        self._starts = [a for a, _ in self.avoid]
+        if self.avoid:
+            # 逐段去掉（保持 free 原来的先后：起止号内的空闲流水在前，所选空号段在后）
+            free = [g for f in free for g in seg.subtract([f], self.avoid)]
         self.free = free
         self.i = 0
         self.pos = free[0][0] if free else 0
@@ -554,8 +579,9 @@ class _Taker:
                     self.pos = b + 1
             else:
                 a = max(self.overflow, floor or 0)
-                b = a + n - 1
-                self.over += n
+                a, lim = self._clear(a)
+                b = min(a + n - 1, lim)
+                self.over += b - a + 1
                 self.overflow = b + 1
             n -= b - a + 1
             if out and out[-1][1] + 1 == a:
@@ -564,13 +590,32 @@ class _Taker:
                 out.append([a, b])
         return out
 
+    def _clear(self, a: int) -> tuple[int, int]:
+        """从 a 起第一个不跳过的流水，及从它起连续不跳过的最后一个流水（之后是要跳过的；没有为 INF）。"""
+        if not self.avoid:
+            return a, seg.INF
+        i = bisect.bisect_right(self._starts, a) - 1
+        if i >= 0 and self.avoid[i][1] >= a:
+            # 合并后的跳过段互不相邻：跳过这一段后的流水一定不跳过
+            a = self.avoid[i][1] + 1
+        i += 1
+        return a, (self.avoid[i][0] - 1 if i < len(self.avoid) else seg.INF)
 
-def _assign(prefix: str, todo: list[Line], last: int, seq: dict, second: bool = False) -> dict:
+
+def _assign(
+    prefix: str,
+    todo: list[Line],
+    last: int,
+    seq: dict,
+    second: bool = False,
+    avoid: list[tuple[int, int]] | None = None,
+) -> dict:
     """按排号顺序给每个物料行切号（同一前缀下各 PI 共用一套流水，last 为前缀最大号）：
     - MAX：依次接在前缀最大号之后；
     - RANGE：先用起止号内空着的流水，再用所选空号段，仍不够的接在 max(最大号, 止号) 之后。
     起始号（PI 登记的）：接在最大号之后时第一个号不小于它，跳过的流水成为空号段。
-    返回各行号段与来源、生成后的最大号与各来源枚数。second：第二 SN（按 res2 的起始号；只从最大号之后接着编）。"""
+    返回各行号段与来源、生成后的最大号与各来源枚数。second：第二 SN（按 res2 的起始号；只从最大号之后接着编）。
+    avoid：要跳过的流水（重号，见 _plan）。"""
     floor = next(
         (r.seq_start for r in ((x.res2 if second else x.res) for x in todo) if r is not None and r.seq_start), None
     )
@@ -586,7 +631,7 @@ def _assign(prefix: str, todo: list[Line], last: int, seq: dict, second: bool = 
                 raise biz(ErrorCode.GEN_GAP_INVALID, start=a, end=b)
         extra = seg.subtract(picked, in_range)
         tail_from = max(last, hi) + 1
-        taker = _Taker(in_range + extra, tail_from)
+        taker = _Taker(in_range + extra, tail_from, avoid)
         for x in todo:
             segs = taker.take(x.quota, floor)
             tail = seg.total(seg.intersect([tuple(g) for g in segs], [(tail_from, seg.INF)]))
@@ -597,7 +642,7 @@ def _assign(prefix: str, todo: list[Line], last: int, seq: dict, second: bool = 
             lines[(x.bill_no, x.seq)] = {"segs": segs, "src": SEQ_RANGE, "tail": tail, "gap": gap}
     else:
         tail_from = last + 1
-        taker = _Taker([], tail_from)
+        taker = _Taker([], tail_from, avoid)
         for x in todo:
             segs = taker.take(x.quota, floor)
             over += x.quota
@@ -610,6 +655,231 @@ def _assign(prefix: str, todo: list[Line], last: int, seq: dict, second: bool = 
         "gap_qty": gap_qty,
         "overflow_qty": over,
         "tail_from": max(tail_from, floor or 0),
+    }
+
+
+# ================================================================== 重号（2026-12-15）
+
+
+def _ranges(xs) -> list[list[int]]:
+    """流水集合 → 合并后的号段 [[起, 止], …]。"""
+    out: list[list[int]] = []
+    for q in sorted(xs):
+        if out and out[-1][1] + 1 == q:
+            out[-1][1] = q
+        else:
+            out.append([q, q])
+    return out
+
+
+def _seq_set(ranges) -> list[int]:
+    return [q for a, b in ranges or [] for q in range(int(a), int(b) + 1)]
+
+
+def _dup_needed(todo: list[Line], dual: bool) -> bool:
+    """要不要逐号查重：本次的前缀（双 SN 含第二前缀）与别的前缀互为开头（rules.overlap_exists），或规则带附件项次且
+    后连接符拼不开（项次 1 + 流水 10001 与项次 11 + 流水 0001 相同）。都不是时编不出与别人相同的号，不查。"""
+    specs = {x.res.spec() for x in todo if x.res is not None and x.res.ready}
+    if dual:
+        specs |= {x.res2.spec() for x in todo if x.res2 is not None and x.res2.ready}
+    return _dup_needed_specs(specs)
+
+
+def _dup_needed_specs(specs) -> bool:
+    memo: dict[str, bool] = {}
+    for sp in specs:
+        if sp.with_attach and not sp.attach_safe:
+            return True
+        if sp.prefix not in memo:
+            memo[sp.prefix] = rules.overlap_exists(sp.prefix)
+        if memo[sp.prefix]:
+            return True
+    return False
+
+
+def _line_sns(src: tuple):
+    """一个物料行的号（流水, 完整 SN），按号段先后。src = (规则, 号段, 自动突破, 米数, 单位, 附件项次)。"""
+    spec, segs, grow, length, unit, attach = src
+    for a, b in segs:
+        parts = codec.split_by_width(a, b, spec) if grow else [(a, b, spec.seq_len)]
+        for s0, e0, w in parts:
+            ws = codec.widen(spec, w) if w != spec.seq_len else spec
+            for q in range(s0, e0 + 1):
+                yield q, codec.format_sn(q, ws, length, unit, attach)
+
+
+def _dup_sources(items: list[dict], lines: dict[tuple[str, int], Line]) -> list[tuple[dict, tuple, tuple | None]]:
+    """预演计划的物料行 → 查重用的（行, 第一 SN 来源, 第二 SN 来源）。"""
+    out = []
+    for it in items:
+        x = lines[(it["bill_no"], it["seq"])]
+        sub = it.get("sub")
+        src1 = (x.res.spec(), it["segs"], it["seq_grow"], it["length"], it.get("unit"), it["attach"])
+        src2 = (
+            None
+            if sub is None
+            else (x.res2.spec(), sub["segs"], sub["seq_grow"], sub["length"], sub.get("unit"), it["attach"])
+        )
+        out.append((it, src1, src2))
+    return out
+
+
+def _lookup(sns: list[str], cache: dict[str, dict | None], latest: bool) -> None:
+    """查全公司 SN 登记：cache[sn] = {pi, origin, slot}（已有）/ None（没有）。latest（生成事务内）：在独立短事务里读
+    最新已提交的（本事务的一致性快照可能早于先生成的那一笔的提交；不加锁读，免得锁住还不存在的键的间隙）。"""
+    todo = [sn for sn in dict.fromkeys(sns) if sn not in cache]
+    if not todo:
+        return
+    if latest and db.tx_local() is not None:
+        with db.new_tx():
+            _lookup_rows(todo, cache)
+    else:
+        _lookup_rows(todo, cache)
+
+
+def _lookup_rows(sns: list[str], cache: dict[str, dict | None]) -> None:
+    for i in range(0, len(sns), 1000):
+        part = sns[i : i + 1000]
+        for sn in part:
+            cache[sn] = None
+        hits = db.all(f"SELECT sn, kind FROM sn_registry WHERE sn IN ({marks(len(part))})", *part)
+        first = [h["sn"] for h in hits if int(h["kind"]) == registry.FIRST]
+        second = [h["sn"] for h in hits if int(h["kind"]) == registry.SECOND]
+        for sn in first:
+            cache[sn] = {"pi": "-", "origin": util.ORIGIN_GEN, "slot": 1}
+        for sn in second:
+            cache[sn] = {"pi": "-", "origin": util.ORIGIN_GEN, "slot": 2}
+        if first:
+            for r in db.all(f"SELECT sn, pi_no, origin FROM sn_item WHERE sn IN ({marks(len(first))})", *first):
+                cache[r["sn"]] = {"pi": r["pi_no"], "origin": r["origin"], "slot": 1}
+        if second:
+            for r in db.all(
+                "SELECT s.sn2, s.seq_pi_no, i.origin FROM sn_item_sub s LEFT JOIN sn_item i ON i.id = s.item_id "
+                f"WHERE s.sn2 IN ({marks(len(second))})",
+                *second,
+            ):
+                cache[r["sn2"]] = {"pi": r["seq_pi_no"], "origin": r["origin"] or util.ORIGIN_GEN, "slot": 2}
+
+
+def _find_dups(
+    pi: str, sources: list[tuple[dict, tuple, tuple | None]], cache: dict[str, dict | None], latest: bool
+) -> list[dict]:
+    """逐号查重：本批的号（双 SN 第 i 个第一 SN 与第 i 个第二 SN 为一件）与全公司 SN 登记相同，或与本批前面的号相同
+    （本批内部），这一件即重号（双 SN 两个号一起跳过）。返回重号（按本批的先后）：slot 重的是第一 / 第二 SN、sn、
+    seq（重的那个号的流水）、seq1 / seq2（这一件的第一、第二 SN 流水，跳过用）、物料行与和谁重号（hit_pi、hit_origin：
+    GEN 生成 / IMPORT 导入 / BATCH 本批内部，hit_slot 对方是第一 / 第二 SN，本批内部时 hit_line 为前面那个号的
+    「单据编号/行号」）。"""
+    per = []
+    sns: list[str] = []
+    for it, s1, s2 in sources:
+        l1 = list(_line_sns(s1))
+        l2 = list(_line_sns(s2)) if s2 is not None else None
+        per.append((it, l1, l2))
+        sns += [x for _, x in l1]
+        if l2:
+            sns += [x for _, x in l2]
+    _lookup(sns, cache, latest)
+    seen: dict[str, tuple[str, int]] = {}
+    out: list[dict] = []
+    for it, l1, l2 in per:
+        here = f"{it['bill_no']}/{it['seq']}"
+        for i, (q1, sn1) in enumerate(l1):
+            q2, sn2 = l2[i] if l2 else (None, None)
+            pair = [(1, q1, sn1)] + ([] if sn2 is None else [(2, q2, sn2)])
+            hit = None
+            for slot, q, sn in pair:
+                h = cache.get(sn)
+                if h is not None:
+                    hit = (slot, q, sn, h["pi"], h["origin"], h["slot"], None)
+                elif sn in seen:
+                    line, other_slot = seen[sn]
+                    hit = (slot, q, sn, pi, DUP_BATCH, other_slot, line)
+                elif slot == 2 and sn == sn1:
+                    hit = (slot, q, sn, pi, DUP_BATCH, 1, here)
+                if hit is not None:
+                    break
+            if hit is None:
+                seen[sn1] = (here, 1)
+                if sn2 is not None:
+                    seen[sn2] = (here, 2)
+                continue
+            slot, q, sn, hpi, horigin, hslot, hline = hit
+            out.append(
+                {
+                    "slot": slot,
+                    "sn": sn,
+                    "seq": q,
+                    "seq1": q1,
+                    "seq2": q2,
+                    "bill_no": it["bill_no"],
+                    "line_seq": it["seq"],
+                    "hit_pi": hpi,
+                    "hit_origin": horigin,
+                    "hit_slot": hslot,
+                    "hit_line": hline,
+                }
+            )
+    return out
+
+
+def _dup_row(d: dict) -> list:
+    """重号明细（存进预演，导出用）：[SN, 流水, 第一/第二 SN, 单据编号, 行号, 和谁重号的 PI, 来源, 对方第一/第二 SN,
+    本批内部时前面那个号的单据编号/行号]。"""
+    return [
+        d["sn"],
+        d["seq"],
+        d["slot"],
+        d["bill_no"],
+        d["line_seq"],
+        d["hit_pi"],
+        d["hit_origin"],
+        d["hit_slot"],
+        d.get("hit_line"),
+    ]
+
+
+def _dup_summary(found: list[dict], qty: int) -> dict:
+    """重号汇总（预演、确认框、生成详情）：qty 跳过的件数；segments 按号段合并（同一物料行、同一个 SN 位、和同一处
+    重号、流水连续的合成一段），最多 DUP_LIST_MAX 段，segment_total 为合计段数；percent 占本批的百分比，
+    warn 超过 SN_DUP_WARN_PERCENT 时提示「建议更换前缀」（不拦）。"""
+    segs: list[dict] = []
+    for d in found:
+        k = (d["bill_no"], d["line_seq"], d["slot"], d["hit_pi"], d["hit_origin"], d["hit_slot"], d.get("hit_line"))
+        last = segs[-1] if segs else None
+        if last is not None and last["_k"] == k and last["end_seq"] + 1 == d["seq"]:
+            last["end_seq"] = d["seq"]
+            last["end_sn"] = d["sn"]
+            last["qty"] += 1
+            continue
+        segs.append(
+            {
+                "_k": k,
+                "slot": d["slot"],
+                "bill_no": d["bill_no"],
+                "line_seq": d["line_seq"],
+                "start_seq": d["seq"],
+                "end_seq": d["seq"],
+                "start_sn": d["sn"],
+                "end_sn": d["sn"],
+                "qty": 1,
+                "hit_pi": d["hit_pi"],
+                "hit_origin": d["hit_origin"],
+                "hit_slot": d["hit_slot"],
+                "hit_line": d.get("hit_line"),
+            }
+        )
+    for g in segs:
+        g.pop("_k")
+    n = len(found)
+    pct = settings.dup_warn_percent
+    return {
+        "qty": n,
+        "segments": segs[:DUP_LIST_MAX],
+        "segment_total": len(segs),
+        "truncated": len(segs) > DUP_LIST_MAX,
+        "percent": round(n * 100 / qty, 1) if qty else 0,
+        "warn_percent": pct,
+        "warn": qty > 0 and n * 100 > pct * qty,
     }
 
 
@@ -1081,10 +1351,19 @@ def _one_prefix(todo: list[Line], second: bool) -> str | None:
     raise biz(ErrorCode.GEN_MULTI_PREFIX, detail=("第二SN " if second else "") + "；".join(parts))
 
 
-def _plan(pi: str, scope: str, keys: list[tuple[str, int]], seq: dict | None = None) -> dict:
+def _plan(
+    pi: str,
+    scope: str,
+    keys: list[tuple[str, int]],
+    seq: dict | None = None,
+    skip: dict | None = None,
+    search: bool = True,
+) -> dict:
     """按排号顺序（见 _gen_order）给每个还有额度的物料行切号（整行额度，不拆行），接在本 PI 规则前缀的最大号之后；
     流水来源见 seq（默认 MAX）。返回计划（不落库）；不能生成时 issues 非空。
-    可生成时另带 lower_pending：同前缀没选中的行里还有更小项次没生成（只提示，不拦，不参与确认生成时的比对）。"""
+    可生成时另带 lower_pending：同前缀没选中的行里还有更小项次没生成（只提示，不拦，不参与确认生成时的比对）。
+    重号（2026-12-15）：skip 为已确认跳过的流水（{first, second}：[[起, 止], …]），search 时另逐号查重并跳过、补足；
+    计划另带 skip（实际跳过的流水）、dup（重号汇总，见 _dup_summary）与 dup_detail（重号明细，导出用）。"""
     seq = seq or {"mode": SEQ_MAX}
     ls = _gen_order(_load_lines(pi, keys), scope)
     todo = [x for x in ls if x.quota > 0]
@@ -1133,15 +1412,80 @@ def _plan(pi: str, scope: str, keys: list[tuple[str, int]], seq: dict | None = N
     qty = quota
     if qty > settings.gen_max_per_run:
         raise biz(ErrorCode.GEN_QTY_OVER_MAX, qty=qty, max=settings.gen_max_per_run)
-    got = _assign(prefix, todo, base, seq)
+    # 双 SN：第二 SN 在第二前缀下从最大号之后接着编（按第二 SN 的起始号），同一物料行内第 i 个对第 i 个
     dual = bool(todo) and todo[0].dual
+    prefix2 = base2 = None
     if dual:
-        # 双 SN：第二 SN 在第二前缀下从最大号之后接着编（按第二 SN 的起始号），同一物料行内第 i 个对第 i 个
         with rules.second():
             prefix2 = _one_prefix(todo, True)
             base2 = rules.prefix_last(prefix2)
-            got2 = _assign(prefix2, todo, base2, {"mode": SEQ_MAX}, second=True)
         out["dual"] = True
+    # 重号（2026-12-15）：skip 为预演时已确认跳过的流水（确认生成时照样跳过）；search 时逐号查重，重号的这一件
+    # （双 SN 第一、第二 SN 一起）跳过、往后补足，补上的号再查，直到没有重号
+    skip = skip or {}
+    avoid1 = set(_seq_set(skip.get("first")))
+    avoid2 = set(_seq_set(skip.get("second")))
+    check = search and _dup_needed(todo, dual)
+    cache: dict[str, dict | None] = {}
+    found_all: list[dict] = []
+    for _ in range(DUP_ROUNDS):
+        got = _assign(prefix, todo, base, seq, avoid=_ranges(avoid1))
+        got2 = None
+        if dual:
+            with rules.second():
+                got2 = _assign(prefix2, todo, base2, {"mode": SEQ_MAX}, second=True, avoid=_ranges(avoid2))
+        out["items"] = _items_of(todo, got, got2)
+        if not check:
+            break
+        found = _find_dups(pi, _dup_sources(out["items"], {(x.bill_no, x.seq): x for x in todo}), cache, False)
+        if not found:
+            break
+        found_all += found
+        for d in found:
+            avoid1.add(d["seq1"])
+            if dual:
+                avoid2.add(d["seq2"])
+    else:
+        raise biz(ErrorCode.GEN_DUP_TOO_MANY, n=len(found_all))
+    out["skip"] = {"first": _ranges(avoid1), "second": _ranges(avoid2)}
+    out["dup"] = _dup_summary(found_all, qty)
+    out["dup_detail"] = [_dup_row(d) for d in found_all[:DUP_DETAIL_MAX]]
+    out["qty"] = qty
+    out["start_seq"] = min(x["start_seq"] for x in out["items"])
+    out["end_seq"] = max(x["end_seq"] for x in out["items"])
+    # 生成后的前缀最大号（生成只增不减）
+    out["new_last"] = max(got["top"], out["end_seq"])
+    # 用到的空闲流水（手动起止号内）、所选空号段与溢出（从最大号之后接着编）的枚数
+    out["range_qty"] = got["range_qty"]
+    out["gap_qty"] = got["gap_qty"]
+    out["overflow_qty"] = got["overflow_qty"]
+    # 接在最大号之后的号从哪个流水起
+    out["tail_from"] = got["tail_from"]
+    # 早先的共用前缀、号段预留字段已取消（同一前缀各 PI 共用一套流水）：保留字段，页面接口不变
+    out["shared_pis"] = []
+    out["reserve"] = None
+    out["reserve_start"] = None
+    out["start_sn"] = out["items"][0]["start_sn"]
+    out["end_sn"] = out["items"][-1]["end_sn"]
+    if dual:
+        subs = [x["sub"] for x in out["items"]]
+        out["sub"] = {
+            "prefix": prefix2,
+            "base_last_seq": base2,
+            "start_seq": min(x["start_seq"] for x in subs),
+            "end_seq": max(x["end_seq"] for x in subs),
+            "new_last": max(got2["top"], max(x["end_seq"] for x in subs)),
+            "tail_from": got2["tail_from"],
+            "start_sn": subs[0]["start_sn"],
+            "end_sn": subs[-1]["end_sn"],
+        }
+    return out
+
+
+def _items_of(todo: list[Line], got: dict, got2: dict | None) -> list[dict]:
+    """按切好的号段（_assign）组成计划的物料行（双 SN 时 got2 为第二 SN 的号段，同一物料行内第 i 个对第 i 个）。"""
+    dual = got2 is not None
+    items: list[dict] = []
     for x in todo:
         n = x.quota
         spec = x.res.spec()
@@ -1174,7 +1518,7 @@ def _plan(pi: str, scope: str, keys: list[tuple[str, int]], seq: dict | None = N
                 "end_seq_text": list2[-1]["end_seq_text"],
                 **_rule_fields(x.res2, spec2),
             }
-        out["items"].append(
+        items.append(
             {
                 "bill_no": x.bill_no,
                 "seq": x.seq,
@@ -1212,36 +1556,7 @@ def _plan(pi: str, scope: str, keys: list[tuple[str, int]], seq: dict | None = N
                 "sub": sub,
             }
         )
-    out["qty"] = qty
-    out["start_seq"] = min(x["start_seq"] for x in out["items"])
-    out["end_seq"] = max(x["end_seq"] for x in out["items"])
-    # 生成后的前缀最大号（生成只增不减）
-    out["new_last"] = max(got["top"], out["end_seq"])
-    # 用到的空闲流水（手动起止号内）、所选空号段与溢出（从最大号之后接着编）的枚数
-    out["range_qty"] = got["range_qty"]
-    out["gap_qty"] = got["gap_qty"]
-    out["overflow_qty"] = got["overflow_qty"]
-    # 接在最大号之后的号从哪个流水起
-    out["tail_from"] = got["tail_from"]
-    # 早先的共用前缀、号段预留字段已取消（同一前缀各 PI 共用一套流水）：保留字段，页面接口不变
-    out["shared_pis"] = []
-    out["reserve"] = None
-    out["reserve_start"] = None
-    out["start_sn"] = out["items"][0]["start_sn"]
-    out["end_sn"] = out["items"][-1]["end_sn"]
-    if dual:
-        subs = [x["sub"] for x in out["items"]]
-        out["sub"] = {
-            "prefix": prefix2,
-            "base_last_seq": base2,
-            "start_seq": min(x["start_seq"] for x in subs),
-            "end_seq": max(x["end_seq"] for x in subs),
-            "new_last": max(got2["top"], max(x["end_seq"] for x in subs)),
-            "tail_from": got2["tail_from"],
-            "start_sn": subs[0]["start_sn"],
-            "end_sn": subs[-1]["end_sn"],
-        }
-    return out
+    return items
 
 
 def _rule_fields(res: rules.Resolved, spec: codec.Spec) -> dict:
@@ -1323,6 +1638,7 @@ def preview(
     plan = _plan(pi, sc, keys, seq)
     gap = gaps_of(pi)
     if plan["issues"]:
+        plan.pop("dup_detail", None)
         return {**plan, "generatable": False, "limits": limits(), "gaps": gap}
     now = util.now()
     token = util.token_hex()
@@ -1340,6 +1656,7 @@ def preview(
         now,
         expires,
     )
+    plan.pop("dup_detail", None)
     return {
         **plan,
         "generatable": True,
@@ -1398,8 +1715,10 @@ def _shifted(a: dict, b: dict) -> bool:
 # ================================================================== 生成
 
 
-def generate(cu: CurrentUser, token: str | None) -> dict:
-    """凭预演令牌生成。占用 PI 操作锁（后台任务结束时释放）。"""
+def generate(cu: CurrentUser, token: str | None, skip_dups: bool = False) -> dict:
+    """凭预演令牌生成。占用 PI 操作锁（后台任务结束时释放）。
+    预演有重号（dup.qty > 0）时须带 skip_dups（用户在确认框选「跳过这些号继续生成」），
+    否则报 GEN_DUP_CONFIRM_REQUIRED。"""
     p = None if util.blank(token) else db.one("SELECT * FROM sn_gen_preview WHERE token = %s", util.trim(token))
     # 同前缀别的 PI 在预演后先生成（前缀最大号变大）：物料行、数量、规则不变时自动顺延到新的最大号之后，
     # 结果里给出实际号段（shifted）；手动起止号内的号被占用、项次拦截等变了时报预演已失效
@@ -1415,7 +1734,11 @@ def generate(cu: CurrentUser, token: str | None) -> dict:
         stored = json.loads(p["plan_json"])
         keys = [tuple(k) for k in stored["keys"]]
         cu.check_write(*orders.bill_orgs(k[0] for k in keys))
-        fresh = _plan(pi, stored["scope"], keys, stored.get("seq"))
+        n_dup = int((stored.get("dup") or {}).get("qty") or 0)
+        if n_dup and not skip_dups:
+            raise biz(ErrorCode.GEN_DUP_CONFIRM_REQUIRED, n=n_dup)
+        # 预演时确认跳过的流水照样跳过；新出现的重号在生成事务里排队后再查（_generate_in_tx）
+        fresh = _plan(pi, stored["scope"], keys, stored.get("seq"), stored.get("skip"), search=False)
         # 确认生成时再查一次前缀能否用：自定义前缀在预演后被别的规则占用（尚未归属的版本，或别的 PI 按别的进制 /
         # 位数用了）时报前缀冲突 / 格式锁定（页面弹窗提示）
         for i in fresh["issues"]:
@@ -1450,7 +1773,13 @@ def generate(cu: CurrentUser, token: str | None) -> dict:
                 pi,
                 p["token"],
                 json.dumps(
-                    {**fresh, "keys": stored["keys"], "shifted": _shifted(stored, fresh)},
+                    {
+                        **fresh,
+                        "keys": stored["keys"],
+                        "shifted": _shifted(stored, fresh),
+                        # 重号汇总沿用预演的（生成详情显示跳过了哪些号；明细只留在预演里，导出用）
+                        "dup": stored.get("dup"),
+                    },
                     ensure_ascii=False,
                     separators=(",", ":"),
                 ),
@@ -1603,7 +1932,7 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
             "VALUES (%s, 0, 1, %s, %s, %s)",
             (p, cu.emp_no, now, now),
         )
-    fresh = _plan(pi, plan["scope"], [tuple(k) for k in plan["keys"]], plan.get("seq"))
+    fresh = _plan(pi, plan["scope"], [tuple(k) for k in plan["keys"]], plan.get("seq"), plan.get("skip"), search=False)
     if (
         fresh["issues"]
         or fresh["prefix"] != prefix
@@ -1613,8 +1942,10 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
         raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
     shifted = bool(plan.get("shifted")) or _shifted(plan, fresh)
     keys = plan["keys"]
+    dup = plan.get("dup")
+    fresh.pop("dup_detail", None)
     plan.clear()
-    plan.update({**fresh, "keys": keys, "shifted": shifted})
+    plan.update({**fresh, "keys": keys, "shifted": shifted, "dup": dup})
     # 任务行的号段、计划在事务结束时随状态一起写（_run）：事务中途不锁任务行，进度、取消另用短连接写它
     _lock_row(
         "sn_pi_counter",
@@ -1667,6 +1998,9 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
             _clear_seq_start(pi, plan["items"])
     # 登记的起始号只管这一次生成：生成后清掉（之后流水接续）——所选单据的单据规则，没有单据规则的单据用的 PI 默认规则
     _clear_seq_start(pi, plan["items"])
+    # 重号（2026-12-15）：前缀入场排队之后（互为开头的前缀串行，先生成的先用）按最新已提交的数据再查一遍；
+    # 预演之后才出现的重号报预演已失效（重新预演即列出），预演时确认跳过的号照样跳过（已不在计划的号段里）
+    _recheck_dups(pi, plan, versions, versions2, prefix, prefix2)
     for no in sorted({x["bill_no"] for x in plan["items"]}):
         changes.ensure_ledger(no)
         # 写号之前先给台账加共享锁：订单变更正在改这张单的暂停时等它提交，之后改暂停的等这次生成提交，
@@ -1811,8 +2145,93 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
                         f"{x['seq']}@{_segs_text(x['sub'])}[{versions2[x['sub']['rule_key']]['id']}]" for x in items
                     )
                 )
+                + _dup_audit_text(plan.get("dup"), no)
             ),
         )
+
+
+def _dup_audit_text(dup: dict | None, bill_no: str) -> str:
+    """操作痕迹里这张单据跳过的重号（用户在确认框确认跳过的）：号段与和谁重号；没有为空串。"""
+    segs = [g for g in (dup or {}).get("segments") or [] if g["bill_no"] == bill_no]
+    if not segs:
+        return ""
+    text = ",".join(
+        f"{g['start_sn']}~{g['end_sn']}({g['qty']},{'SN2 ' if g['slot'] == 2 else ''}{g['hit_origin']}:{g['hit_pi']})"
+        for g in segs[:20]
+    )
+    more = "" if len(segs) <= 20 and not (dup or {}).get("truncated") else " …"
+    return f" dup_skipped={sum(g['qty'] for g in segs)} [{text}{more}]"
+
+
+#: 重号明细导出的列
+DUP_EXPORT_HEADERS = [
+    "SN",
+    "流水（十进制）",
+    "第一/第二 SN",
+    "单据编号",
+    "行号",
+    "和谁重号（PI）",
+    "来源",
+    "对方是第一/第二 SN",
+    "本批内部：前面的号所在单据/行号",
+]
+_DUP_ORIGIN_TEXT = {util.ORIGIN_GEN: "生成", util.ORIGIN_IMPORT: "导入", DUP_BATCH: "本批内部"}
+
+
+def dup_export(cu: CurrentUser, token: str | None) -> Iterator[bytes]:
+    """导出预演的重号明细（xlsx）：只对发起人有效；最多 DUP_DETAIL_MAX 条（超过时只导出前面的）。"""
+    p = None if util.blank(token) else db.one("SELECT * FROM sn_gen_preview WHERE token = %s", util.trim(token))
+    if p is None or p["created_by"] != cu.emp_no:
+        raise biz(ErrorCode.GEN_PREVIEW_REQUIRED)
+    plan = json.loads(p["plan_json"])
+    slot = {1: "第一 SN", 2: "第二 SN"}
+    rows = (
+        [sn, seq, slot.get(sl, sl), bill, line, hpi, _DUP_ORIGIN_TEXT.get(ho, ho), slot.get(hs, hs), hl or ""]
+        for sn, seq, sl, bill, line, hpi, ho, hs, hl in plan.get("dup_detail") or []
+    )
+    return files.xlsx_bytes("重号明细", DUP_EXPORT_HEADERS, rows)
+
+
+def _recheck_dups(
+    pi: str, plan: dict, versions: dict[str, dict], versions2: dict[str, dict], prefix: str, prefix2: str | None
+) -> None:
+    """生成事务内、写号之前：要查重时（_dup_needed_specs）先按前缀入场排队，再按最新已提交的数据逐号查重；
+    有重号报 GEN_PREVIEW_CHANGED。"""
+    specs = {rules.spec_of(v) for v in versions.values()} | {rules.spec_of(v) for v in versions2.values()}
+    if not _dup_needed_specs(specs):
+        return
+    rules.enter_overlap(prefix, pi)
+    if prefix2:
+        with rules.second():
+            rules.enter_overlap(prefix2, pi)
+    sources = []
+    for it in plan["items"]:
+        sub = it.get("sub")
+        src1 = (
+            rules.spec_of(versions[it["rule_key"]]),
+            it["segs"],
+            it["seq_grow"],
+            it["length"],
+            it.get("unit"),
+            it["attach"],
+        )
+        src2 = (
+            None
+            if sub is None
+            else (
+                rules.spec_of(versions2[sub["rule_key"]]),
+                sub["segs"],
+                sub["seq_grow"],
+                sub["length"],
+                sub.get("unit"),
+                it["attach"],
+            )
+        )
+        sources.append((it, src1, src2))
+    found = _find_dups(pi, sources, {}, latest=True)
+    if found:
+        log.info("gen_new_dups", pi=pi, n=len(found), first=found[0]["sn"])
+        raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
 
 
 _INSERT_SUB = (
