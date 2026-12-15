@@ -294,7 +294,7 @@ class ErrorCode(Enum):
     REPORT_REGISTER_HEADER = (
         400,
         "导入文件前 10 行里没有找到认识的列名（订单、年度、生产组织、打标贴日期等SN号登记的列名，"
-        "或「列设置」里新增的列名）",
+        "或表头上新增的列名）",
     )
     REPORT_REGISTER_IMPORT_TOO_LONG = (400, "第 {row} 行的{field}超过 {max} 字，整个文件未导入")
     REPORT_REGISTER_YEAR = (400, "年度须为 {min}～{max} 的整数（可不填）")

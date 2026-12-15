@@ -8,7 +8,6 @@
         <span><el-button :disabled="!hd.redo" :loading="busy === 'redo'" @click="redo"><el-icon><RefreshRight /></el-icon><span>{{ t("register.redo") }}</span></el-button></span>
       </el-tooltip>
       <el-button @click="openHistory"><el-icon><Clock /></el-icon><span>{{ t("register.history") }}</span></el-button>
-      <el-button @click="openCols"><el-icon><Setting /></el-icon><span>{{ t("register.columns") }}</span></el-button>
       <el-button @click="openImport"><el-icon><Upload /></el-icon><span>{{ t("register.import") }}</span></el-button>
       <el-button :loading="exporting" @click="exportFile"><el-icon><Download /></el-icon><span>{{ t("common.export") }}</span></el-button>
       <!-- 新增：点按钮在表头插入一行；下拉里「从 Excel 粘贴多行」（2026-12-15） -->
@@ -104,7 +103,8 @@
       <div class="fill-body">
         <el-table ref="tableRef" v-loading="state.loading" :data="items" size="small" height="100%" border scrollbar-always-on class="reg-table"
           :class="{ compact: view.compact }" :empty-text="t('common.empty')" row-key="_key" :row-class-name="rowClass" @sort-change="onSort"
-          @row-dblclick="onRowDblclick" @mousedown="onTableMouseDown" @selection-change="onSel" @header-dragend="onColResize">
+          @row-dblclick="onRowDblclick" @mousedown="onTableMouseDown" @selection-change="onSel" @header-dragend="onColResize"
+          @header-contextmenu="onHeaderMenu">
           <el-table-column type="selection" width="36" align="center" :selectable="(r: Row) => !!r.id" />
           <el-table-column prop="id" :label="t('register.no')" width="72" align="left" sortable="custom">
             <template #default="{ row }">
@@ -112,9 +112,14 @@
               <el-tag v-else size="small" type="warning" disable-transitions>{{ t("register.draft") }}</el-tag>
             </template>
           </el-table-column>
-          <!-- 数据列：内置列与新增列按「列设置」的顺序 -->
+          <!-- 数据列：内置列与新增列按列顺序（表头列菜单可插入、移动） -->
           <el-table-column v-for="c in viewCols" :key="c.key" :prop="c.key" :column-key="c.key" :label="colLabel(c)" v-bind="colProps(c)"
             :sortable="c.sortable ? 'custom' : false" :class-name="'edit-col'">
+            <!-- 列名：右键或点 ▾ 打开列菜单（插入、重命名、移动、删除列等，像 Excel 右键列标题；2026-12-15） -->
+            <template #header>
+              <span class="hdr" :title="t('register.hdrTip')">{{ colLabel(c) }}</span>
+              <el-icon class="hdr-more" @click.stop="openHdrMenu($event, c)"><ArrowDown /></el-icon>
+            </template>
             <template #default="{ row }">
               <div v-if="isEditing(row, c.key)" class="cell-edit" :data-edit="row._key + ':' + c.key" @keydown.esc.stop.prevent="cancelEdit"
                 @keydown.tab.prevent="commitAndMove(row, c.key, $event.shiftKey ? -1 : 1)">
@@ -168,39 +173,35 @@
       </div>
     </div>
 
-    <!-- 列设置 -->
-    <el-dialog v-model="colDlg.visible" :title="t('register.colsTitle')" width="720px" destroy-on-close>
-      <p class="muted help top">{{ t("register.colsHelp", { max: colMax }) }}</p>
-      <div class="cols-bar">
-        <span />
-        <el-button v-if="canManageCols" type="primary" size="small" :disabled="customCols.length >= colMax" @click="openCol(null, lastKey)">
-          <el-icon><Plus /></el-icon><span>{{ t("register.colAdd") }}</span>
-        </el-button>
+    <!-- 列菜单（右键列名 / 点 ▾）：像 Excel 右键列标题。内置列不能改名、移动、删除（与「列设置」同一规则） -->
+    <Teleport to="body">
+      <div v-if="hm.col" class="hdr-menu" :style="{ left: hm.x + 'px', top: hm.y + 'px' }" @contextmenu.prevent>
+        <div class="hm-title">
+          <span>{{ colLabel(hm.col) }}</span>
+          <el-tag size="small" :type="hm.col.builtin ? 'info' : 'success'" disable-transitions>{{ hm.col.builtin ? t("register.colBuiltin") : t("register.colCustom") }}</el-tag>
+        </div>
+        <template v-if="hm.col.sortable">
+          <button class="hm-item" @click="hmSort('ascending')"><el-icon><SortUp /></el-icon>{{ t("register.sortAsc") }}</button>
+          <button class="hm-item" @click="hmSort('descending')"><el-icon><SortDown /></el-icon>{{ t("register.sortDesc") }}</button>
+          <div class="hm-sep" />
+        </template>
+        <button class="hm-item" :disabled="!insertAfter(hm.col, -1) || full" @click="insertCol(hm.col, -1)"><el-icon><Back /></el-icon>{{ t("register.colInsertLeft") }}</button>
+        <button class="hm-item" :disabled="full" @click="insertCol(hm.col, 1)"><el-icon><Right /></el-icon>{{ t("register.colInsertRight") }}</button>
+        <div class="hm-sep" />
+        <button class="hm-item" :disabled="hm.col.builtin" @click="renameCol(hm.col)"><el-icon><EditPen /></el-icon>{{ t("register.colRename") }}</button>
+        <button class="hm-item" :disabled="hm.col.builtin || !moveAfter(hm.col, -1)" @click="moveCol(hm.col, -1)"><el-icon><DArrowLeft /></el-icon>{{ t("register.colMoveLeft") }}</button>
+        <button class="hm-item" :disabled="hm.col.builtin || !moveAfter(hm.col, 1)" @click="moveCol(hm.col, 1)"><el-icon><DArrowRight /></el-icon>{{ t("register.colMoveRight") }}</button>
+        <button class="hm-item" :disabled="hm.col.builtin" @click="moveTo(hm.col)"><el-icon><Rank /></el-icon>{{ t("register.colMoveTo") }}</button>
+        <button class="hm-item danger" :disabled="hm.col.builtin" @click="hmDelete(hm.col)"><el-icon><Delete /></el-icon>{{ t("register.colDelete") }}</button>
+        <div class="hm-sep" />
+        <button class="hm-item" :disabled="viewCols.length <= 1" @click="hideCol(hm.col)"><el-icon><Hide /></el-icon>{{ t("register.colHide") }}</button>
+        <p v-if="hm.col.builtin" class="hm-note">{{ t("register.builtinLocked") }}</p>
+        <p v-else-if="full" class="hm-note">{{ t("register.colFull", { max: colMax }) }}</p>
       </div>
-      <el-table :data="cols" size="small" border max-height="420" row-key="key">
-        <el-table-column type="index" :label="t('register.colOrder')" width="64" align="left" />
-        <el-table-column :label="t('register.colLabel')" min-width="200">
-          <template #default="{ row }">{{ colLabel(row) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('register.colKind')" width="90">
-          <template #default="{ row }">
-            <el-tag :type="row.builtin ? 'info' : 'success'" size="small" disable-transitions>{{ row.builtin ? t("register.colBuiltin") : t("register.colCustom") }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="canManageCols" :label="t('common.actions')" width="220">
-          <template #default="{ row }">
-            <el-button link type="primary" :disabled="customCols.length >= colMax" @click="openCol(null, row.key)">{{ t("register.colAddAfter") }}</el-button>
-            <template v-if="!row.builtin">
-              <el-button link type="primary" @click="openCol(row)">{{ t("common.edit") }}</el-button>
-              <el-button link type="danger" @click="removeCol(row)">{{ t("common.delete") }}</el-button>
-            </template>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-dialog>
+    </Teleport>
 
-    <!-- 新增 / 修改列 -->
-    <el-dialog v-model="colForm.visible" :title="colForm.col ? t('register.colEditTitle') : t('register.colCreateTitle')" width="440px"
+    <!-- 移动到… / 修改列：列名与插在哪一列之后（列菜单「移动到…」打开；2026-12-15 起「列设置」弹窗并入表头列菜单） -->
+    <el-dialog v-model="colForm.visible" :title="t('register.colEditTitle')" width="440px"
       :close-on-click-modal="false" append-to-body destroy-on-close>
       <el-form label-position="top" @submit.prevent>
         <el-form-item :label="t('register.colLabel')" required>
@@ -451,9 +452,11 @@
  * - 视图：显示哪些列、列宽（拖动表头边线）、紧凑行，存本机（按账户），不改「列设置」、不影响导出和其他人；
  * - 勾选行批量修改一列、复制为新行、删除：各一条提交，一次「后退」整批撤销；操作日志仍逐行记；
  * - 从 Excel 粘贴多行新增（「新增」下拉，或在表格上直接 Ctrl+V）：预览核对后一次新增；
- * - 键盘：回车保存并到下一行同一列（像 Excel），Tab 到行尾接下一行第一格。
+ * - 键盘：回车保存并到下一行同一列（像 Excel），Tab 到行尾接下一行第一格；
+ * - 列菜单：右键列名（或点 ▾）在表上直接插入、重命名、左移 / 右移、移动到…、删除列，以及隐藏、排序（用原「列设置」同一组接口和规则；
+ *   「列设置」按钮与弹窗去掉）。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox, type TableInstance, type UploadFile, type UploadInstance } from "element-plus";
 import { api, urls } from "@/api";
@@ -480,7 +483,7 @@ const DATE_KEYS: readonly string[] = ["due_text", "qc_sent_text", "qc_ok_text", 
 const MAX_LEN: Record<string, number> = {
   order_text: 500, label_text: 500, line_text: 255, description: 500, due_text: 64, qc_sent_text: 64, qc_ok_text: 64, follow_text: 64, remark: 500,
 };
-/** 数据列：内置列（key 为字段名）或「列设置」里新增的列（key 为 c<id>），按后端给的顺序 */
+/** 数据列：内置列（key 为字段名）或表头上新增的列（key 为 c<id>），按后端给的顺序 */
 type Col = { key: string; label: string; builtin: boolean; sortable: boolean; id?: number; after_key?: string; ver?: number };
 const BUILTIN_I18N: Record<string, string> = {
   order_text: "register.order", year_no: "register.year", factory_code: "register.factory", label_text: "register.label", line_text: "register.line",
@@ -622,7 +625,7 @@ function resetView() {
   saveView();
 }
 const shown = (key: string) => !view.hidden.includes(key);
-/** 显示的数据列（按「列设置」的顺序，去掉隐藏的） */
+/** 显示的数据列（按列顺序，去掉隐藏的） */
 const viewCols = computed(() => cols.value.filter((c) => shown(c.key)));
 const allViewCols = computed(() => [
   ...cols.value.map((c) => ({ key: c.key, label: colLabel(c) })),
@@ -650,8 +653,6 @@ const colMax = ref(20);
 const colLabelMax = ref(32);
 const customCols = computed(() => cols.value.filter((c) => !c.builtin));
 const lastKey = computed(() => cols.value[cols.value.length - 1]?.key || "remark");
-/** 列设置所有页面账户都可改（每次修改记提交与操作日志） */
-const canManageCols = computed(() => !!auth.role);
 const colLabel = (c: Col) => (c.builtin && BUILTIN_I18N[c.key] ? t(BUILTIN_I18N[c.key]) : c.label);
 const colProps = (c: Col) => {
   const p = BUILTIN_PROPS[c.key] || { width: 160 };
@@ -833,27 +834,127 @@ async function remove(row: Row) {
   loadHead();
 }
 
-// ---------------- 列设置（系统管理员、管理员）
-const colDlg = reactive({ visible: false });
+// ---------------- 列菜单：在表头上直接插入、重命名、移动、删除列（2026-12-15）。用「列设置」同一组接口，规则不变：
+// 新增列插在某一列之后、最多 colMax 列；内置列不能改名、移动、删除；每次改动记一条提交和操作日志，可「后退」
+const hm = reactive<{ col: Col | null; x: number; y: number }>({ col: null, x: 0, y: 0 });
+/** 菜单打开的时刻：刚打开时表头为对齐被点的列会滚动一下（晚一帧到），这时不因滚动关菜单 */
+let hmOpenedAt = 0;
+const full = computed(() => customCols.value.length >= colMax.value);
+
+function openHdrMenu(e: MouseEvent, c: Col) {
+  if (edit.key) commitEdit();
+  const menuH = 380, menuW = 220;
+  Object.assign(hm, { col: c, x: Math.min(e.clientX, window.innerWidth - menuW - 8), y: Math.min(e.clientY + 4, window.innerHeight - menuH - 8) });
+  hmOpenedAt = Date.now();
+}
+function onHeaderMenu(column: { property?: string; columnKey?: string }, e: MouseEvent) {
+  const c = cols.value.find((x) => x.key === (column.columnKey || column.property));
+  if (!c) return; // 序号、创建 / 修改人和时间、操作列：用浏览器默认菜单
+  e.preventDefault();
+  openHdrMenu(e, c);
+}
+const closeHdrMenu = () => (hm.col = null);
+const onMenuScroll = () => hm.col && Date.now() - hmOpenedAt > 300 && closeHdrMenu();
+function onMenuOutside(e: Event) {
+  if (hm.col && !(e.target as HTMLElement | null)?.closest?.(".hdr-menu, .hdr-more")) closeHdrMenu();
+}
+const onMenuKey = (e: KeyboardEvent) => e.key === "Escape" && closeHdrMenu();
+
+/** 插入新列时的 after_key：右侧 = 本列之后；左侧 = 完整列顺序里的前一列之后（第一列左侧不能插） */
+function insertAfter(c: Col, side: -1 | 1): string | null {
+  if (side === 1) return c.key;
+  const i = cols.value.findIndex((x) => x.key === c.key);
+  return i > 0 ? cols.value[i - 1].key : null;
+}
+/** 新增列左移 / 右移一格（按显示的列）：右移 = 插到右边那一列之后；左移 = 插到左边那一列的前一列之后（不能移到第一列之前） */
+function moveAfter(c: Col, step: -1 | 1): string | null {
+  const vis = viewCols.value;
+  const vi = vis.findIndex((x) => x.key === c.key);
+  const nb = vis[vi + step];
+  if (!nb) return null;
+  if (step === 1) return nb.key;
+  const pi = cols.value.findIndex((x) => x.key === nb.key);
+  return pi > 0 ? cols.value[pi - 1].key : null;
+}
+
+async function askLabel(title: string, value = "") {
+  try {
+    const r = await ElMessageBox.prompt(t("register.colLabel"), title, {
+      inputValue: value,
+      inputPlaceholder: t("register.colLabel"),
+      inputValidator: (v: string) => (!!v?.trim() && v.trim().length <= colLabelMax.value) || t("register.colLabelRule", { max: colLabelMax.value }),
+      closeOnClickModal: false,
+    });
+    return (r as { value: string }).value.trim();
+  } catch {
+    return null;
+  }
+}
+
+async function colChange(fn: () => Promise<{ items: Col[]; max: number; label_max: number }>, done: string) {
+  try {
+    const r = await fn();
+    ElMessage.success(done);
+    await afterColChange(r);
+  } catch {
+    /* 错误已提示（重名、别人先改了等）；刷新列 */
+    loadCols().catch(() => undefined);
+  }
+}
+
+async function insertCol(c: Col, side: -1 | 1) {
+  closeHdrMenu();
+  const after = insertAfter(c, side);
+  if (!after) return;
+  const label = await askLabel(t(side < 0 ? "register.colInsertLeftTitle" : "register.colInsertRightTitle", { label: colLabel(c) }));
+  if (label) await colChange(() => api.registerColCreate({ label, after_key: after }), t("common.saved"));
+}
+
+async function renameCol(c: Col) {
+  closeHdrMenu();
+  const label = await askLabel(t("register.colRenameTitle", { label: c.label }), c.label);
+  if (label && label !== c.label) await colChange(() => api.registerColUpdate(c.id!, { label, after_key: c.after_key, ver: c.ver }), t("common.saved"));
+}
+
+async function moveCol(c: Col, step: -1 | 1) {
+  closeHdrMenu();
+  const after = moveAfter(c, step);
+  if (after) await colChange(() => api.registerColUpdate(c.id!, { label: c.label, after_key: after, ver: c.ver }), t("common.saved"));
+}
+
+/** 移动到…：一次移到任意一列之后（打开「修改列」，可同时改名） */
+function moveTo(c: Col) {
+  closeHdrMenu();
+  openCol(c);
+}
+
+function hmDelete(c: Col) {
+  closeHdrMenu();
+  removeCol(c);
+}
+
+function hideCol(c: Col) {
+  closeHdrMenu();
+  setShown(shownKeys.value.filter((k) => k !== c.key));
+}
+
+function hmSort(order: "ascending" | "descending") {
+  const c = hm.col!;
+  closeHdrMenu();
+  tableRef.value?.sort(c.key, order); // 触发 sort-change，与点列名旁的箭头相同
+}
+
+// ---------------- 修改列（列名、位置）：列菜单「移动到…」打开；所有账户都可改，每次修改记提交与操作日志
 const colForm = reactive<{ visible: boolean; saving: boolean; col: Col | null; label: string; after: string }>({
   visible: false, saving: false, col: null, label: "", after: "",
 });
 /** 插入位置：所有数据列（修改时不含本列） */
 const afterOptions = computed(() => cols.value.filter((c) => c.key !== colForm.col?.key));
 
-async function openCols() {
-  colDlg.visible = true;
-  try {
-    await loadCols();
-  } catch {
-    /* 错误已提示 */
-  }
-}
-
-function openCol(col: Col | null, after?: string) {
+function openCol(col: Col) {
   colForm.col = col;
-  colForm.label = col?.label || "";
-  colForm.after = col?.after_key || after || lastKey.value;
+  colForm.label = col.label;
+  colForm.after = col.after_key || lastKey.value;
   colForm.visible = true;
 }
 
@@ -866,9 +967,7 @@ async function saveCol() {
   colForm.saving = true;
   try {
     const body = { label: colForm.label.trim(), after_key: colForm.after };
-    const r = colForm.col
-      ? await api.registerColUpdate(colForm.col.id!, { ...body, ver: colForm.col.ver })
-      : await api.registerColCreate(body);
+    const r = await api.registerColUpdate(colForm.col!.id!, { ...body, ver: colForm.col!.ver });
     ElMessage.success(t("common.saved"));
     colForm.visible = false;
     await afterColChange(r);
@@ -1367,7 +1466,7 @@ async function savePaste() {
 /** 在本页（没在改单元格、焦点不在输入框、没开弹窗）按 Ctrl+V：打开「从 Excel 粘贴多行」并带上剪贴板内容 */
 const rootEl = ref<HTMLElement>();
 function onDocPaste(e: ClipboardEvent) {
-  if (edit.key || pst.visible || bat.visible || imp.visible || colDlg.visible || hist.visible) return;
+  if (edit.key || pst.visible || bat.visible || imp.visible || colForm.visible || hist.visible) return;
   if (!rootEl.value || !rootEl.value.offsetParent) return; // 页签切走（keep-alive）时不处理
   const el = e.target as HTMLElement | null;
   if (el?.closest("input, textarea, [contenteditable=true], .el-popper, .el-overlay")) return;
@@ -1431,6 +1530,10 @@ async function exportFile() {
 onMounted(async () => {
   document.addEventListener("mousedown", onDocDown, true);
   document.addEventListener("paste", onDocPaste);
+  document.addEventListener("mousedown", onMenuOutside, true);
+  document.addEventListener("keydown", onMenuKey);
+  window.addEventListener("resize", closeHdrMenu);
+  document.addEventListener("scroll", onMenuScroll, true);
   loadView();
   loadOptions();
   try {
@@ -1443,7 +1546,12 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   document.removeEventListener("mousedown", onDocDown, true);
   document.removeEventListener("paste", onDocPaste);
+  document.removeEventListener("mousedown", onMenuOutside, true);
+  document.removeEventListener("keydown", onMenuKey);
+  window.removeEventListener("resize", closeHdrMenu);
+  document.removeEventListener("scroll", onMenuScroll, true);
 });
+onDeactivated(closeHdrMenu);
 usePageRefresh(async () => {
   loadOptions();
   await loadCols().catch(() => undefined);
@@ -1480,6 +1588,11 @@ usePageRefresh(async () => {
 .small { font-size: 11px; }
 .cols-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 12px; }
 .help { margin: 10px 0 0; font-size: 12px; line-height: 1.6; }
+/* 列名与 ▾：▾ 平时淡显，悬停表头时显出 */
+.hdr { cursor: context-menu; }
+.hdr-more { margin-left: 2px; vertical-align: middle; font-size: 12px; color: var(--el-text-color-placeholder); cursor: pointer; opacity: 0.35; }
+.reg-table :deep(th:hover) .hdr-more { opacity: 1; }
+.hdr-more:hover { color: var(--el-color-primary); }
 /* 2026-12-15：按列筛选、视图、批量、粘贴 */
 .grow { flex: 1; }
 .cnt { margin-left: 6px; min-width: 16px; padding: 0 5px; border-radius: 8px; background: var(--el-color-primary); color: #fff; font-size: 11px; line-height: 16px; }
@@ -1509,4 +1622,18 @@ usePageRefresh(async () => {
 .bad { color: var(--el-color-danger); font-size: 12px; }
 .pv { white-space: pre-wrap; word-break: break-all; }
 :deep(.bad-row > td) { background: var(--el-color-danger-light-9) !important; }
+</style>
+
+<style>
+/* 列菜单挂在 body 上（Teleport），不用 scoped */
+.hdr-menu { position: fixed; z-index: 3000; min-width: 200px; padding: 6px 0; background: var(--el-bg-color-overlay); border: 1px solid var(--el-border-color-light);
+  border-radius: 6px; box-shadow: var(--el-box-shadow-light); font-size: 13px; }
+.hdr-menu .hm-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px 6px; font-weight: 600; }
+.hdr-menu .hm-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px; border: 0; background: none; color: var(--el-text-color-regular);
+  font: inherit; text-align: left; cursor: pointer; }
+.hdr-menu .hm-item:hover:not(:disabled) { background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
+.hdr-menu .hm-item.danger:not(:disabled) { color: var(--el-color-danger); }
+.hdr-menu .hm-item:disabled { color: var(--el-text-color-disabled); cursor: not-allowed; }
+.hdr-menu .hm-sep { height: 1px; margin: 4px 0; background: var(--el-border-color-lighter); }
+.hdr-menu .hm-note { margin: 4px 12px 2px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.5; max-width: 220px; }
 </style>
