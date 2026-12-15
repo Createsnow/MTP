@@ -840,8 +840,9 @@ def _dup_row(d: dict) -> list:
 
 def _dup_summary(found: list[dict], qty: int) -> dict:
     """重号汇总（预演、确认框、生成详情）：qty 跳过的件数；segments 按号段合并（同一物料行、同一个 SN 位、和同一处
-    重号、流水连续的合成一段），最多 DUP_LIST_MAX 段，segment_total 为合计段数；percent 占本批的百分比，
-    warn 超过 SN_DUP_WARN_PERCENT 时提示「建议更换前缀」（不拦）。"""
+    重号、流水连续的合成一段），最多 DUP_LIST_MAX 段，segment_total 为合计段数；percent 为重号占本次排到的号
+    （本批数量 qty + 跳过的件数）的百分比（跳过的比生成的多时也不超过 100%），warn 超过 SN_DUP_WARN_PERCENT 时
+    提示「建议更换前缀」（不拦）。"""
     segs: list[dict] = []
     for d in found:
         k = (d["bill_no"], d["line_seq"], d["slot"], d["hit_pi"], d["hit_origin"], d["hit_slot"], d.get("hit_line"))
@@ -872,14 +873,15 @@ def _dup_summary(found: list[dict], qty: int) -> dict:
         g.pop("_k")
     n = len(found)
     pct = settings.dup_warn_percent
+    seen = qty + n
     return {
         "qty": n,
         "segments": segs[:DUP_LIST_MAX],
         "segment_total": len(segs),
         "truncated": len(segs) > DUP_LIST_MAX,
-        "percent": round(n * 100 / qty, 1) if qty else 0,
+        "percent": round(n * 100 / seen, 1) if seen else 0,
         "warn_percent": pct,
-        "warn": qty > 0 and n * 100 > pct * qty,
+        "warn": n > 0 and n * 100 > pct * seen,
     }
 
 

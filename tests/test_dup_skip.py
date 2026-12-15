@@ -125,6 +125,24 @@ def test_inc_head_and_dual_pair_still_blocked(w, api, sql):
     assert w.select(p2, [(b2, 1)], custom=custom(head + "9")).code == "RULE_PREFIX_OVERLAP"
 
 
+def test_dup_summary_percent_never_over_100():
+    """重号占比 = 跳过数 / (本批数量 + 跳过数)：跳过的比生成的多时不超过 100%；超过 SN_DUP_WARN_PERCENT（默认 50）
+    才提示建议更换前缀，正好 50% 不提示。"""
+
+    def found(n):
+        return [
+            dict(bill_no="B", line_seq=1, slot=1, seq=i, sn=f"X{i}", hit_pi="P", hit_origin="GEN", hit_slot=1)
+            for i in range(1, n + 1)
+        ]
+
+    d = generate._dup_summary(found(8), 3)
+    assert (d["qty"], d["percent"], d["warn"], d["segment_total"]) == (8, 72.7, True, 1)
+    d = generate._dup_summary(found(5), 5)
+    assert (d["percent"], d["warn"]) == (50.0, False)
+    d = generate._dup_summary([], 5)
+    assert (d["qty"], d["percent"], d["warn"]) == (0, 0, False)
+
+
 # ---------------------------------------------------------------- 生成：跳号、确认、补足
 
 
@@ -136,7 +154,8 @@ def test_contiguous_dups_skipped_after_confirm(w, api, sql):
     ok(w.select(b, [(bb, 1)], custom=custom(pre, seq_len=5, seq_grow=False)))
     p = ok(w.preview(b, seq=(10000, 10004)))
     d = p["dup"]
-    assert d["qty"] == 3 and d["segment_total"] == 1 and d["warn"] is True
+    # 占比按本次排到的号算：3 / (5 + 3)
+    assert d["qty"] == 3 and d["segment_total"] == 1 and d["percent"] == 37.5 and d["warn"] is False
     g = d["segments"][0]
     assert (g["start_sn"], g["end_sn"], g["qty"], g["hit_pi"], g["hit_origin"]) == (
         f"{pre}10001",

@@ -166,7 +166,8 @@ class Settings:
 
     @property
     def dup_warn_percent(self) -> int:
-        """生成确认框的重号提醒：本批重号（要跳过的号）超过这个百分比时提示「建议更换前缀」（不拦，2026-12-15）。"""
+        """生成确认框的重号提醒：重号（要跳过的号）占本次排到的号（本批数量 + 跳过数）超过这个百分比时
+        提示「建议更换前缀」（不拦，2026-12-15）。"""
         return min(100, max(1, self.get_int("SN_DUP_WARN_PERCENT", 50)))
 
     @property
