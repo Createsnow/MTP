@@ -254,6 +254,12 @@ M = {
 "actions.REPORT_REGISTER_ROLLBACK": ("SN号登记回滚", "Register: roll back", "Sổ đăng ký: quay về"),
 "actions.REPORT_REGISTER_RESTORE": ("SN号登记单行恢复", "Register: restore row", "Sổ đăng ký: khôi phục dòng"),
 "actions.REPORT_REGISTER_RELEASE": ("SN号登记发布版本", "Register: release version", "Sổ đăng ký: phát hành phiên bản"),
+"actions.REPORT_BOX_PI_CREATE": ("0832箱号新建 PI", "0832 cartons: new PI", "Số thùng 0832: tạo PI"),
+"actions.REPORT_BOX_PI_DELETE": ("0832箱号删除 PI", "0832 cartons: delete PI", "Số thùng 0832: xóa PI"),
+"actions.REPORT_BOX_PI_CLOSE": ("0832箱号结单", "0832 cartons: close PI", "Số thùng 0832: chốt PI"),
+"actions.REPORT_BOX_PI_REOPEN": ("0832箱号恢复进行中", "0832 cartons: reopen PI", "Số thùng 0832: mở lại PI"),
+"actions.REPORT_BOX_GENERATE": ("0832箱号生成", "0832 cartons: generate", "Số thùng 0832: tạo số"),
+"actions.REPORT_BOX_VOID": ("0832箱号作废", "0832 cartons: void batch", "Số thùng 0832: hủy lô"),
 "actions.OTHER": ("其他", "Other", "Khác"),
 # ---------------- login / password ----------------
 "login.title": ("登录", "Sign in", "Đăng nhập"),

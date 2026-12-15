@@ -1,5 +1,5 @@
 /**
- * 登记管理（后端模块 report；原名报表管理，2026-12-09 改名）：SN号登记（原登记表），0832箱号、托号登记预留（建设中占位页）；
+ * 登记管理（后端模块 report；原名报表管理，2026-12-09 改名）：SN号登记（原登记表）、0832箱号登记（2026-12-15 接入），托号登记预留（建设中占位页）；
  * 所有账户都可用，不按授权组织过滤。SN 报表已移除。路径不变（/report/register），旧书签照常可用。
  */
 import { ALL } from "@/router/roles";
@@ -10,7 +10,7 @@ export default {
   order: 35,
   group: { group: "nav.groupReport", icon: "Notebook", items: [
     { path: "/report/register", title: "nav.register", icon: "Notebook", roles: ALL, view: () => import("@/views/report/Register.vue") },
-    { path: "/report/box0832", title: "nav.box0832Register", icon: "Box", roles: ALL, soon: true },
+    { path: "/report/box0832", title: "nav.box0832Register", icon: "Box", roles: ALL, view: () => import("@/views/report/Box0832.vue") },
     { path: "/report/pallet", title: "nav.palletRegister", icon: "Van", roles: ALL, soon: true },
   ] },
 } satisfies ModuleMenu;

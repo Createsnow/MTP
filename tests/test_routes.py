@@ -88,6 +88,21 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/register/batch-delete", "register_batch_delete"),
         )
     ),
+    # 登记管理 · 0832箱号登记（2026-12-15）：只在 /api/report/box0832 下，不碰已有接口与 MES 接口
+    *(
+        (p, f"app.modules.report.routes.box0832.{fn}")
+        for p, fn in (
+            ("/api/report/box0832", "box_overview"),
+            ("/api/report/box0832", "box_pi_create"),
+            ("/api/report/box0832/export", "box_export"),
+            ("/api/report/box0832/{pi_no}", "box_pi_detail"),
+            ("/api/report/box0832/{pi_no}/batches", "box_generate"),
+            ("/api/report/box0832/{pi_no}/batches/{batch_id}/void", "box_void"),
+            ("/api/report/box0832/{pi_no}/close", "box_close"),
+            ("/api/report/box0832/{pi_no}/reopen", "box_reopen"),
+            ("/api/report/box0832/{pi_no}/delete", "box_pi_delete"),
+        )
+    ),
     # 首页 SN 生成排行榜（2026-12-09，只读，非 MES 接口）
     ("/api/dashboard/rank", "app.modules.dashboard.routes.dashboard.dashboard_rank"),
     # 首页管理看板（2026-12-10，只读，非 MES 接口）：生成趋势、各组织状况、排行导出

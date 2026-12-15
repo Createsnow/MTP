@@ -15,8 +15,16 @@ pytestmark = pytest.mark.skipif(not mysql_available(), reason="MySQL 不可用")
 
 NOW = "2026-11-01 00:00:00"
 
-#: 登记表（报表管理）的 5 张表：6.3 保留，数据搬到按 V1 新建的表
-RPT = ["rpt_register", "rpt_register_change", "rpt_register_col", "rpt_register_commit", "rpt_register_release"]
+#: 登记管理的表：SN号登记 5 张 + 0832箱号登记 2 张（V3，2026-12-15），重建时都搬数据
+RPT = [
+    "rpt_box_batch",
+    "rpt_box_pi",
+    "rpt_register",
+    "rpt_register_change",
+    "rpt_register_col",
+    "rpt_register_commit",
+    "rpt_register_release",
+]
 
 
 def _history(c) -> None:
@@ -30,7 +38,9 @@ def _history(c) -> None:
 
 
 def _rows(c, table: str) -> list[tuple]:
-    c.execute(f"SELECT * FROM `{table}` ORDER BY id")
+    # 按主键排（rpt_box_pi 的主键是 pi_no，其他登记表是 id）
+    key = "pi_no" if table == "rpt_box_pi" else "id"
+    c.execute(f"SELECT * FROM `{table}` ORDER BY {key}")
     return [tuple(r.values()) for r in c.fetchall()]
 
 
@@ -92,6 +102,19 @@ def _build_old_db(c) -> None:
         "INSERT INTO rpt_register_release(name, commit_id, created_by, created_at) VALUES ('基线', 1, 'admin', %s)",
         (NOW,),
     )
+    # 0832箱号登记：一张 PI，两批（第 2 批已作废，作废的行也要原样搬过去）
+    c.execute(
+        "INSERT INTO rpt_box_pi(pi_no, customer_code, status, max_box_no, batch_count, last_fill_date, created_by, "
+        "created_at) VALUES ('0832-2534', '0832', 1, 30, 1, '2026-12-02', 'op1', %s)",
+        (NOW,),
+    )
+    c.execute(
+        "INSERT INTO rpt_box_batch(pi_no, batch_no, site_code, fill_date, qty, start_no, end_no, op_name, status, "
+        "live_batch, live_start, idem_key, created_by, created_at) VALUES "
+        "('0832-2534', 1, 'X2-VN', '2026-12-02', 30, 1, 30, '谢倩', 1, 1, 1, 'k1', 'op1', %s), "
+        "('0832-2534', 2, 'X3-VN', '2026-12-04', 65, 31, 95, '谢倩', 0, NULL, NULL, 'k2', 'op1', %s)",
+        (NOW, NOW),
+    )
 
 
 @pytest.fixture
@@ -109,7 +132,7 @@ def test_rebuild_keeps_accounts_and_rebuilds_others(cur) -> None:
     assert "sn_item" in plan.drop and "sn_import_item" in plan.drop and "sn_batch" in plan.obsolete
     assert not set(rk.KEEP) & set(plan.drop)
     assert [r["name"] for r in plan.seq_rows] == ["PL-110-20261101", "PS-110-20261101"]
-    # 登记表 5 张都搬数据，不按空表重建
+    # 登记表（SN号登记 5 张、0832箱号登记 2 张）都搬数据，不按空表重建
     assert sorted(plan.carry) == RPT
     register = {t: _rows(cur, t) for t in RPT}
 

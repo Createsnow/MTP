@@ -94,6 +94,13 @@ REPORT_REGISTER_REVERT = "REPORT_REGISTER_REVERT"
 REPORT_REGISTER_ROLLBACK = "REPORT_REGISTER_ROLLBACK"
 REPORT_REGISTER_RESTORE = "REPORT_REGISTER_RESTORE"
 REPORT_REGISTER_RELEASE = "REPORT_REGISTER_RELEASE"
+# 登记管理 · 0832箱号登记（2026-12-15）
+REPORT_BOX_PI_CREATE = "REPORT_BOX_PI_CREATE"
+REPORT_BOX_PI_DELETE = "REPORT_BOX_PI_DELETE"
+REPORT_BOX_PI_CLOSE = "REPORT_BOX_PI_CLOSE"
+REPORT_BOX_PI_REOPEN = "REPORT_BOX_PI_REOPEN"
+REPORT_BOX_GENERATE = "REPORT_BOX_GENERATE"
+REPORT_BOX_VOID = "REPORT_BOX_VOID"
 OTHER = "OTHER"
 
 
@@ -291,6 +298,12 @@ _PATH_ACTIONS = (
     (r"/api/report/register/\d+/delete", REPORT_REGISTER_DELETE),
     (r"/api/report/register/\d+", REPORT_REGISTER_UPDATE),
     (r"/api/report/register", REPORT_REGISTER_CREATE),
+    (r"/api/report/box0832/[^/]+/batches/\d+/void", REPORT_BOX_VOID),
+    (r"/api/report/box0832/[^/]+/batches", REPORT_BOX_GENERATE),
+    (r"/api/report/box0832/[^/]+/close", REPORT_BOX_PI_CLOSE),
+    (r"/api/report/box0832/[^/]+/reopen", REPORT_BOX_PI_REOPEN),
+    (r"/api/report/box0832/[^/]+/delete", REPORT_BOX_PI_DELETE),
+    (r"/api/report/box0832", REPORT_BOX_PI_CREATE),
     (r"/api/mes/v1/batches/next", SN_PULL),
     (r"/api/mes/v1/receipts", SN_RECEIPT),
     (r"/api/mes/v1/.*", SN_READ),

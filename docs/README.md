@@ -60,7 +60,7 @@
 
 | 改了什么 | 需要同步 |
 | --- | --- |
-| 建表脚本（V1、V2 已发布不改，改表新增 `V{n}`，开发规范见模块化单体改造方案 9.2） | 运维手册 6.2 里的表数量（现为 53 张：48 张 `sn_` 表（含 V2 的 `sn_prefix_floor`、`sn_prefix_floor_usage`）+ 登记管理 `rpt_register`、`rpt_register_col`、`rpt_register_commit`、`rpt_register_change`、`rpt_register_release`）；新增账户相关的表时更新运维手册 6.3 的保留清单；新表登记到 `devtools/check_table_owners.py`；涉及 ER 时更新系统技术方案的图 |
+| 建表脚本（V1、V2、V3 已发布不改，改表新增 `V{n}`，开发规范见模块化单体改造方案 9.2） | 运维手册 6.2 里的表数量（现为 55 张：48 张 `sn_` 表（含 V2 的 `sn_prefix_floor`、`sn_prefix_floor_usage`）+ 登记管理 `rpt_register`、`rpt_register_col`、`rpt_register_commit`、`rpt_register_change`、`rpt_register_release` 与 V3 的 0832箱号登记 `rpt_box_pi`、`rpt_box_batch`）；新增账户相关的表时更新运维手册 6.3 的保留清单；新表登记到 `devtools/check_table_owners.py`；涉及 ER 时更新系统技术方案的图 |
 | 运维手册 4.3～4.5 要带的表（账户、组织、规则、前缀、登记表）加字段、加表 | 上线迁移脚本的 SQL `ops/go_live/sql/`（`tests/test_go_live.py` 按手册顺序整套跑一遍）；运维手册 4.3～4.5 的说明 |
 | 新增 / 修改页面接口 | 路由的 `summary`（在线文档 `/docs` 随之更新）；涉及权限或流程时同步系统技术方案第三章 |
 | 修改 MES 接口 | MES 对接接口文档、MES 对接说明（须与 MES 方书面确认）、MES 业务接口逻辑；模拟 MES `devtools/mes_mock.py`、契约测试 `devtools/mes_conformance.py` 与 MES 联调指南 |

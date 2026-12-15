@@ -225,5 +225,16 @@
   "REPORT_REGISTER_ROW_VERSION_DELETED": "这个版本是删除后的状态，不能恢复到它",
   "REPORT_REGISTER_RELEASE_NAME": "版本名必填，不超过 {max} 字",
   "REPORT_REGISTER_BATCH_TOO_MANY": "一次最多处理 {max} 行，请分批操作",
-  "REPORT_REGISTER_BATCH_ROW": "第 {row} 行：{reason}（整批未保存）"
+  "REPORT_REGISTER_BATCH_ROW": "第 {row} 行：{reason}（整批未保存）",
+  "REPORT_BOX_PI_FORMAT": "订单 PI 格式应为 {customer}-XXXX（4 位数字）",
+  "REPORT_BOX_PI_EXISTS": "订单 PI {pi} 已存在",
+  "REPORT_BOX_PI_NOT_FOUND": "订单 PI {pi} 不存在（可能已被删除），请刷新",
+  "REPORT_BOX_PI_CLOSED": "订单 PI {pi} 已结单，台账只读：如需追加或作废，请先恢复进行中",
+  "REPORT_BOX_PI_HAS_BATCHES": "订单 PI {pi} 还有 {n} 批有效箱号，不能删除：请先从最新一批起逐批作废",
+  "REPORT_BOX_QTY": "箱数须为 1～{max} 的整数",
+  "REPORT_BOX_SITE": "厂区「{site}」不存在，请从下拉中选择",
+  "REPORT_BOX_DATE": "填写时间须为有效日期（yyyy-MM-dd）",
+  "REPORT_BOX_OPERATOR": "操作人必填，不超过 {max} 字",
+  "REPORT_BOX_BATCH_NOT_FOUND": "这一批不存在或已作废，请刷新",
+  "REPORT_BOX_VOID_NOT_LAST": "只能作废最新一批（第 {batch} 批），以保证本 PI 的号段连续"
 }

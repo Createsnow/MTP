@@ -97,6 +97,9 @@ TABLE_OWNER: dict[str, str] = {
     "rpt_register_commit": "report",
     "rpt_register_change": "report",
     "rpt_register_release": "report",
+    # 登记管理 · 0832箱号登记（V3，2026-12-15）：订单 PI、批次
+    "rpt_box_pi": "report",
+    "rpt_box_batch": "report",
 }
 
 #: 不参与检查的文件：演示数据（只在 SN_DEMO_SEED=true 的空库上灌数据，按设计写所有模块的表）

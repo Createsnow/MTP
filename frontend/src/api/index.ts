@@ -1,4 +1,5 @@
 import { http } from "./http";
+import type { Box0832Detail, Box0832GenResult, Box0832Overview, Box0832Pi } from "@/types/api";
 
 type Q = Record<string, unknown>;
 
@@ -213,6 +214,17 @@ export const api = {
   registerRelease: (data: Q) => post("/report/register/releases", data),
   registerRowHistory: (id: number) => get(`/report/register/${id}/history`),
   registerRowRestore: (id: number, commit_id: number) => post(`/report/register/${id}/restore`, { commit_id }),
+  // ---------------- 登记管理 · 0832箱号登记（2026-12-15）：每张 PI 的箱号各自从 1 起；只能作废最新一批；已结单只读
+  box0832Overview: () => get<Box0832Overview>("/report/box0832"),
+  box0832CreatePi: (pi_no: string) => post<Box0832Pi>("/report/box0832", { pi_no }),
+  box0832Detail: (pi: string) => get<Box0832Detail>(`/report/box0832/${enc(pi)}`),
+  /** 生成下一批：起止箱号由后端按本 PI 当前最大箱号计算；idem_key 防重复提交（重复时返回原批次） */
+  box0832Generate: (pi: string, data: { site_code: string; fill_date: string; qty: number; op_name: string; idem_key: string }) =>
+    post<Box0832GenResult>(`/report/box0832/${enc(pi)}/batches`, data),
+  box0832Void: (pi: string, batchId: number) => post(`/report/box0832/${enc(pi)}/batches/${batchId}/void`),
+  box0832Close: (pi: string) => post<Box0832Pi>(`/report/box0832/${enc(pi)}/close`),
+  box0832Reopen: (pi: string) => post<Box0832Pi>(`/report/box0832/${enc(pi)}/reopen`),
+  box0832DeletePi: (pi: string) => post(`/report/box0832/${enc(pi)}/delete`),
   /** xlsx 直接作请求体（与 SN 导入相同） */
   registerImport: (file: Blob, file_name: string) =>
     http.post<any, any>("/report/register/import", file, {
@@ -238,6 +250,8 @@ export const urls = {
   auditExport: (params: Q) => withQuery(`${base}/audits/export`, params),
   snImportTemplate: () => `${base}/sn-import/template`,
   registerExport: (params: Q) => withQuery(`${base}/report/register/export`, params),
+  /** 0832箱号登记导出：pi_no 为一张 PI，不传为全部 PI（2026-12-15） */
+  box0832Export: (piNo?: string) => withQuery(`${base}/report/box0832/export`, { pi_no: piNo }),
   rankExport: (params: Q) => withQuery(`${base}/dashboard/rank/export`, params),
 };
 

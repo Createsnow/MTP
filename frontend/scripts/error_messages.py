@@ -240,4 +240,16 @@ E = {
 "REPORT_REGISTER_RELEASE_NAME": ("Version name is required, at most {max} characters", "Tên phiên bản bắt buộc, tối đa {max} ký tự"),
 "REPORT_REGISTER_BATCH_TOO_MANY": ("At most {max} rows at a time; please do it in batches", "Mỗi lần tối đa {max} dòng, vui lòng chia nhiều lần"),
 "REPORT_REGISTER_BATCH_ROW": ("Row {row}: {reason} (nothing was saved)", "Dòng {row}: {reason} (không lưu dòng nào)"),
+# ---------- 登记管理 · 0832箱号登记（2026-12-15） ----------
+"REPORT_BOX_PI_FORMAT": ("PI must be in the format {customer}-XXXX (4 digits)", "PI phải có định dạng {customer}-XXXX (4 chữ số)"),
+"REPORT_BOX_PI_EXISTS": ("PI {pi} already exists", "PI {pi} đã tồn tại"),
+"REPORT_BOX_PI_NOT_FOUND": ("PI {pi} not found (it may have been deleted); please refresh", "Không tìm thấy PI {pi} (có thể đã bị xóa), vui lòng làm mới"),
+"REPORT_BOX_PI_CLOSED": ("PI {pi} is closed and read-only: reopen it before adding or voiding batches", "PI {pi} đã chốt, chỉ được xem: hãy mở lại trước khi thêm hoặc hủy lô"),
+"REPORT_BOX_PI_HAS_BATCHES": ("PI {pi} still has {n} valid batches and cannot be deleted: void them one by one from the latest", "PI {pi} còn {n} lô hợp lệ, không xóa được: hãy hủy lần lượt từ lô mới nhất"),
+"REPORT_BOX_QTY": ("Cartons must be a whole number from 1 to {max}", "Số thùng phải là số nguyên từ 1 đến {max}"),
+"REPORT_BOX_SITE": ("Site “{site}” does not exist; choose one from the list", "Xưởng “{site}” không tồn tại, vui lòng chọn trong danh sách"),
+"REPORT_BOX_DATE": ("Entry date must be a valid date (yyyy-MM-dd)", "Thời gian điền phải là ngày hợp lệ (yyyy-MM-dd)"),
+"REPORT_BOX_OPERATOR": ("Operator is required, at most {max} characters", "Người nhập bắt buộc, tối đa {max} ký tự"),
+"REPORT_BOX_BATCH_NOT_FOUND": ("This batch does not exist or has been voided; please refresh", "Lô này không tồn tại hoặc đã bị hủy, vui lòng làm mới"),
+"REPORT_BOX_VOID_NOT_LAST": ("Only the latest batch (batch {batch}) can be voided, to keep this PI’s numbering continuous", "Chỉ hủy được lô mới nhất (lô {batch}) để dải số của PI này liên tục"),
 }

@@ -427,6 +427,8 @@ RELEASED_MIGRATIONS = {
     # 前缀历史水位 + 前缀历史用量（2026-12-14）：正式库只从测试库带规则、不带号时防重，规则库显示测试库的用量
     # （运维手册 4.4）
     "V2__prefix_floor.sql": 1492095834,
+    # 0832箱号登记（2026-12-15，模块 report）：订单 PI、批次两张空表
+    "V3__box0832.sql": 2010856122,
 }
 
 
@@ -439,6 +441,9 @@ def test_released_migrations_frozen():
     # V2 只新建两张空表，不改 V1 的表、不动已有数据（在用的测试库升级时自动执行，不用重建）
     v2 = ours["V2__prefix_floor.sql"].statements()
     assert [x.split(" (")[0] for x in v2] == ["CREATE TABLE sn_prefix_floor", "CREATE TABLE sn_prefix_floor_usage"], v2
+    # V3 只新建两张空的 rpt_ 表（0832箱号登记，模块 report），不改 V1、V2 的表、不动已有数据
+    v3 = ours["V3__box0832.sql"].statements()
+    assert [x.split(" (")[0] for x in v3] == ["CREATE TABLE rpt_box_pi", "CREATE TABLE rpt_box_batch"], v3
 
 
 def test_migration_flyway_checksum():
@@ -487,9 +492,10 @@ def test_migration_flyway_checksum():
         "rpt_register_release",
     ):
         assert f"CREATE TABLE {table}" in text, table
-    # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：V1 的 51 张 + V2 的 2 张
+    # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：
+    # V1 的 51 张 + V2 的 2 张 + V3 的 2 张（0832箱号登记，2026-12-15）
     tables = schema_tables()
-    assert len(tables) == len(set(tables)) == 53, tables
+    assert len(tables) == len(set(tables)) == 55, tables
     for table in tables:
         assert create_statement(table).startswith(f"CREATE TABLE {table} "), table
     assert "ADDED_TABLES" not in ours["V1__init.sql"].text() and "补建" not in ours["V1__init.sql"].text()

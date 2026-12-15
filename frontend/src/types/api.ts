@@ -314,3 +314,77 @@ export interface DeliveryBatch {
   created_by: string;
   created_at: string;
 }
+
+// ---------------- 登记管理 · 0832箱号登记（2026-12-15）
+
+export interface Box0832Site {
+  code: string;
+  name: string;
+  short: string;
+  region: string;
+}
+
+export interface Box0832Pi {
+  pi_no: string;
+  customer_code: string;
+  /** open 进行中 / closed 已结单（只读） */
+  status: "open" | "closed";
+  batch_count: number;
+  /** 累计箱数 = 当前最大箱号 */
+  total: number;
+  max_box_no: number;
+  next_box_no: number;
+  last_fill_date: string | null;
+  created_by: string;
+  created_name: string;
+  created_at: string;
+  updated_by: string | null;
+  updated_name: string | null;
+  updated_at: string | null;
+}
+
+export interface Box0832Batch {
+  id: number;
+  pi_no: string;
+  batch_no: number;
+  site_code: string;
+  site_name: string;
+  fill_date: string;
+  qty: number;
+  start_no: number;
+  end_no: number;
+  op_name: string;
+  status: "valid" | "voided";
+  created_by: string;
+  created_name: string;
+  created_at: string;
+  voided_by: string | null;
+  voided_name: string | null;
+  voided_at: string | null;
+}
+
+export interface Box0832Overview {
+  customer_code: string;
+  items: Box0832Pi[];
+  stats: { orders: number; open: number; batches: number; boxes: number };
+  sites: Box0832Site[];
+  next_pi: string;
+  qty_max: number;
+  op_max: number;
+}
+
+export interface Box0832Detail {
+  pi: Box0832Pi;
+  items: Box0832Batch[];
+  voided: Box0832Batch[];
+  by_site: { site_code: string; site_name: string; qty: number; batches: number }[];
+}
+
+export interface Box0832GenResult {
+  batch: Box0832Batch;
+  pi: Box0832Pi;
+  /** 重复提交：返回的是原批次，没有再生成 */
+  duplicate: boolean;
+  /** 本批填写时间早于上一批时为上一批的填写时间（按补录处理） */
+  earlier_than: string | null;
+}

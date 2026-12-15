@@ -225,5 +225,16 @@
   "REPORT_REGISTER_ROW_VERSION_DELETED": "Phiên bản này là trạng thái đã xóa, không thể khôi phục về",
   "REPORT_REGISTER_RELEASE_NAME": "Tên phiên bản bắt buộc, tối đa {max} ký tự",
   "REPORT_REGISTER_BATCH_TOO_MANY": "Mỗi lần tối đa {max} dòng, vui lòng chia nhiều lần",
-  "REPORT_REGISTER_BATCH_ROW": "Dòng {row}: {reason} (không lưu dòng nào)"
+  "REPORT_REGISTER_BATCH_ROW": "Dòng {row}: {reason} (không lưu dòng nào)",
+  "REPORT_BOX_PI_FORMAT": "PI phải có định dạng {customer}-XXXX (4 chữ số)",
+  "REPORT_BOX_PI_EXISTS": "PI {pi} đã tồn tại",
+  "REPORT_BOX_PI_NOT_FOUND": "Không tìm thấy PI {pi} (có thể đã bị xóa), vui lòng làm mới",
+  "REPORT_BOX_PI_CLOSED": "PI {pi} đã chốt, chỉ được xem: hãy mở lại trước khi thêm hoặc hủy lô",
+  "REPORT_BOX_PI_HAS_BATCHES": "PI {pi} còn {n} lô hợp lệ, không xóa được: hãy hủy lần lượt từ lô mới nhất",
+  "REPORT_BOX_QTY": "Số thùng phải là số nguyên từ 1 đến {max}",
+  "REPORT_BOX_SITE": "Xưởng “{site}” không tồn tại, vui lòng chọn trong danh sách",
+  "REPORT_BOX_DATE": "Thời gian điền phải là ngày hợp lệ (yyyy-MM-dd)",
+  "REPORT_BOX_OPERATOR": "Người nhập bắt buộc, tối đa {max} ký tự",
+  "REPORT_BOX_BATCH_NOT_FOUND": "Lô này không tồn tại hoặc đã bị hủy, vui lòng làm mới",
+  "REPORT_BOX_VOID_NOT_LAST": "Chỉ hủy được lô mới nhất (lô {batch}) để dải số của PI này liên tục"
 }

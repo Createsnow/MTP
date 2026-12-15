@@ -293,8 +293,7 @@ class ErrorCode(Enum):
     REPORT_REGISTER_TOO_LONG = (400, "{field}不超过 {max} 字")
     REPORT_REGISTER_HEADER = (
         400,
-        "导入文件前 10 行里没有找到认识的列名（订单、年度、生产组织、打标贴日期等SN号登记的列名，"
-        "或表头上新增的列名）",
+        "导入文件前 10 行里没有找到认识的列名（订单、年度、生产组织、打标贴日期等SN号登记的列名，或表头上新增的列名）",
     )
     REPORT_REGISTER_IMPORT_TOO_LONG = (400, "第 {row} 行的{field}超过 {max} 字，整个文件未导入")
     REPORT_REGISTER_YEAR = (400, "年度须为 {min}～{max} 的整数（可不填）")
@@ -323,6 +322,18 @@ class ErrorCode(Enum):
     REPORT_REGISTER_RELEASE_NAME = (400, "版本名必填，不超过 {max} 字")
     REPORT_REGISTER_BATCH_TOO_MANY = (400, "一次最多处理 {max} 行，请分批操作")
     REPORT_REGISTER_BATCH_ROW = (400, "第 {row} 行：{reason}（整批未保存）")
+    # ---------- 登记管理 · 0832箱号登记（2026-12-15） ----------
+    REPORT_BOX_PI_FORMAT = (400, "订单 PI 格式应为 {customer}-XXXX（4 位数字）")
+    REPORT_BOX_PI_EXISTS = (409, "订单 PI {pi} 已存在")
+    REPORT_BOX_PI_NOT_FOUND = (404, "订单 PI {pi} 不存在（可能已被删除），请刷新")
+    REPORT_BOX_PI_CLOSED = (409, "订单 PI {pi} 已结单，台账只读：如需追加或作废，请先恢复进行中")
+    REPORT_BOX_PI_HAS_BATCHES = (409, "订单 PI {pi} 还有 {n} 批有效箱号，不能删除：请先从最新一批起逐批作废")
+    REPORT_BOX_QTY = (400, "箱数须为 1～{max} 的整数")
+    REPORT_BOX_SITE = (400, "厂区「{site}」不存在，请从下拉中选择")
+    REPORT_BOX_DATE = (400, "填写时间须为有效日期（yyyy-MM-dd）")
+    REPORT_BOX_OPERATOR = (400, "操作人必填，不超过 {max} 字")
+    REPORT_BOX_BATCH_NOT_FOUND = (404, "这一批不存在或已作废，请刷新")
+    REPORT_BOX_VOID_NOT_LAST = (409, "只能作废最新一批（第 {batch} 批），以保证本 PI 的号段连续")
 
     @property
     def status(self) -> int:
