@@ -223,5 +223,7 @@
   "REPORT_REGISTER_HISTORY_CONFLICT": "{what} has been changed since, so this cannot be undone on its own; use Roll back to return the whole register to a version",
   "REPORT_REGISTER_NOT_REVERTIBLE": "This commit has already been undone, or is itself an undo / redo, and cannot be reverted",
   "REPORT_REGISTER_ROW_VERSION_DELETED": "This version is the deleted state; it cannot be restored to",
-  "REPORT_REGISTER_RELEASE_NAME": "Version name is required, at most {max} characters"
+  "REPORT_REGISTER_RELEASE_NAME": "Version name is required, at most {max} characters",
+  "REPORT_REGISTER_BATCH_TOO_MANY": "At most {max} rows at a time; please do it in batches",
+  "REPORT_REGISTER_BATCH_ROW": "Row {row}: {reason} (nothing was saved)"
 }

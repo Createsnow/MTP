@@ -238,4 +238,6 @@ E = {
 "REPORT_REGISTER_NOT_REVERTIBLE": ("This commit has already been undone, or is itself an undo / redo, and cannot be reverted", "Lần cập nhật này đã được hoàn tác, hoặc bản thân là lùi lại / làm lại, không thể hoàn tác"),
 "REPORT_REGISTER_ROW_VERSION_DELETED": ("This version is the deleted state; it cannot be restored to", "Phiên bản này là trạng thái đã xóa, không thể khôi phục về"),
 "REPORT_REGISTER_RELEASE_NAME": ("Version name is required, at most {max} characters", "Tên phiên bản bắt buộc, tối đa {max} ký tự"),
+"REPORT_REGISTER_BATCH_TOO_MANY": ("At most {max} rows at a time; please do it in batches", "Mỗi lần tối đa {max} dòng, vui lòng chia nhiều lần"),
+"REPORT_REGISTER_BATCH_ROW": ("Row {row}: {reason} (nothing was saved)", "Dòng {row}: {reason} (không lưu dòng nào)"),
 }

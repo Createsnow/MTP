@@ -9,7 +9,16 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.deps import UserDep, download, page_of, run_sync
 from app.core.errors import ErrorCode, biz
-from app.modules.report.schemas import CommitRefIn, ExpectIn, RegisterColIn, RegisterIn, ReleaseIn
+from app.modules.report.schemas import (
+    CommitRefIn,
+    ExpectIn,
+    RegisterBatchCreateIn,
+    RegisterBatchDeleteIn,
+    RegisterBatchUpdateIn,
+    RegisterColIn,
+    RegisterIn,
+    ReleaseIn,
+)
 from app.modules.report.services import history, register
 from app.schemas.common import OptDate, OptInt
 
@@ -21,7 +30,9 @@ _SORT_DOC = (
 )
 _FILTER_DOC = (
     "按年度 year、生产组织 factory（编码，逗号分隔多个；不传不限）、交期 due_from / due_to（交期为 yyyy-MM-dd 的行）、"
-    "关键字（订单 / 打标贴日期 / 描述 / 备注）、线别 / 楼层筛选"
+    "关键字（订单 / 打标贴日期 / 描述 / 备注）、线别 / 楼层筛选；cond 按列条件（JSON 数组 [{key, op, value}]，"
+    "key 为数据列（内置列字段名或 c<id>），op 为 like 包含 / eq 等于 / empty 为空 / filled 不为空，"
+    "几条之间为「且」，最多 10 条）"
 )
 
 
@@ -38,6 +49,7 @@ def _filter(
     factory: str | None = None,
     due_from: OptDate = None,
     due_to: OptDate = None,
+    cond: str | None = None,
 ) -> register.Filter:
     """列表、导出共用的筛选。operator、from / to（创建或修改人、日期）保留兼容，页面已不用（2026-12-10）。"""
     codes = tuple(dict.fromkeys(x.strip() for x in (factory or "").split(",") if x.strip()))
@@ -54,6 +66,7 @@ def _filter(
         codes,
         due_from,
         due_to,
+        register.parse_conds(cond),
     )
 
 
@@ -158,6 +171,32 @@ def register_release(body: ReleaseIn, cu: UserDep) -> dict:
 @router.post("", summary="新增一行：至少填一列（不要求订单）；记创建人、创建时间")
 def register_create(body: RegisterIn, cu: UserDep) -> dict:
     return register.create(cu, body.model_dump())
+
+
+@router.post(
+    "/batch-create",
+    summary="一次新增多行（从 Excel 粘贴、复制选中的行；最多 500 行）：每行校验与单行新增相同，有一行不合法整批不新增；"
+    "合成一条提交（一次后退整批撤销），操作痕迹逐行记",
+)
+def register_batch_create(body: RegisterBatchCreateIn, cu: UserDep) -> dict:
+    return register.batch_create(cu, [r.model_dump() for r in body.rows], body.source)
+
+
+@router.post(
+    "/batch-update",
+    summary="把选中的多行的某一列改成同一个值（空 = 清空；最多 500 行）：带各行读到的 ver，有一行被别人改过整批拒绝；"
+    "合成一条提交，操作痕迹逐行记",
+)
+def register_batch_update(body: RegisterBatchUpdateIn, cu: UserDep) -> dict:
+    return register.batch_update(cu, [x.model_dump() for x in body.items], body.key, body.value)
+
+
+@router.post(
+    "/batch-delete",
+    summary="删除选中的多行（最多 500 行）：合成一条提交（一次后退整批恢复），操作痕迹逐行记被删行的内容",
+)
+def register_batch_delete(body: RegisterBatchDeleteIn, cu: UserDep) -> dict:
+    return register.batch_delete(cu, [x.model_dump() for x in body.items])
 
 
 @router.post(

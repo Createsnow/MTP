@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import io
+import json
 from datetime import datetime
 
 from conftest import Api, m, ok, q, uid, xlsx_rows
@@ -822,3 +823,107 @@ def test_register_import_factory(w, api, sql):
     bad = _upload(api, sheet((f"{tag}-5", a, 2026), (f"{tag}-6", "不存在的组织", 2026)), tok).json()
     assert bad["code"] == "REPORT_REGISTER_IMPORT_FACTORY" and bad["params"]["row"] == 3
     assert sql.count("SELECT COUNT(*) FROM rpt_register WHERE order_text = %s", f"{tag}-5") == 0
+
+
+# ------------------------------------------- 2026-12-15：按列条件筛选、批量新增 / 修改 / 删除
+
+
+def test_register_column_conditions(w, api, admin):
+    """按列条件（cond）：包含、等于、为空、不为空，内置列、年度、生产组织、新增列都可以；几条之间为「且」；导出同样生效。"""
+    a = _org(w)
+    op = w.user(_emp(), "operator", _org(w))
+    tag = "COND-" + uid("")
+    col = ok(api.post("/api/report/register/columns", m(label="客户" + uid("")[-6:], after_key="remark"), admin))
+    ck = next(c["key"] for c in col["items"] if not c["builtin"] and c["label"].startswith("客户"))
+    mk = lambda o, **kv: ok(api.post("/api/report/register", m(order_text=f"{tag}-{o}", **kv), op))  # noqa: E731
+    r1 = mk("1", qc_ok_text="2026-12-01", follow_text="张丽", factory_code=a, year_no="2026", ext={ck: "华为"})
+    r2 = mk("2", follow_text="王强", ext={ck: "中兴"})
+    r3 = mk("3", qc_ok_text="待定")
+
+    def ids(*conds):
+        r = ok(api.get("/api/report/register" + q(keyword=tag, cond=json.dumps(list(conds))), op))
+        return sorted(x["id"] for x in r["items"])
+
+    c = lambda k, o, v=None: {"key": k, "op": o, "value": v}  # noqa: E731
+    assert ids(c("qc_ok_text", "empty")) == [r2["id"]]
+    assert ids(c("qc_ok_text", "filled")) == [r1["id"], r3["id"]]
+    assert ids(c("follow_text", "like", "丽")) == [r1["id"]]
+    assert ids(c("follow_text", "eq", "王")) == []
+    assert ids(c("year_no", "empty")) == [r2["id"], r3["id"]]
+    assert ids(c("year_no", "eq", "2026")) == [r1["id"]]
+    assert ids(c("factory_code", "filled")) == [r1["id"]]
+    assert ids(c(ck, "like", "兴")) == [r2["id"]]
+    assert ids(c(ck, "empty")) == [r3["id"]]
+    # 「且」；没填值的「包含 / 等于」不起作用
+    assert ids(c("qc_ok_text", "filled"), c(ck, "filled")) == [r1["id"]]
+    assert ids(c("follow_text", "like", "")) == [r1["id"], r2["id"], r3["id"]]
+    # 不认识的列、条件：参数不合法
+    assert api.get("/api/report/register" + q(cond=json.dumps([c("nope", "empty")])), op).code == "VALIDATION"
+    assert api.get("/api/report/register" + q(cond=json.dumps([c("remark", "xx")])), op).code == "VALIDATION"
+    assert api.get("/api/report/register" + q(cond="not-json"), op).code == "VALIDATION"
+    # 导出按同样的条件
+    raw = api.get("/api/report/register/export" + q(keyword=tag, cond=json.dumps([c(ck, "filled")])), op)
+    assert raw.status == 200 and len(xlsx_rows(raw.raw)) == 1 + 2
+
+
+def test_register_batch_create_update_delete(w, api, sql):
+    """批量新增（粘贴 / 复制）、批量修改一列、批量删除：各合成一条提交（一次后退整批撤销），操作痕迹逐行记。"""
+    op = w.user(_emp(), "operator", _org(w))
+    aud = w.user(_emp(), "auditor", _org(w))
+    tag = "BAT-" + uid("")
+    rows = [m(order_text=f"{tag}-{i}", line_text="A线", year_no="2026") for i in range(3)]
+    got = ok(api.post("/api/report/register/batch-create", m(rows=rows, source="paste"), op))
+    assert got["created"] == 3 and [x["order_text"] for x in got["items"]] == [f"{tag}-{i}" for i in range(3)]
+    ids = [x["id"] for x in got["items"]]
+    assert ids == sorted(ids)
+    h = _head(api, aud)
+    assert h["undo"]["kind"] == "ROW_CREATE" and h["undo"]["summary"].startswith("粘贴新增 3 行")
+    n_audit = "SELECT COUNT(*) FROM sn_audit WHERE action = %s AND result = 'OK' AND request_no IN (%s, %s, %s)"
+    assert sql.count(n_audit, "REPORT_REGISTER_CREATE", *map(str, ids)) == 3
+    # 有一行不合法：整批不新增，说明带行号
+    bad = api.post("/api/report/register/batch-create", m(rows=[m(order_text="ok"), m(order_text=" ")]), op)
+    assert bad.code == "REPORT_REGISTER_BATCH_ROW" and bad.body["params"]["row"] == 2
+    assert api.post("/api/report/register/batch-create", m(rows=[]), op).code == "VALIDATION"
+    many = [m(order_text="x")] * 501
+    assert api.post("/api/report/register/batch-create", m(rows=many), op).code == "REPORT_REGISTER_BATCH_TOO_MANY"
+
+    # 批量修改一列：带各行的 ver；值没变的行跳过；一条提交
+    refs = [m(id=x["id"], ver=x["ver"]) for x in got["items"]]
+    ok(
+        api.put(
+            f"/api/report/register/{ids[0]}",
+            m(order_text=f"{tag}-0", line_text="A线", year_no="2026", qc_ok_text="2026-12-15", ver=1),
+            op,
+        )
+    )
+    stale = api.post("/api/report/register/batch-update", m(items=refs, key="qc_ok_text", value="2026-12-15"), op)
+    assert stale.code == "REPORT_REGISTER_CHANGED"
+    refs[0]["ver"] = 2
+    up = ok(api.post("/api/report/register/batch-update", m(items=refs, key="qc_ok_text", value="2026-12-15"), op))
+    assert up["updated"] == 2 and all(x["qc_ok_text"] == "2026-12-15" for x in up["items"])
+    h = _head(api, aud)
+    assert h["undo"]["kind"] == "ROW_UPDATE" and "批量修改 2 行" in h["undo"]["summary"]
+    assert sql.count(n_audit, "REPORT_REGISTER_UPDATE", *map(str, ids)) == 3
+    # 清空一列；改到一列都没有值的行拒绝；不认识的列
+    refs = [m(id=x["id"], ver=x["ver"]) for x in up["items"]]
+    up = ok(api.post("/api/report/register/batch-update", m(items=refs, key="line_text", value=""), op))
+    assert all(x["line_text"] == "" for x in up["items"])
+    assert api.post("/api/report/register/batch-update", m(items=refs, key="nope", value="1"), op).code == (
+        "REPORT_REGISTER_COL_NOT_FOUND"
+    )
+    # 一次后退：整批修改撤销
+    ok(api.post("/api/report/register/undo", {}, aud))
+    assert {_row(api, op, i)["line_text"] for i in ids} == {"A线"}
+
+    # 批量删除：一条提交、逐行痕迹（记被删行内容）；一次后退整批恢复（原 id）
+    ok(api.post("/api/report/register/batch-delete", m(items=[m(id=i) for i in ids]), op))
+    assert all(_row(api, op, i) is None for i in ids)
+    h = _head(api, aud)
+    assert h["undo"]["kind"] == "ROW_DELETE" and h["undo"]["summary"].startswith("批量删除 3 行")
+    assert sql.count(n_audit, "REPORT_REGISTER_DELETE", *map(str, ids)) == 3
+    ok(api.post("/api/report/register/undo", {}, aud))
+    assert [_row(api, op, i)["order_text"] for i in ids] == [f"{tag}-{i}" for i in range(3)]
+    # 有一行已不存在：整批不删
+    ok(api.post(f"/api/report/register/{ids[2]}/delete", {}, op))
+    gone = api.post("/api/report/register/batch-delete", m(items=[m(id=i) for i in ids]), op)
+    assert gone.code == "REPORT_REGISTER_NOT_FOUND" and _row(api, op, ids[0]) is not None

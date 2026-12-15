@@ -223,5 +223,7 @@
   "REPORT_REGISTER_HISTORY_CONFLICT": "{what} đã bị thay đổi sau đó nên không thể hoàn tác riêng; hãy dùng Quay về để đưa cả sổ về một phiên bản",
   "REPORT_REGISTER_NOT_REVERTIBLE": "Lần cập nhật này đã được hoàn tác, hoặc bản thân là lùi lại / làm lại, không thể hoàn tác",
   "REPORT_REGISTER_ROW_VERSION_DELETED": "Phiên bản này là trạng thái đã xóa, không thể khôi phục về",
-  "REPORT_REGISTER_RELEASE_NAME": "Tên phiên bản bắt buộc, tối đa {max} ký tự"
+  "REPORT_REGISTER_RELEASE_NAME": "Tên phiên bản bắt buộc, tối đa {max} ký tự",
+  "REPORT_REGISTER_BATCH_TOO_MANY": "Mỗi lần tối đa {max} dòng, vui lòng chia nhiều lần",
+  "REPORT_REGISTER_BATCH_ROW": "Dòng {row}: {reason} (không lưu dòng nào)"
 }

@@ -82,6 +82,10 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/register/releases", "register_release"),
             ("/api/report/register/{row_id}/history", "register_row_history"),
             ("/api/report/register/{row_id}/restore", "register_row_restore"),
+            # 批量新增（粘贴 / 复制）、批量修改一列、批量删除（2026-12-15）
+            ("/api/report/register/batch-create", "register_batch_create"),
+            ("/api/report/register/batch-update", "register_batch_update"),
+            ("/api/report/register/batch-delete", "register_batch_delete"),
         )
     ),
     # 首页 SN 生成排行榜（2026-12-09，只读，非 MES 接口）

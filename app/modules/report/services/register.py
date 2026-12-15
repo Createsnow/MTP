@@ -33,6 +33,7 @@ from openpyxl import load_workbook
 
 from app.core import utils as util
 from app.core.errors import ErrorCode, biz
+from app.core.exceptions import BizError
 from app.core.security import CurrentUser
 from app.db.session import db
 from app.platform import audit, files, locks
@@ -163,6 +164,76 @@ class Filter:
     #: 交期（2026-12-10）：交期是 yyyy-MM-dd 且落在这段日期内的行（交期是文字的不算）
     due_from: date | None = None
     due_to: date | None = None
+    #: 按列条件（2026-12-15）：((列键, 条件, 值), ...)，几条之间为「且」；见 COND_OPS
+    conds: tuple[tuple[str, str, str], ...] = ()
+
+
+#: 按列条件（2026-12-15）：like 包含、eq 等于、empty 为空、filled 不为空；最多 COND_MAX 条
+COND_OPS = ("like", "eq", "empty", "filled")
+COND_MAX = 10
+
+
+def parse_conds(raw: str | None) -> tuple[tuple[str, str, str], ...]:
+    """列表、导出的 cond 参数（JSON 数组 [{key, op, value}]）→ 条件元组；列键在 _cond_sql 里按当前的列校验。"""
+    text = util.trim(raw)
+    if not text:
+        return ()
+    try:
+        items = json.loads(text)
+    except ValueError:
+        raise biz(ErrorCode.VALIDATION, detail="cond") from None
+    if not isinstance(items, list) or len(items) > COND_MAX:
+        raise biz(ErrorCode.VALIDATION, detail="cond")
+    out = []
+    for x in items:
+        if not isinstance(x, dict):
+            raise biz(ErrorCode.VALIDATION, detail="cond")
+        key, op, value = (x.get(k) for k in ("key", "op", "value"))
+        if not isinstance(key, str) or op not in COND_OPS:
+            raise biz(ErrorCode.VALIDATION, detail="cond")
+        v = util.trim(value if isinstance(value, str) else None if value is None else str(value))
+        if op in ("like", "eq") and not v:
+            continue  # 没填值的「包含 / 等于」不起作用
+        out.append((key, op, v))
+    return tuple(out)
+
+
+def _cond_sql(key: str, op: str, v: str) -> tuple[str, list]:
+    """一条按列条件的 SQL。文字列空为空串；年度、生产组织空为 NULL；新增列的值在 ext（空的不存）。"""
+    if key in FIELDS:
+        if op == "empty":
+            return f"{key} = ''", []
+        if op == "filled":
+            return f"{key} <> ''", []
+        return (f"{key} LIKE %s", [util.like_any(v)]) if op == "like" else (f"{key} = %s", [v])
+    if key == YEAR_KEY:
+        if op in ("empty", "filled"):
+            return f"{key} IS {'' if op == 'empty' else 'NOT '}NULL", []
+        if op == "like":
+            return f"CAST({key} AS CHAR) LIKE %s", [util.like_any(v)]
+        try:
+            return f"{key} = %s", [parse_year(v)]
+        except ValueError:
+            raise biz(ErrorCode.REPORT_REGISTER_YEAR, min=YEAR_MIN, max=YEAR_MAX) from None
+    if key == FACTORY_KEY:
+        if op in ("empty", "filled"):
+            return f"{key} IS {'' if op == 'empty' else 'NOT '}NULL", []
+        if op == "like":
+            like = util.like_any(v)
+            return (
+                f"{key} IN (SELECT factory_code FROM sn_factory WHERE factory_code LIKE %s OR factory_name LIKE %s)",
+                [like, like],
+            )
+        return f"{key} = %s", [v]
+    if COL_KEY.match(key) and key in _active_keys():
+        expr = "JSON_UNQUOTE(JSON_EXTRACT(ext, %s))"
+        p = _ext_path(key)
+        if op == "empty":
+            return f"({expr} IS NULL OR {expr} = '')", [p, p]
+        if op == "filled":
+            return f"({expr} IS NOT NULL AND {expr} <> '')", [p, p]
+        return (f"{expr} LIKE %s", [p, util.like_any(v)]) if op == "like" else (f"{expr} = %s", [p, v])
+    raise biz(ErrorCode.VALIDATION, detail=f"cond {util.cut(key, 40)}")
 
 
 def tz_offset(cu: CurrentUser) -> int:
@@ -215,6 +286,10 @@ def _where(f: Filter) -> tuple[str, list]:
         if f.due_to:
             sql += " AND due_text <= %s"
             args.append(f.due_to.isoformat())
+    for key, op, v in f.conds:
+        c, a = _cond_sql(key, op, v)
+        sql += f" AND {c}"
+        args += a
     return sql, args
 
 
@@ -851,6 +926,33 @@ def create(cu: CurrentUser, body: dict) -> dict:
     return _json(row)
 
 
+def _apply_update(cu: CurrentUser, old: dict, v: Values, cols: list[dict]) -> tuple[str, dict, dict] | None:
+    """把一行（已加锁读到的 old）改成 v：没变返回 None；变了写库、留操作痕迹，返回 (改动说明, 改前快照, 改后快照)。
+    提交记录由调用方记（单行修改一条、批量修改合成一条）。"""
+    row_id = old["id"]
+    old_ext = _ext(old)
+    before = dict(_pairs({k: old[k] for k in FIELDS}, old[YEAR_KEY], old_ext, cols, old[FACTORY_KEY]))
+    after = _pairs(v.text, v.year, v.ext, cols, v.factory)
+    diff = [(label, before.get(label, ""), x) for label, x in after if before.get(label, "") != x]
+    if not diff:
+        return None
+    # 已删除的列（及其他不在用的键）的值原样保留：后退 / 回滚恢复列时值还在
+    active = {c["key"] for c in _custom(cols)}
+    v.ext = {**{k: x for k, x in old_ext.items() if k not in active}, **v.ext}
+    db.exec(
+        f"UPDATE rpt_register SET {_UPDATE_SETS}, ver = ver + 1, updated_by = %s, updated_name = %s, "
+        "updated_at = %s WHERE id = %s",
+        *_insert_args(v),
+        cu.emp_no,
+        util.cut(cu.name or "", 64),
+        util.now(),
+        row_id,
+    )
+    info = "改了：" + "、".join(d[0] for d in diff) + "。" + "；".join(f"{a}：{b} → {c}" for a, b, c in diff)
+    audit.record(cu, audit.entry(audit.REPORT_REGISTER_UPDATE).request(str(row_id)).info(info))
+    return info, row_snap(old), row_snap(_must(row_id))
+
+
 def update(cu: CurrentUser, row_id: int, body: dict) -> dict:
     ver = body.get("ver")
     with write_lock(), db.tx():
@@ -859,40 +961,38 @@ def update(cu: CurrentUser, row_id: int, body: dict) -> dict:
         v = _values(body, cols)
         if ver is None or int(ver) != int(old["ver"]):
             raise biz(ErrorCode.REPORT_REGISTER_CHANGED)
-        old_ext = _ext(old)
-        before = dict(_pairs({k: old[k] for k in FIELDS}, old[YEAR_KEY], old_ext, cols, old[FACTORY_KEY]))
-        after = _pairs(v.text, v.year, v.ext, cols, v.factory)
-        diff = [(label, before.get(label, ""), x) for label, x in after if before.get(label, "") != x]
-        if diff:
-            # 已删除的列（及其他不在用的键）的值原样保留：后退 / 回滚恢复列时值还在
-            active = {c["key"] for c in _custom(cols)}
-            v.ext = {**{k: x for k, x in old_ext.items() if k not in active}, **v.ext}
-            db.exec(
-                f"UPDATE rpt_register SET {_UPDATE_SETS}, ver = ver + 1, updated_by = %s, updated_name = %s, "
-                "updated_at = %s WHERE id = %s",
-                *_insert_args(v),
-                cu.emp_no,
-                util.cut(cu.name or "", 64),
-                util.now(),
-                row_id,
-            )
-            info = "改了：" + "、".join(d[0] for d in diff) + "。" + "；".join(f"{a}：{b} → {c}" for a, b, c in diff)
+        done = _apply_update(cu, old, v, cols)
+        if done:
+            info, b, a = done
             record(
                 cu,
                 "ROW_UPDATE",
                 f"修改 #{row_id}{_titled(old['order_text'], '（{}）')}：{info}",
-                [("row", row_id, row_snap(old), row_snap(_must(row_id)))],
+                [("row", row_id, b, a)],
                 row_id,
             )
-            audit.record(cu, audit.entry(audit.REPORT_REGISTER_UPDATE).request(str(row_id)).info(info))
     return _json(_must(row_id))
+
+
+def _delete_one(cu: CurrentUser, old: dict, cols: list[dict]) -> None:
+    """删掉一行（已加锁读到的 old）并留操作痕迹（记被删行的内容）；提交记录由调用方记。"""
+    db.exec("DELETE FROM rpt_register WHERE id = %s", old["id"])
+    audit.record(
+        cu,
+        audit.entry(audit.REPORT_REGISTER_DELETE)
+        .request(str(old["id"]))
+        .info(
+            _brief({k: old[k] for k in FIELDS}, old[YEAR_KEY], _ext(old), cols, old[FACTORY_KEY])
+            + f"；创建 {_who(old['created_by'], old['created_name'])} {util.jv(old['created_at'])}"
+        ),
+    )
 
 
 def delete(cu: CurrentUser, row_id: int) -> dict:
     with write_lock(), db.tx():
         old = _must(row_id, lock=True)
         cols = layout()
-        db.exec("DELETE FROM rpt_register WHERE id = %s", row_id)
+        _delete_one(cu, old, cols)
         record(
             cu,
             "ROW_DELETE",
@@ -900,16 +1000,141 @@ def delete(cu: CurrentUser, row_id: int) -> dict:
             [("row", row_id, row_snap(old), None)],
             row_id,
         )
-        audit.record(
-            cu,
-            audit.entry(audit.REPORT_REGISTER_DELETE)
-            .request(str(row_id))
-            .info(
-                _brief({k: old[k] for k in FIELDS}, old[YEAR_KEY], _ext(old), cols, old[FACTORY_KEY])
-                + f"；创建 {_who(old['created_by'], old['created_name'])} {util.jv(old['created_at'])}"
-            ),
-        )
     return {"id": row_id, "deleted": True}
+
+
+# ================================================================== 批量（2026-12-15）
+# 一次操作合成一条提交，一次「后退」整批撤销；操作痕迹仍逐行记（与逐行新增、修改、删除相同）
+
+#: 一次最多处理的行数
+BATCH_MAX = 500
+
+
+def _ids_text(ids: list[int], n: int = 10) -> str:
+    head = "、".join(f"#{i}" for i in ids[:n])
+    return head + (f" 等 {len(ids)} 行" if len(ids) > n else "")
+
+
+def _batch_size(n: int) -> None:
+    if n == 0:
+        raise biz(ErrorCode.VALIDATION, detail="rows")
+    if n > BATCH_MAX:
+        raise biz(ErrorCode.REPORT_REGISTER_BATCH_TOO_MANY, max=BATCH_MAX)
+
+
+def batch_create(cu: CurrentUser, rows: list[dict], source: str | None = None) -> dict:
+    """一次新增多行（从 Excel 粘贴、复制选中的行）：每行的校验与单行新增相同，有一行不合法整批不新增。
+    按给出的顺序追加（先给的 id 小）。"""
+    _batch_size(len(rows))
+    what = {"copy": "复制新增", "paste": "粘贴新增"}.get(source or "", "批量新增")
+    now = util.now()
+    name = util.cut(cu.name or "", 64)
+    with write_lock(), db.tx():
+        cols = layout()
+        vals = []
+        for no, body in enumerate(rows, start=1):
+            try:
+                vals.append(_values(body, cols))
+            except BizError as e:
+                raise biz(ErrorCode.REPORT_REGISTER_BATCH_ROW, row=no, reason=e.message) from None
+        last = int(db.scalar("SELECT COALESCE(MAX(id), 0) FROM rpt_register") or 0)
+        db.exec_many(INSERT_SQL, [(*_insert_args(v), cu.emp_no, name, now) for v in vals])
+        new = db.all("SELECT * FROM rpt_register WHERE id > %s ORDER BY id", last)
+        ids = [r["id"] for r in new]
+        record(
+            cu,
+            "ROW_CREATE",
+            f"{what} {len(new)} 行：{_ids_text(ids)}",
+            [("row", r["id"], None, row_snap(r)) for r in new],
+        )
+        for r, v in zip(new, vals, strict=True):
+            audit.record(
+                cu,
+                audit.entry(audit.REPORT_REGISTER_CREATE)
+                .request(str(r["id"]))
+                .info(f"{what}：" + _brief(v.text, v.year, v.ext, cols, v.factory)),
+            )
+    keys = _active_keys()
+    return {"created": len(new), "items": [_json(r, keys) for r in new]}
+
+
+def _batch_rows(items: list[dict], check_ver: bool) -> list[dict]:
+    """按 id 加锁读出要批量处理的行（按 id 排序、去重）；有一行不存在、或（check_ver）版本对不上，整批拒绝。"""
+    want: dict[int, object] = {}
+    for x in items:
+        try:
+            want.setdefault(int(x.get("id")), x.get("ver"))
+        except (TypeError, ValueError):
+            raise biz(ErrorCode.VALIDATION, detail="id") from None
+    _batch_size(len(want))
+    ids = sorted(want)
+    rows = db.all(
+        f"SELECT * FROM rpt_register WHERE id IN ({', '.join(['%s'] * len(ids))}) ORDER BY id FOR UPDATE", *ids
+    )
+    if len(rows) != len(ids):
+        raise biz(ErrorCode.REPORT_REGISTER_NOT_FOUND)
+    if check_ver and any(want[r["id"]] is None or str(want[r["id"]]) != str(r["ver"]) for r in rows):
+        raise biz(ErrorCode.REPORT_REGISTER_CHANGED)
+    return rows
+
+
+def _body_of(r: dict) -> dict:
+    """库里的一行 → 与页面提交的一行相同的内容（新增列只含有值的）。"""
+    return {
+        **{k: r[k] for k in FIELDS},
+        YEAR_KEY: None if r[YEAR_KEY] is None else str(r[YEAR_KEY]),
+        FACTORY_KEY: r[FACTORY_KEY],
+        "ext": _ext(r),
+    }
+
+
+def batch_update(cu: CurrentUser, items: list[dict], key: str | None, value: str | None) -> dict:
+    """把选中的多行的某一列改成同一个值（空 = 清空）：带各行读到的 ver，有一行被别人改过 / 删掉整批拒绝；
+    每行的校验与单行修改相同（改完一列都没有值的行拒绝）。值没变的行跳过。"""
+    key = util.trim(key)
+    with write_lock(), db.tx():
+        cols = layout()
+        col = next((c for c in cols if c["key"] == key), None)
+        if col is None:
+            raise biz(ErrorCode.REPORT_REGISTER_COL_NOT_FOUND)
+        rows = _batch_rows(items, True)
+        changes, ids, infos = [], [], []
+        for r in rows:
+            body = _body_of(r)
+            if col["builtin"]:
+                body[key] = value
+            else:
+                body["ext"] = {**body["ext"], key: value or ""}
+            done = _apply_update(cu, r, _values(body, cols), cols)
+            if done:
+                info, b, a = done
+                changes.append(("row", r["id"], b, a))
+                ids.append(r["id"])
+                infos.append(info)
+        if changes:
+            shown = util.trim(value) or "（清空）"
+            summary = f"批量修改 {len(ids)} 行（{_ids_text(ids)}）：{col['label']} → {shown}"
+            record(cu, "ROW_UPDATE", summary, changes, ids[0] if len(ids) == 1 else None)
+    keys = _active_keys()
+    return {"updated": len(ids), "items": [_json(_must(r["id"]), keys) for r in rows]}
+
+
+def batch_delete(cu: CurrentUser, items: list[dict]) -> dict:
+    """删除选中的多行（与单行删除一样不核对版本）：有一行已不存在整批拒绝；每行的痕迹记被删行的内容。"""
+    with write_lock(), db.tx():
+        cols = layout()
+        rows = _batch_rows(items, False)
+        for r in rows:
+            _delete_one(cu, r, cols)
+        ids = [r["id"] for r in rows]
+        record(
+            cu,
+            "ROW_DELETE",
+            f"批量删除 {len(ids)} 行：{_ids_text(ids)}",
+            [("row", r["id"], row_snap(r), None) for r in rows],
+            ids[0] if len(ids) == 1 else None,
+        )
+    return {"deleted": len(rows)}
 
 
 # ================================================================== 导入

@@ -321,6 +321,8 @@ class ErrorCode(Enum):
     REPORT_REGISTER_NOT_REVERTIBLE = (400, "这条提交已被撤销，或本身是后退 / 前进，不能撤销")
     REPORT_REGISTER_ROW_VERSION_DELETED = (400, "这个版本是删除后的状态，不能恢复到它")
     REPORT_REGISTER_RELEASE_NAME = (400, "版本名必填，不超过 {max} 字")
+    REPORT_REGISTER_BATCH_TOO_MANY = (400, "一次最多处理 {max} 行，请分批操作")
+    REPORT_REGISTER_BATCH_ROW = (400, "第 {row} 行：{reason}（整批未保存）")
 
     @property
     def status(self) -> int:

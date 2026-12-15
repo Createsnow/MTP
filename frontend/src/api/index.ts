@@ -189,6 +189,11 @@ export const api = {
   registerCreate: (data: Q) => post("/report/register", data),
   registerUpdate: (id: number, data: Q) => put(`/report/register/${id}`, data),
   registerDelete: (id: number) => post(`/report/register/${id}/delete`),
+  /** 批量（2026-12-15）：一次操作一条提交，一次「后退」整批撤销 */
+  registerBatchCreate: (rows: Q[], source: "paste" | "copy") => post("/report/register/batch-create", { rows, source }),
+  registerBatchUpdate: (items: { id: number; ver: number }[], key: string, value: string) =>
+    post("/report/register/batch-update", { items, key, value }),
+  registerBatchDelete: (items: { id: number }[]) => post("/report/register/batch-delete", { items }),
   /** 数据列（内置列 + 新增列，按页面顺序）；新增、修改、删除列只有系统管理员、管理员 */
   registerColumns: () => get("/report/register/columns"),
   /** 下拉选项：已登记过的年度、全部生产组织 */

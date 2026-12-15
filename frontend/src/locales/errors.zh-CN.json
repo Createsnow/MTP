@@ -223,5 +223,7 @@
   "REPORT_REGISTER_HISTORY_CONFLICT": "{what}之后又被改过，不能单独撤销；可用「回滚」把整表回到某个版本",
   "REPORT_REGISTER_NOT_REVERTIBLE": "这条提交已被撤销，或本身是后退 / 前进，不能撤销",
   "REPORT_REGISTER_ROW_VERSION_DELETED": "这个版本是删除后的状态，不能恢复到它",
-  "REPORT_REGISTER_RELEASE_NAME": "版本名必填，不超过 {max} 字"
+  "REPORT_REGISTER_RELEASE_NAME": "版本名必填，不超过 {max} 字",
+  "REPORT_REGISTER_BATCH_TOO_MANY": "一次最多处理 {max} 行，请分批操作",
+  "REPORT_REGISTER_BATCH_ROW": "第 {row} 行：{reason}（整批未保存）"
 }

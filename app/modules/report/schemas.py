@@ -51,3 +51,31 @@ class RegisterColIn(In):
     label: str | None = None
     after_key: str | None = None
     ver: int | None = None
+
+
+class RowRefIn(In):
+    """批量操作选中的一行：id 与读到的 ver（批量修改核对版本；批量删除与单行删除一样不核对）。"""
+
+    id: int
+    ver: int | None = None
+
+
+class RegisterBatchCreateIn(In):
+    """一次新增多行（从 Excel 粘贴 paste、复制选中的行 copy）：每行与单行新增相同。"""
+
+    rows: list[RegisterIn] = []
+    source: str | None = None
+
+
+class RegisterBatchUpdateIn(In):
+    """把选中的多行的某一列（内置列字段名或 c<id>）改成同一个值；value 为空 = 清空。"""
+
+    items: list[RowRefIn] = []
+    key: str | None = None
+    value: str | None = None
+
+
+class RegisterBatchDeleteIn(In):
+    """删除选中的多行。"""
+
+    items: list[RowRefIn] = []
