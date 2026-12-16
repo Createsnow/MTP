@@ -163,9 +163,10 @@ def test_inc_customer_lock_width_lock_and_padding(w, api, sql):
     assert pv["inc"]["prefix"] == f"{head}00" and pv["samples"][0]["sn"] == f"{head}000001"
 
 
-def test_inc_prefix_dedup_by_head_only(w, api, sql):
-    """前缀防重只看前缀层：普通前缀与它相同或一个是另一个的开头都不行（含 ABC1 这类号段前缀）；
-    带自增的前缀层与普通前缀、别的自增前缀一个是另一个的开头也不行。"""
+def test_inc_prefix_overlap_not_blocked(w, api, sql):
+    """2026-12-16 起普通前缀、别的识别码前缀层与识别码前缀层（及其号段）互为开头不拦，只提示重号风险：
+    规则库新建与已有规则同名的前缀报 RULE_PREFIX_CONFLICT（一个前缀一条规则），与号段完整前缀相同的同样；
+    选规则时互为开头的都能选，编不出相同号的（多出部分不是识别码数字）不提示。"""
     org = w.org(uid("O")[:10])
     cust = C()
     head = H()
@@ -173,17 +174,21 @@ def test_inc_prefix_dedup_by_head_only(w, api, sql):
     ok(w.select(p1, [(b1, 1)], custom=inc(head, tail="-")))
     w.generate(p1)
     assert sns(sql, p1)[0] == f"{head}0-0001", "识别码与流水之间可放固定字符"
-    for pre in (head, head + "1", head + "0-", head[:-1]):
+    for pre in (head, head + "0-"):
         body = m(rule_code=uid("R"), rule_name="x", prefix=pre, base=10, seq_len=4)
-        assert api.post("/api/rules", body, w.admin).code == "RULE_PREFIX_OVERLAP", pre
+        assert api.post("/api/rules", body, w.admin).code == "RULE_PREFIX_CONFLICT", pre
+    for pre in (head + "1", head[:-1]):
+        body = m(rule_code=uid("R"), rule_name="x", prefix=pre, base=10, seq_len=4)
+        ok(api.post("/api/rules", body, w.admin))
     _, p2, b2 = mk(w, ("M1", 1), org=org)
-    assert w.select(p2, [(b2, 1)], custom=m(prefix=head + "7", base=10, seq_len=4, with_length=False)).code == (
-        "RULE_PREFIX_OVERLAP"
-    )
-    assert w.select(p2, [(b2, 1)], custom=inc(head + "X")).code == "RULE_PREFIX_OVERLAP"
-    plain = "P" + uid("").replace("-", "")
+    ok(w.select(p2, [(b2, 1)], custom=m(prefix=head + "7", base=10, seq_len=4, with_length=False)))
+    r = ok(w.select(p2, [(b2, 1)], custom=inc(head + "X")))
+    assert r["risks"] == [], "前缀层之后是识别码数字，多出的 X 拼不出"
+    stem = "P" + uid("").replace("-", "")
+    plain = stem + "05"
     w.rule(plain, seq_len=4, with_length=False)
-    assert w.select(p2, [(b2, 1)], custom=inc(plain[:-1])).code == "RULE_PREFIX_OVERLAP"
+    r = ok(w.select(p2, [(b2, 1)], custom=inc(stem)))
+    assert [x["other"] for x in r["risks"]] == [plain], "号段 …0 与普通前缀 …05 互为开头"
 
 
 def test_inc_rule_library_readonly_and_mes_fields(w, api, sql):
@@ -295,9 +300,14 @@ def test_released_plain_prefix_switch_to_inc_same_head(w, api, sql):
     assert ok(w.select(p2, [(b2, 1)], rule_id=rule["id"]))["rule"]["inc"]["value"] == 1
     w.generate(p2)
     assert sns(sql, p2) == [f"{head}10001"]
-    # 普通前缀不能再用（与识别码前缀层相同）
+    # 同名的普通前缀也能用（2026-12-16：挂在同一条规则下，当前版本仍是识别码版本），提示重号风险
     _, p3, b3 = mk(w, ("M1", 1), org=org, customer=cust)
-    assert w.select(p3, [(b3, 1)], custom=_plain_attach(head)).code == "RULE_PREFIX_OVERLAP"
+    r = ok(w.select(p3, [(b3, 1)], custom=_plain_attach(head)))
+    assert r["risks"] == [], "普通前缀之后是附件项次的 -，号段之后是数字，拼不出相同的号"
+    w.generate(p3)
+    assert sns(sql, p3) == [f"{head}-1-0001"]
+    rule = sql.one("SELECT * FROM sn_rule WHERE prefix = %s", head)
+    assert rule["current_version"] == cur["version"] and rule["inc_customers"] == f",{cust},", "当前版本、适用客户不变"
 
 
 def test_released_plain_prefix_switch_to_inc_without_customer_list(w, sql):
@@ -314,8 +324,9 @@ def test_released_plain_prefix_switch_to_inc_without_customer_list(w, sql):
     assert sql.scalar("SELECT inc_customers FROM sn_rule WHERE prefix = %s", head) == f",{cust},"
 
 
-def test_plain_prefix_not_released_still_blocks_inc(w, sql):
-    """普通前缀没腾空（别的 PI 登记过或号还在）：同前缀改用识别码照常报 RULE_PREFIX_OVERLAP。"""
+def test_plain_prefix_not_released_inc_beside(w, sql):
+    """普通前缀没腾空（别的 PI 登记过或号还在）：同前缀改用识别码不再拦（2026-12-16），识别码版本挂在这条普通规则下，
+    当前版本仍是普通版本；以它开头的识别码前缀也能用。"""
     org = w.org(uid("O")[:10])
     cust = C()
     head = H()
@@ -326,11 +337,17 @@ def test_plain_prefix_not_released_still_blocks_inc(w, sql):
     ok(w.select(p2, [(b2, 1)], custom=_plain_attach(head)))
     ok(w.delete(p1, bills=[b1]))
     want = inc(head, inc_customers=[cust])
-    assert w.select(p1, [(b1, 1)], custom=want).code == "RULE_PREFIX_OVERLAP", "别的 PI 登记过"
+    ok(w.select(p1, [(b1, 1)], custom=want))
     w.generate(p2)
-    assert w.select(p1, [(b1, 1)], custom=want).code == "RULE_PREFIX_OVERLAP", "别的 PI 号还在"
-    # 别的 PI 号还在：本 PI 也不能用以它开头的识别码前缀
-    assert w.select(p1, [(b1, 1)], custom=inc(head + "Z", inc_customers=[cust])).code == "RULE_PREFIX_OVERLAP"
+    ok(w.select(p1, [(b1, 1)], custom=inc(head + "Z", inc_customers=[cust])))
+    ok(w.select(p1, [(b1, 1)], custom=want))
+    w.generate(p1)
+    assert sns(sql, p1) == [f"{head}0{i:04d}" for i in (1, 2)]
+    rule = sql.one("SELECT * FROM sn_rule WHERE prefix = %s", head)
+    cur = sql.one(
+        "SELECT * FROM sn_rule_version WHERE rule_id = %s AND version = %s", rule["id"], rule["current_version"]
+    )
+    assert cur["inc_head"] is None and rule["inc_customers"] == f",{cust},", "当前版本仍是普通版本"
 
 
 def test_inc_tail_locked_like_width(w, sql):

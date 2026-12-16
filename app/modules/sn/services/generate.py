@@ -2420,7 +2420,8 @@ def _resolved_of(pi: str, x: dict) -> rules.Resolved:
     rule = db.one("SELECT * FROM sn_rule WHERE id = %s FOR UPDATE", x["rule_id"])
     if rule is None:
         raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
-    res = rules.resolve(rule, pi, rules.SRC_LINE)
+    # 按预演时用的那一种（同名的普通规则与识别码规则挂在同一条规则下时，见 rules.resolve 的 kind）
+    res = rules.resolve(rule, pi, rules.SRC_LINE, rules.version_kind(x["version_id"], x["rule_plan"]))
     if res.version is None or res.version["id"] != x["version_id"]:
         raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
     return res

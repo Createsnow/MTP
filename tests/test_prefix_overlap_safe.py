@@ -1,7 +1,7 @@
 """前缀一个是另一个的开头时可以共存的情况（2026-12-10）：短前缀之后紧跟的第一个字符（流水第一位；带附件项次时为前
 连接符第一个字符或项次第一位）拼不出长前缀多出部分的第一个字符时，两个前缀编不出相同的号，可以共存，
 如 20190916（十进制流水）与 20190916-SOP-，选规则时不提示重号风险。其余互为开头的 2026-12-15 起也不拦，提示重号
-风险（risks），生成时逐号查重（见 test_dup_skip）；识别码前缀层照旧报 RULE_PREFIX_OVERLAP。"""
+风险（risks），生成时逐号查重（见 test_dup_skip）；2026-12-16 起识别码前缀层同样（见 test_inc_plain_coexist）。"""
 
 from __future__ import annotations
 
@@ -124,12 +124,14 @@ def test_rule_library_save(w, api):
     assert risk_of(new(stem2, base=36)) == [], "多出的部分以 - 开头，36 进制流水也拼不出"
 
 
-def test_inc_head_unchanged(w, api, sql):
-    """识别码前缀层照原规则：普通前缀与它互为开头即冲突（不按本次放宽）。"""
+def test_inc_head_coexists(w, api, sql):
+    """识别码前缀层（2026-12-16 起）：号段之后紧跟流水，同普通前缀按第一个字符判断能否共存。"""
     org = w.org(uid("O")[:10])
     head = P()
     _, p1, b1 = mk(w, ("M1", 1), org=org)
     _, p2, b2 = mk(w, ("M1", 1), org=org)
     ok(w.select(p1, [(b1, 1)], custom=inc(head)))
     w.generate(p1)
-    assert w.select(p2, [(b2, 1)], custom=custom(head + "-SOP-")).code == "RULE_PREFIX_OVERLAP"
+    assert ok(w.select(p2, [(b2, 1)], custom=custom(head + "-SOP-")))["risks"] == []
+    assert ok(w.select(p2, [(b2, 1)], custom=custom(head + "0-SOP-")))["risks"] == [], "号段 0 之后是十进制流水"
+    assert [x["other"] for x in ok(w.select(p2, [(b2, 1)], custom=custom(head + "01")))["risks"]] == [head + "0"]

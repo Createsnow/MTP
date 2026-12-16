@@ -1,7 +1,7 @@
 """PI 全部删号后可自定义规则（2026-11-26）：本 PI 的前缀已腾空（号全删掉、没有别的 PI 用过或登记过）时，不论原来是
 普通规则（含附件项次）还是识别码，都可以按自定义改：普通 ↔ 识别码、改附件项次、改流水位数、改识别码位数 / 范围 /
 固定字符、改用与旧前缀互为开头的前缀。一个前缀一条规则：规则的当前版本跟着换成本 PI 这次用的。
-有别的 PI 用过或登记过时照常锁定（前缀互为开头、格式、识别码位数）。"""
+有别的 PI 用过或登记过时照常锁定（格式、识别码位数）；前缀互为开头 2026-12-16 起不拦，只提示重号风险。"""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def _cur(sql, head: str) -> tuple[dict, dict]:
 
 def test_inc_to_plain_converts_rule_and_others_share(w, api, sql):
     """识别码 → 同前缀普通规则：仍是一条规则，当前版本换成普通版本、清掉适用客户，规则库不再当识别码规则；
-    别的 PI 选这条规则共用前缀、流水接续；同前缀的识别码不能再用。"""
+    别的 PI 选这条规则共用前缀、流水接续；同前缀的识别码也能再用（2026-12-16：挂在这条规则下，当前版本不换）。"""
     org = w.org(uid("O")[:10])
     cust = C()
     h = H()
@@ -78,7 +78,12 @@ def test_inc_to_plain_converts_rule_and_others_share(w, api, sql):
     w.generate(p2)
     assert sns(sql, p2) == [f"{h}0003"], "共用前缀，流水接续"
     _, p3, b3 = mk(w, ("M1", 1), org=org, customer=cust)
-    assert w.select(p3, [(b3, 1)], custom=inc(h)).code == "RULE_PREFIX_OVERLAP"
+    r3 = ok(w.select(p3, [(b3, 1)], custom=inc(h)))
+    assert r3["rule"]["inc"]["value"] == 1 and h in [x["other"] for x in r3["risks"]]
+    w.generate(p3)
+    assert sns(sql, p3) == [f"{h}10001"]
+    r, v = _cur(sql, h)
+    assert (v["inc_head"], r["inc_customers"]) == (None, f",{cust},"), "当前版本仍是普通版本，适用客户记在规则上"
 
 
 def test_round_trip_plain_inc_plain_inc(w, sql):
@@ -130,12 +135,13 @@ def test_not_released_when_other_pi_on_inc_head(w, sql):
     # 别的 PI 只选了规则（预显示下一个值）
     ok(w.select(p2, [(b2, 1)], custom=inc(h)))
     ok(w.delete(p1, bills=[b1]))
-    assert w.select(p1, [(b1, 1)], custom=plain(h)).code == "RULE_PREFIX_OVERLAP"
-    assert w.select(p1, [(b1, 1)], custom=inc(h + "Z")).code == "RULE_PREFIX_OVERLAP"
+    # 2026-12-16 起同名的普通前缀、互为开头的前缀不拦，只提示重号风险
+    assert ok(w.select(p1, [(b1, 1)], custom=plain(h)))["risks"]
+    ok(w.select(p1, [(b1, 1)], custom=inc(h + "Z")))
     # 别的 PI 取过值（号还在）
     w.generate(p2)
-    assert w.select(p1, [(b1, 1)], custom=plain(h)).code == "RULE_PREFIX_OVERLAP"
-    assert w.select(p1, [(b1, 1)], custom=plain(h[:-1])).code == "RULE_PREFIX_OVERLAP"
+    assert f"{h}1" in [x["other"] for x in ok(w.select(p1, [(b1, 1)], custom=plain(h)))["risks"]]
+    assert ok(w.select(p1, [(b1, 1)], custom=plain(h[:-1])))["risks"] == [], "多出的 Q 不是流水数字"
     assert w.select(p1, [(b1, 1)], custom=inc(h, seq_len=6)).code == "RULE_PREFIX_FORMAT_LOCKED"
     assert w.select(p1, [(b1, 1)], custom=inc(h, **ATT)).code == "RULE_PREFIX_ATTACH_LOCKED"
     assert w.select(p1, [(b1, 1)], custom=inc(h, end=99)).code == "RULE_INC_WIDTH", "识别码位数锁定"
@@ -147,7 +153,7 @@ def test_not_released_when_other_pi_on_inc_head(w, sql):
 
 def test_abandoned_inc_head_does_not_block_sharing_new_prefix(w, sql):
     """本 PI 识别码前缀层腾空后改用与它互为开头的普通前缀：旧前缀层没有号、没有 PI 登记（已废弃），不挡别的 PI
-    共用新前缀；别的 PI 要用旧前缀层的识别码，与还在用的新前缀互为开头，照常挡住。"""
+    共用新前缀；别的 PI 再用旧前缀层的识别码也不拦（2026-12-16），识别码是数字、拼不出 Z，不提示重号风险。"""
     org = w.org(uid("O")[:10])
     cust = C()
     h = H()
@@ -162,4 +168,4 @@ def test_abandoned_inc_head_does_not_block_sharing_new_prefix(w, sql):
     w.generate(p2)
     assert sns(sql, p2) == [f"{h}Z0002"]
     _, p3, b3 = mk(w, ("M1", 1), org=org, customer=cust)
-    assert w.select(p3, [(b3, 1)], custom=inc(h)).code == "RULE_PREFIX_OVERLAP"
+    assert ok(w.select(p3, [(b3, 1)], custom=inc(h)))["risks"] == []

@@ -3,7 +3,8 @@
 - 预演逐号查重：与全公司 SN 登记相同的号（双 SN 第一、第二 SN 一起）跳过、往后补足，列出重号（按号段合并）；
 - 确认生成须带 skip_dups；生成时排队后按最新数据再查，预演之后才出现的重号报预演已失效；
 - 预演时确认跳过的号即使现在不重了也照样跳过；跳过的流水成为空号段，对方删号后可以手动选用；
-- 规则带附件项次、后连接符为空时同一前缀下的撞号同样查出；识别码前缀层、双 SN 第一与第二前缀之间仍拦。"""
+- 规则带附件项次、后连接符为空时同一前缀下的撞号同样查出；识别码前缀层 2026-12-16 起同样不拦、逐号查重；
+  双 SN 第一与第二前缀之间仍拦。"""
 
 from __future__ import annotations
 
@@ -114,15 +115,22 @@ def test_rule_level_not_blocked_with_risk(w, api, sql):
     assert pre + "12" in cards[pre + "1"]["dup_risk"]
 
 
-def test_inc_head_and_dual_pair_still_blocked(w, api, sql):
-    """识别码前缀层与普通前缀互为开头照原规则拦下。"""
+def test_inc_head_plain_not_blocked_dups_checked(w, api, sql):
+    """识别码前缀层与普通前缀互为开头 2026-12-16 起不拦：提示风险，生成时逐号查重、确认后跳过。"""
     org = w.org(uid("O")[:10])
     head = P()
-    _, p1, b1 = mk(w, ("M1", 1), org=org)
-    _, p2, b2 = mk(w, ("M1", 1), org=org)
+    _, p1, b1 = mk(w, ("M1", 2), org=org)
+    _, p2, b2 = mk(w, ("M1", 3), org=org)
     ok(w.select(p1, [(b1, 1)], custom=custom(head, inc_start=0, inc_end=3, inc_tail="")))
     w.generate(p1)
-    assert w.select(p2, [(b2, 1)], custom=custom(head + "9")).code == "RULE_PREFIX_OVERLAP"
+    assert sns(sql, p1) == [f"{head}00001", f"{head}00002"]
+    r = ok(w.select(p2, [(b2, 1)], custom=custom(head, seq_len=5, seq_grow=False)))
+    assert [x["other"] for x in r["risks"]] == [head + "0"]
+    p = ok(w.preview(p2))
+    assert p["dup"]["qty"] == 2 and p["dup"]["segments"][0]["hit_pi"] == p1
+    assert run(w, p).code == "GEN_DUP_CONFIRM_REQUIRED"
+    assert ok(run(w, p, True))["status"] == "SUCCESS"
+    assert sns(sql, p2) == [f"{head}0000{i}" for i in (3, 4, 5)]
 
 
 def test_dup_summary_percent_never_over_100():
