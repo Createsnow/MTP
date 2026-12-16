@@ -617,10 +617,9 @@ def _assign(
     起始号（PI 登记的）：接在最大号之后时第一个号不小于它，跳过的流水成为空号段。
     返回各行号段与来源、生成后的最大号与各来源枚数。second：第二 SN（按 res2 的起始号；只从最大号之后接着编）。
     avoid：要跳过的流水（重号，见 _plan）。"""
-    # 登记的起始号：一次生成里只有一个（不同时 _plan 已报 GEN_SEQ_START_MULTI）
-    floor = next(
-        (r.seq_start for r in ((x.res2 if second else x.res) for x in todo) if r is not None and r.seq_start), None
-    )
+    # 登记的起始号：一次生成里起作用的（大于前缀最大号的）只有一个（不同时 _plan 已报 GEN_SEQ_START_MULTI）；
+    # 已被最大号越过的起始号不起作用，取最大的即可（不取第一个：第一个可能正是不起作用的旧起始号）
+    floor = _seq_start_of(todo, second)
     lines: dict[tuple[str, int], dict] = {}
     range_qty = gap_qty = over = 0
     if seq["mode"] == SEQ_RANGE:
@@ -1355,14 +1354,27 @@ def _one_prefix(todo: list[Line], second: bool) -> str | None:
     raise biz(ErrorCode.GEN_MULTI_PREFIX, detail=("第二SN " if second else "") + "；".join(parts))
 
 
-def _one_seq_start(todo: list[Line], second: bool) -> None:
+def _seq_start_of(todo: list[Line], second: bool) -> int | None:
+    """本次生成各行所在单据登记的起始号里最大的（没有为 None）。second：第二 SN 的起始号。"""
+    xs = [int(r.seq_start) for r in ((x.res2 if second else x.res) for x in todo) if r is not None and r.seq_start]
+    return max(xs, default=None)
+
+
+def _one_seq_start(todo: list[Line], second: bool, last: int = 0) -> None:
     """一次生成里登记的起始号（各行所在单据用的登记：单据规则，没有时为 PI 默认规则）须只有一个：几张单据登记了
     不同的起始号时报 GEN_SEQ_START_MULTI（按起始号列出单据），请分开生成（2026-12-16）。没登记起始号的单据不算；
-    起始号相同的照常（按它接号，见 _assign）。second：第二 SN 的起始号。"""
+    起始号相同的照常（按它接号，见 _assign）。second：第二 SN 的起始号。
+    last：前缀最大号。不大于它的起始号已被越过（同前缀别的 PI 先生成到了它之后），本来就不起作用
+    （接号从最大号 + 1 起），不算进来，免得几个都已失效的起始号仍报「起始号不同」。"""
     by: dict[int, list[str]] = {}
     for x in todo:
         r = x.res2 if second else x.res
-        if r is not None and r.seq_start and x.bill_no not in by.setdefault(int(r.seq_start), []):
+        if (
+            r is not None
+            and r.seq_start
+            and int(r.seq_start) > last
+            and x.bill_no not in by.setdefault(int(r.seq_start), [])
+        ):
             by[int(r.seq_start)].append(x.bill_no)
     if len(by) <= 1:
         return
@@ -1430,14 +1442,6 @@ def _plan(
         return out
     if issues:
         return out
-    # 起始号只能有一个（按单据选规则后，同前缀的几张单据可能各登记了不同的起始号）：不同时不能一起生成
-    _one_seq_start(todo, False)
-    if todo[0].dual:
-        _one_seq_start(todo, True)
-    out["lower_pending"] = _lower_pending(pi, todo)
-    qty = quota
-    if qty > settings.gen_max_per_run:
-        raise biz(ErrorCode.GEN_QTY_OVER_MAX, qty=qty, max=settings.gen_max_per_run)
     # 双 SN：第二 SN 在第二前缀下从最大号之后接着编（按第二 SN 的起始号），同一物料行内第 i 个对第 i 个
     dual = bool(todo) and todo[0].dual
     prefix2 = base2 = None
@@ -1446,6 +1450,18 @@ def _plan(
             prefix2 = _one_prefix(todo, True)
             base2 = rules.prefix_last(prefix2)
         out["dual"] = True
+    # 起始号只能有一个（按单据选规则后，同前缀的几张单据可能各登记了不同的起始号）：不同时不能一起生成；
+    # 已被前缀最大号越过的起始号不起作用，不算
+    _one_seq_start(todo, False, base)
+    if dual:
+        _one_seq_start(todo, True, base2 or 0)
+    # 预演时登记的起始号（确认生成时与最新的比对：预演后起始号改了、或被同一登记的别的单据生成用掉清掉了，
+    # 号会从别处起，报预演已失效，不自动顺延）
+    out["seq_starts"] = [_seq_start_of(todo, False), _seq_start_of(todo, True) if dual else None]
+    out["lower_pending"] = _lower_pending(pi, todo)
+    qty = quota
+    if qty > settings.gen_max_per_run:
+        raise biz(ErrorCode.GEN_QTY_OVER_MAX, qty=qty, max=settings.gen_max_per_run)
     # 重号（2026-12-15）：skip 为预演时已确认跳过的流水（确认生成时照样跳过）；search 时逐号查重，重号的这一件
     # （双 SN 第一、第二 SN 一起）跳过、往后补足，补上的号再查，直到没有重号
     skip = skip or {}
@@ -1722,9 +1738,14 @@ def _fixed_segs(plan: dict, x: dict) -> list[tuple[int, int]]:
 
 
 def _same_plan(a: dict, b: dict) -> bool:
-    """预演 a 与按最新数据算的 b 是否同一计划：物料行（顺序）、数量、规则相同；手动起止号内、所选空号段里的号相同。
+    """预演 a 与按最新数据算的 b 是否同一计划：物料行（顺序）、数量、规则、登记的起始号相同；手动起止号内、
+    所选空号段里的号相同。
     只是接在最大号之后的号变了（同前缀别的 PI 先生成，最大号变大）不算变：生成时自动顺延（_generate_in_tx）。"""
     if len(a["items"]) != len(b["items"]):
+        return False
+    # 登记的起始号变了（预演后改选了规则、或同一登记的别的单据先生成把它清掉了）：号的起点不同，须重新预演；
+    # 别的 PI 先生成只是最大号变大，起始号不变，照常自动顺延（上线前存的预演没有这一项，不比）
+    if "seq_starts" in a and a["seq_starts"] != b.get("seq_starts"):
         return False
     for x, y in zip(a["items"], b["items"], strict=True):
         if any(x.get(k) != y.get(k) for k in _KEY_FIELDS) or _fixed_segs(a, x) != _fixed_segs(b, y):

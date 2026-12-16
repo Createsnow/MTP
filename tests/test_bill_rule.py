@@ -347,3 +347,42 @@ def test_prefix_usage_pi_top_is_per_prefix(w, api, sql):
     ok(api.post("/api/rules/line-select", m(pi_no=pi2, lines=[m(bill_no=d, seq=1)], custom=C(f2), slot=2), w.admin))
     w.generate(pi2)
     assert (top(f1, pi2), top(f2, pi2)) == (901, 2)
+
+
+def test_seq_starts_passed_by_prefix_last_do_not_block(w, sql):
+    """登记的起始号都已被前缀最大号越过（同前缀别的 PI 先生成到了 700）：不起作用，不再报 GEN_SEQ_START_MULTI，
+    一起从 701 接号；起作用的只有一个（如 300 已越过、900 没越过）时按 900 起。"""
+    pre = P()
+    org, pi, a = mk(w, ("M1", 2, "100", "1"))
+    _, _, b = mk(w, ("M1", 2, "100", "2"), pi=pi, org=org)
+    _, pi2, c = mk(w, ("M1", 700), org=org)
+    ok(w.select(pi, [(a, 1)], custom={**C(pre), "seq_start": 300}))
+    ok(w.select(pi, [(b, 1)], custom={**C(pre), "seq_start": 500}))
+    ok(w.select(pi2, [(c, 1)], custom=C(pre)))
+    w.generate(pi2)
+    w.generate(pi, bills=[a, b])
+    assert sns(sql, a) == [f"{pre}0701", f"{pre}0702"]
+    assert sns(sql, b) == [f"{pre}0703", f"{pre}0704"]
+    # 一个已越过（300）、一个没越过（900）：只有 900 起作用
+    _, _, d = mk(w, ("M1", 1, "100", "1"), pi=pi, org=org)
+    _, _, e = mk(w, ("M1", 1, "100", "2"), pi=pi, org=org)
+    ok(w.select(pi, [(d, 1)], custom={**C(pre), "seq_start": 300}))
+    ok(w.select(pi, [(e, 1)], custom={**C(pre), "seq_start": 900}))
+    w.generate(pi, bills=[d, e])
+    assert sns(sql, d) == [f"{pre}0900"] and sns(sql, e) == [f"{pre}0901"]
+
+
+def test_seq_start_changed_after_preview_needs_new_preview(w, api, sql):
+    """预演按起始号 500 出 0500～0501，之后起始号被改掉（重新选规则去掉起始号）：确认生成报预演已失效，不悄悄改从 1 起；
+    重新预演后照新登记生成。别的 PI 先生成只是最大号变大时照常自动顺延（见 test_shared_prefix）。"""
+    pre = P()
+    org, pi, a = mk(w, ("M1", 2))
+    ok(w.select(pi, [(a, 1)], custom={**C(pre), "seq_start": 500}))
+    p = ok(w.preview(pi, bills=[a]))
+    assert (p["start_seq"], p["end_seq"]) == (500, 501)
+    ok(w.select(pi, [(a, 1)], custom=C(pre)))
+    r = api.post("/api/generate/run", m(token=p["token"]), w.admin)
+    assert r.code == "GEN_PREVIEW_CHANGED", str(r)
+    assert sns(sql, a) == []
+    w.generate(pi, bills=[a])
+    assert sns(sql, a) == [f"{pre}0001", f"{pre}0002"]
