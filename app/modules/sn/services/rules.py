@@ -2113,14 +2113,10 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
                 *vids,
             )
         }
-        tops = {
-            row["pi_no"]: int(row["last_seq_dec"] or 0)
-            for row in db.all(f"SELECT pi_no, last_seq_dec FROM sn_pi_counter WHERE pi_no IN ({m})", *pis)
-        }
         carried = {
             row["pi_no"]: row
             for row in db.all(
-                "SELECT pi_no, MIN(min_seq_dec) lo, MAX(max_seq_dec) hi, SUM(qty) n, MAX(pi_top_seq) top "
+                "SELECT pi_no, MIN(min_seq_dec) lo, MAX(max_seq_dec) hi, SUM(qty) n "
                 f"FROM sn_prefix_floor_usage WHERE slot = %s AND pi_no IN ({m}) "
                 f"AND rule_version_id IN ({marks(len(vids))}) GROUP BY pi_no",
                 role,
@@ -2138,7 +2134,10 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
                 lo = int(h["lo"]) if n == 0 else min(lo, int(h["lo"]))
                 hi = max(hi, int(h["hi"]))
                 n += cn
-            top = max(tops.get(p, 0), 0 if h is None else int(h["top"] or 0))
+            # PI 在这个前缀（第二 SN 前缀按第二 SN）下自己生成到的最大号 = 上面的最大流水（含测试库带过来的）。
+            # 不取 sn_pi_counter / pi_top_seq：那是整张 PI 的，按单据选规则后一张 PI 可用几个前缀，第一、第二 SN
+            # 也各有前缀，混在一起会把别的前缀的大流水显示到这里
+            top = hi
             mine = next((v for v in every if v["claimed_pi"] == p), None)
             out.append(
                 {
