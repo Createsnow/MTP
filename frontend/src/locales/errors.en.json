@@ -124,6 +124,7 @@
   "GEN_SCOPE_INVALID": "Generation scope must be bills or material lines under the same PI",
   "GEN_NOT_GENERATABLE": "The selected scope cannot be generated: {detail}",
   "GEN_MULTI_PREFIX": "The selected bills use different prefixes; generate them separately by prefix: {detail}",
+  "GEN_SEQ_START_MULTI": "The selected bills have different start numbers; generate them separately: {detail}",
   "GEN_PI_QUOTA_EMPTY": "The selected scope has no quota left to generate",
   "GEN_RULE_EXHAUSTED": "Rule digits exhausted: max serial {max}, this run needs up to {end}",
   "GEN_PREVIEW_REQUIRED": "Run the preview first before generating",

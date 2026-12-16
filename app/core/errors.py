@@ -188,6 +188,7 @@ class ErrorCode(Enum):
     GEN_SCOPE_INVALID = (400, "生成范围须为同一张 PI 下的单据或物料行")
     GEN_NOT_GENERATABLE = (400, "所选范围不能生成：{detail}")
     GEN_MULTI_PREFIX = (400, "所选单据的前缀不同，请按前缀分开生成：{detail}")
+    GEN_SEQ_START_MULTI = (400, "所选单据的起始号不同，请分开生成：{detail}")
     GEN_PI_QUOTA_EMPTY = (400, "所选范围没有可生成额度")
     GEN_RULE_EXHAUSTED = (400, "规则位数已用尽：最大流水 {max}，本次需要排到 {end}")
     GEN_PREVIEW_REQUIRED = (400, "没有完成本次预演，不能生成")

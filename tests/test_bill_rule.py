@@ -283,3 +283,38 @@ def test_bill_moved_to_other_pi_with_sns_keeps_prefix(w, api, sql):
     ok(w.select(pi2, [(a, 2)], custom=C(x)))
     w.generate(pi2, lines=[(a, 2)])
     assert sns(sql, a) == [f"{x}0001", f"{x}0002", f"{x}0003"]
+
+
+def test_different_seq_starts_must_generate_separately(w, sql):
+    """同前缀的几张单据登记了不同的起始号（PI 默认规则 300、单据规则 500）：不能一起生成（GEN_SEQ_START_MULTI，
+    按起始号列出单据），分开生成时各按自己的起始号，生成后各自清掉（2026-12-16）。"""
+    pre = P()
+    org, pi, a = mk(w, ("M1", 2, "100", "1"))
+    _, _, b = mk(w, ("M1", 2, "100", "2"), pi=pi, org=org)
+    ok(w.select(pi, [(a, 1)], custom={**C(pre), "seq_start": 300}))
+    ok(w.select(pi, [(b, 1)], custom={**C(pre), "seq_start": 500}))
+    assert pi_reg(sql, pi)["seq_start"] == 300
+    assert sql.scalar("SELECT seq_start FROM sn_bill_rule WHERE bill_no = %s", b) == 500
+    r = w.preview(pi, bills=[b, a])
+    assert r.code == "GEN_SEQ_START_MULTI", str(r)
+    assert f"{a} → 300" in r.body["message"] and f"{b} → 500" in r.body["message"], str(r)
+    assert sns(sql, a) == [] and sns(sql, b) == []
+    w.generate(pi, bills=[a])
+    w.generate(pi, bills=[b])
+    assert sns(sql, a) == [f"{pre}0300", f"{pre}0301"]
+    assert sns(sql, b) == [f"{pre}0500", f"{pre}0501"]
+    assert pi_reg(sql, pi)["seq_start"] is None
+    assert sql.scalar("SELECT seq_start FROM sn_bill_rule WHERE bill_no = %s", b) is None
+
+
+def test_same_or_single_seq_start_generates_together(w, sql):
+    """起始号相同、或只有一张单据登记了起始号：照常一起生成，从这个起始号接号。"""
+    for starts in ((300, 300), (300, None)):
+        pre = P()
+        org, pi, a = mk(w, ("M1", 2, "100", "1"))
+        _, _, b = mk(w, ("M1", 2, "100", "2"), pi=pi, org=org)
+        ok(w.select(pi, [(a, 1)], custom={**C(pre), "seq_start": starts[0]}))
+        ok(w.select(pi, [(b, 1)], custom={**C(pre), "seq_start": starts[1]}))
+        w.generate(pi, bills=[b, a])
+        assert sns(sql, a) == [f"{pre}0300", f"{pre}0301"], starts
+        assert sns(sql, b) == [f"{pre}0302", f"{pre}0303"], starts

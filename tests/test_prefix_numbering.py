@@ -242,3 +242,40 @@ def test_seq_grow_is_per_prefix(w, api, sql):
     assert r.code == "RULE_PREFIX_GROW_LOCKED"
     g = next(x for x in ok(api.get(f"/api/rules/prefixes?q={pre}", w.admin)).body if x["prefix"] == pre)
     assert (g["seq_grow"], g["top_seq"]) == (True, 12)
+
+
+def test_range_then_gap_line_ends_are_min_max(w, sql):
+    """手动起止号在最大号之上、范围不够再用所选的低位空号段：一行按使用先后切成 [范围段, 空号段]（2026-12-16）。
+    号与使用先后不变；本行起止号、开始 / 结束 SN、生成记录起止流水、PI 最大号按全部号段的最小 / 最大。"""
+    pre = P()
+    pa = uid("PI")
+    a = bill(w, pa, ("M1", 10, "1"), ("M2", 6, "2"))
+    ok(w.select(pa, [(a, 1)], custom=C(pre)))
+    w.generate(pa, lines=[(a, 1)])
+    ok(w.delete(pa, start_sn=f"{pre}0003", end_sn=f"{pre}0005", reason="空号段"))
+    p = ok(w.preview(pa, lines=[(a, 2)], seq=(50, 52), gaps=[[3, 5]]))
+    it = p["items"][0]
+    assert it["segs"] == [[50, 52], [3, 5]], "先用范围、再用所选空号段（顺序不变）"
+    assert (it["start_seq"], it["end_seq"]) == (3, 52)
+    assert (it["start_sn"], it["end_sn"]) == (f"{pre}0003", f"{pre}0052")
+    assert (it["start_seq_text"], it["end_seq_text"]) == ("0003", "0052")
+    assert (p["start_seq"], p["end_seq"], p["new_last"]) == (3, 52, 52)
+    j = ok(w.api.post("/api/generate/run", m(token=p["token"]), w.admin))
+    assert j["status"] == "SUCCESS"
+    assert seqs(sql, a)[2] == [3, 4, 5, 50, 51, 52]
+    assert (j["start_seq_dec"], j["end_seq_dec"]) == (3, 52)
+    assert sql.scalar("SELECT last_seq_dec FROM sn_pi_counter WHERE pi_no = %s", pa) == 52
+    assert sql.scalar("SELECT last_seq_dec FROM sn_prefix_counter WHERE prefix = %s", pre) == 52
+
+
+def test_range_over_max_with_gap_reports_exhausted(w, sql):
+    """不自动突破：手动起止号超过位数上限、再选低位空号段时报规则位数已用尽（原为系统内部错误），不写号。"""
+    pre = P()
+    pa = uid("PI")
+    a = bill(w, pa, ("M1", 10, "1"), ("M2", 6, "2"))
+    ok(w.select(pa, [(a, 1)], custom=C(pre, seq_grow=False)))
+    w.generate(pa, lines=[(a, 1)])
+    ok(w.delete(pa, start_sn=f"{pre}0003", end_sn=f"{pre}0005", reason="空号段"))
+    r = w.preview(pa, lines=[(a, 2)], seq=(9998, 10000), gaps=[[3, 5]])
+    assert r.code == "GEN_RULE_EXHAUSTED", str(r)
+    assert seqs(sql, a).get(2) is None

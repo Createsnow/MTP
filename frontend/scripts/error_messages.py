@@ -131,6 +131,7 @@ E = {
 # ---------- 生成 ----------
 "GEN_SCOPE_INVALID": ("Generation scope must be bills or material lines under the same PI", "Phạm vi tạo phải là chứng từ hoặc dòng vật tư trong cùng một PI"),
 "GEN_MULTI_PREFIX": ("The selected bills use different prefixes; generate them separately by prefix: {detail}", "Các phiếu đã chọn dùng tiền tố khác nhau, vui lòng tạo riêng theo từng tiền tố: {detail}"),
+"GEN_SEQ_START_MULTI": ("The selected bills have different start numbers; generate them separately: {detail}", "Các phiếu đã chọn có số bắt đầu khác nhau, vui lòng tạo riêng: {detail}"),
 "GEN_NOT_GENERATABLE": ("The selected scope cannot be generated: {detail}", "Phạm vi đã chọn không thể tạo: {detail}"),
 "GEN_PI_QUOTA_EMPTY": ("The selected scope has no quota left to generate", "Phạm vi đã chọn không còn hạn mức để tạo"),
 "GEN_RULE_EXHAUSTED": ("Rule digits exhausted: max serial {max}, this run needs up to {end}", "Hết chữ số của quy tắc: tuần tự tối đa {max}, lần này cần tới {end}"),

@@ -124,6 +124,7 @@
   "GEN_SCOPE_INVALID": "Phạm vi tạo phải là chứng từ hoặc dòng vật tư trong cùng một PI",
   "GEN_NOT_GENERATABLE": "Phạm vi đã chọn không thể tạo: {detail}",
   "GEN_MULTI_PREFIX": "Các phiếu đã chọn dùng tiền tố khác nhau, vui lòng tạo riêng theo từng tiền tố: {detail}",
+  "GEN_SEQ_START_MULTI": "Các phiếu đã chọn có số bắt đầu khác nhau, vui lòng tạo riêng: {detail}",
   "GEN_PI_QUOTA_EMPTY": "Phạm vi đã chọn không còn hạn mức để tạo",
   "GEN_RULE_EXHAUSTED": "Hết chữ số của quy tắc: tuần tự tối đa {max}, lần này cần tới {end}",
   "GEN_PREVIEW_REQUIRED": "Phải chạy xem trước rồi mới tạo",

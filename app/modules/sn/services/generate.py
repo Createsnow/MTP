@@ -157,7 +157,8 @@ _LINE_FIELDS = (
 
 
 def item_segs(x: dict) -> list[list[int]]:
-    """计划中一个物料行的号段（十进制流水起止，升序）；早先的计划只有一段。"""
+    """计划中一个物料行的号段（十进制流水起止，按使用先后：手动起止号时先范围、再所选空号段，不一定升序）；
+    早先的计划只有一段。"""
     return x.get("segs") or [[x["start_seq"], x["end_seq"]]]
 
 
@@ -616,6 +617,7 @@ def _assign(
     起始号（PI 登记的）：接在最大号之后时第一个号不小于它，跳过的流水成为空号段。
     返回各行号段与来源、生成后的最大号与各来源枚数。second：第二 SN（按 res2 的起始号；只从最大号之后接着编）。
     avoid：要跳过的流水（重号，见 _plan）。"""
+    # 登记的起始号：一次生成里只有一个（不同时 _plan 已报 GEN_SEQ_START_MULTI）
     floor = next(
         (r.seq_start for r in ((x.res2 if second else x.res) for x in todo) if r is not None and r.seq_start), None
     )
@@ -1353,6 +1355,24 @@ def _one_prefix(todo: list[Line], second: bool) -> str | None:
     raise biz(ErrorCode.GEN_MULTI_PREFIX, detail=("第二SN " if second else "") + "；".join(parts))
 
 
+def _one_seq_start(todo: list[Line], second: bool) -> None:
+    """一次生成里登记的起始号（各行所在单据用的登记：单据规则，没有时为 PI 默认规则）须只有一个：几张单据登记了
+    不同的起始号时报 GEN_SEQ_START_MULTI（按起始号列出单据），请分开生成（2026-12-16）。没登记起始号的单据不算；
+    起始号相同的照常（按它接号，见 _assign）。second：第二 SN 的起始号。"""
+    by: dict[int, list[str]] = {}
+    for x in todo:
+        r = x.res2 if second else x.res
+        if r is not None and r.seq_start and x.bill_no not in by.setdefault(int(r.seq_start), []):
+            by[int(r.seq_start)].append(x.bill_no)
+    if len(by) <= 1:
+        return
+    parts = []
+    for v, bills in sorted(by.items()):
+        shown = "、".join(bills[:MULTI_PREFIX_LIST_MAX]) + ("…" if len(bills) > MULTI_PREFIX_LIST_MAX else "")
+        parts.append(f"{shown} → {v}")
+    raise biz(ErrorCode.GEN_SEQ_START_MULTI, detail=("第二SN " if second else "") + "；".join(parts))
+
+
 def _plan(
     pi: str,
     scope: str,
@@ -1410,6 +1430,10 @@ def _plan(
         return out
     if issues:
         return out
+    # 起始号只能有一个（按单据选规则后，同前缀的几张单据可能各登记了不同的起始号）：不同时不能一起生成
+    _one_seq_start(todo, False)
+    if todo[0].dual:
+        _one_seq_start(todo, True)
     out["lower_pending"] = _lower_pending(pi, todo)
     qty = quota
     if qty > settings.gen_max_per_run:
@@ -1495,14 +1519,14 @@ def _items_of(todo: list[Line], got: dict, got2: dict | None) -> list[dict]:
         res = x.res
         segs, seg_list, length, unit = _seg_parts(spec, a_["segs"], res.seq_grow, x)
         grow = res.seq_grow
-        end = segs[-1][1]
-        start_sn = seg_list[0]["start_sn"]
+        lo, hi = _ends(seg_list)
         sub = None
         if dual:
             spec2 = x.res2.spec()
             segs2, list2, length2, unit2 = _seg_parts(
                 spec2, got2["lines"][(x.bill_no, x.seq)]["segs"], x.res2.seq_grow, x
             )
+            lo2, hi2 = _ends(list2)
             sub = {
                 "prefix": spec2.prefix,
                 "base": spec2.base,
@@ -1512,12 +1536,12 @@ def _items_of(todo: list[Line], got: dict, got2: dict | None) -> list[dict]:
                 "unit": unit2,
                 "segs": segs2,
                 "seg_list": list2,
-                "start_seq": segs2[0][0],
-                "end_seq": segs2[-1][1],
-                "start_sn": list2[0]["start_sn"],
-                "end_sn": list2[-1]["end_sn"],
-                "start_seq_text": list2[0]["start_seq_text"],
-                "end_seq_text": list2[-1]["end_seq_text"],
+                "start_seq": lo2["start_seq"],
+                "end_seq": hi2["end_seq"],
+                "start_sn": lo2["start_sn"],
+                "end_sn": hi2["end_sn"],
+                "start_seq_text": lo2["start_seq_text"],
+                "end_seq_text": hi2["end_seq_text"],
                 **_rule_fields(x.res2, spec2),
             }
         items.append(
@@ -1536,8 +1560,8 @@ def _items_of(todo: list[Line], got: dict, got2: dict | None) -> list[dict]:
                 "seq_len": spec.seq_len,
                 # 流水上限自动突破（开启时号段按位数切开，seg_list 各段另带 seq_len）
                 "seq_grow": grow,
-                "start_seq_text": seg_list[0]["start_seq_text"],
-                "end_seq_text": seg_list[-1]["end_seq_text"],
+                "start_seq_text": lo["start_seq_text"],
+                "end_seq_text": hi["end_seq_text"],
                 "line_qty": x.qty,
                 "own_before": x.own,
                 "qty": n,
@@ -1546,19 +1570,25 @@ def _items_of(todo: list[Line], got: dict, got2: dict | None) -> list[dict]:
                 "seq_src": a_["src"],
                 "tail_qty": a_["tail"],
                 "gap_qty": a_.get("gap", 0),
-                # 号段：一段或几段不连续的号（用空号段时）；start_seq / end_seq 为第一段起号、最后一段止号
+                # 号段：一段或几段不连续的号（用空号段时），按使用先后排（不排序：双 SN 第 i 个对第 i 个）；
+                # start_seq / end_seq 为本行最小、最大的流水，start_sn / end_sn 为对应的 SN
                 "segs": segs,
                 "seg_list": seg_list,
-                "start_seq": segs[0][0],
-                "end_seq": end,
-                "start_sn": start_sn,
-                "end_sn": seg_list[-1]["end_sn"],
+                "start_seq": lo["start_seq"],
+                "end_seq": hi["end_seq"],
+                "start_sn": lo["start_sn"],
+                "end_sn": hi["end_sn"],
                 **_rule_fields(res, spec),
                 # 双 SN：第二 SN 的号段与规则（单 SN 为 None）
                 "sub": sub,
             }
         )
     return items
+
+
+def _ends(seg_list: list[dict]) -> tuple[dict, dict]:
+    """物料行号段里起号最小、止号最大的两段（号段按使用先后排，不一定从小到大，见 _assign 的 RANGE）。"""
+    return min(seg_list, key=lambda g: g["start_seq"]), max(seg_list, key=lambda g: g["end_seq"])
 
 
 def _rule_fields(res: rules.Resolved, spec: codec.Spec) -> dict:
@@ -1583,7 +1613,8 @@ def _seg_parts(
         # 兜底（生成条件已拦 ATTACH_NOT_NUMERIC）：附件项次不是数字时不能写进带附件项次的规则
         raise biz(ErrorCode.GEN_NOT_GENERATABLE, detail=f"{x.bill_no}/{x.seq} ATTACH_NOT_NUMERIC")
     segs = [list(g) for g in raw]
-    end = segs[-1][1]
+    # 号段按使用先后排（手动起止号时先范围、再所选空号段，后一段可能更小），最大号取全部号段的
+    end = max(b for _, b in segs)
     mx = codec.max_seq_grow(spec) if grow else codec.max_seq(spec)
     if end > mx:
         raise biz(ErrorCode.GEN_RULE_EXHAUSTED, max=mx, end=end)
