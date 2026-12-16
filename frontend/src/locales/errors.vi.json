@@ -118,6 +118,7 @@
   "RULE_INC_PICK_INVALID": "Mã nhận dạng {value} của tiền tố {prefix} không phải đoạn số đã giải phóng, vui lòng chọn lại",
   "RULE_NOT_INC": "Quy tắc {rule_code} không có mã nhận dạng nên không có khách hàng áp dụng",
   "RULE_INC_WIDTH": "Mã nhận dạng của tiền tố {prefix} đã dùng {width} chữ số, không thể đổi số chữ số của mã nhận dạng, vui lòng đổi tiền tố",
+  "RULE_INC_TAIL": "Ký tự cố định sau mã nhận dạng của tiền tố {prefix} đã dùng là {tail}, không thể đổi, vui lòng đổi tiền tố",
   "RULE_INC_TAKEN": "Bản xem trước đã hết hiệu lực: mã nhận dạng {value} của tiền tố {prefix} đã bị PI {pi} dùng, vui lòng chọn lại quy tắc",
   "RULE_INC_NO_CUSTOMER": "PI {pi} không có mã khách hàng, không thể dùng mã nhận dạng",
   "RULE_INC_READONLY": "Quy tắc {rule_code} có mã nhận dạng, trong thư viện quy tắc chỉ đổi được tên và khách hàng áp dụng; định dạng sửa ở \"Chọn quy tắc\" trên trang tạo",

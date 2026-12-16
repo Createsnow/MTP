@@ -178,6 +178,7 @@ class ErrorCode(Enum):
     RULE_INC_PICK_INVALID = (409, "前缀 {prefix} 的识别码 {value} 不是已释放的号段，请重新选择")
     RULE_NOT_INC = (400, "规则 {rule_code} 不带识别码，没有适用客户")
     RULE_INC_WIDTH = (409, "前缀 {prefix} 的识别码已按 {width} 位使用，识别码位数不能改，须更改前缀")
+    RULE_INC_TAIL = (409, "前缀 {prefix} 的识别码固定字符已按 {tail} 使用，固定字符不能改，须更改前缀")
     RULE_INC_TAKEN = (409, "预演已失效：前缀 {prefix} 的识别码 {value} 已被 PI {pi} 占用，请重新选规则")
     RULE_INC_NO_CUSTOMER = (409, "PI {pi} 没有客户编码，不能使用识别码")
     RULE_INC_READONLY = (

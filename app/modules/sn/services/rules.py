@@ -1175,7 +1175,8 @@ def inc_pick(pi: str, inc: Inc, customer: str | None, scope: IncScope | None = N
       号段上现在还有号时用它；客户已移出、号已全删掉的不能再用（客户在本 PI 待加入的清单里时取新的值）。
     - 没有时客户须在适用客户里（含本 PI 待加入的）：scope.pick 给出时为改选的已释放号段（须确实已释放），
       否则为已用最大值 + 1（已释放的值也计入，不小于起始值）。
-    客户不在适用客户里（RULE_INC_CUSTOMER）、前缀已按别的位数用了（RULE_INC_WIDTH）、超出范围（RULE_INC_EXHAUSTED，
+    客户不在适用客户里（RULE_INC_CUSTOMER）、前缀已按别的位数用了（RULE_INC_WIDTH）、已按别的固定字符用了
+    （RULE_INC_TAIL，2026-12-16）、超出范围（RULE_INC_EXHAUSTED，
     须改前缀）、改选的号段不是已释放的（RULE_INC_PICK_INVALID）时报错。"""
     if scope is None:
         scope = inc_scope(inc.head, customer)
@@ -1188,6 +1189,10 @@ def inc_pick(pi: str, inc: Inc, customer: str | None, scope: IncScope | None = N
     ):
         value = int(own["inc_value"])
         width = len(str(own["inc_end"]))
+        if (own["inc_tail"] or "") != inc.tail and not inc_head_released(inc.head, pi):
+            # 识别码固定字符锁定（同位数锁定）：本 PI 已有号段时固定字符须与它相同——同一 PI 的识别码值相同，
+            # 固定字符不同时 H+0+「」+5 位流水与 H+0+「0」+4 位流水会编出相同的号（前缀层已腾空、只归本 PI 时不锁）
+            raise _tail_locked(inc, [own])
         if width == inc.width and inc.start <= value <= inc.end:
             return value
         if not inc_head_released(inc.head, pi):
@@ -1206,6 +1211,9 @@ def inc_pick(pi: str, inc: Inc, customer: str | None, scope: IncScope | None = N
     width = next((len(str(r["inc_end"])) for r in latest.values() if len(str(r["inc_end"])) != inc.width), None)
     if width is not None:
         raise biz(ErrorCode.RULE_INC_WIDTH, prefix=inc.head, width=width)
+    # 识别码固定字符锁定（同位数锁定）：须是这个前缀层已用过的固定字符（早先已有几种的，用其中之一即可）
+    if latest and inc.tail not in {(r["inc_tail"] or "") for r in latest.values()}:
+        raise _tail_locked(inc, list(latest.values()))
     if scope.pick is not None:
         holders = [r for r in rows if int(r["inc_value"]) == scope.pick]
         if not holders or not all(_released(r, scope.current, memo) for r in holders):
@@ -1215,6 +1223,12 @@ def inc_pick(pi: str, inc: Inc, customer: str | None, scope: IncScope | None = N
     if value > inc.end:
         raise biz(ErrorCode.RULE_INC_EXHAUSTED, prefix=inc.head, start=inc.text(inc.start), end=inc.text(inc.end))
     return value
+
+
+def _tail_locked(inc: Inc, rows: list[dict]) -> BizError:
+    """识别码固定字符已按别的值用了（RULE_INC_TAIL）：列出已用的固定字符（加引号，空的为 ""）。"""
+    used = sorted({r["inc_tail"] or "" for r in rows})
+    return biz(ErrorCode.RULE_INC_TAIL, prefix=inc.head, tail="、".join(f'"{t}"' for t in used))
 
 
 def _overlapping_plain(head: str, pi: str) -> dict | None:

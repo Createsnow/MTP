@@ -331,3 +331,27 @@ def test_plain_prefix_not_released_still_blocks_inc(w, sql):
     assert w.select(p1, [(b1, 1)], custom=want).code == "RULE_PREFIX_OVERLAP", "别的 PI 号还在"
     # 别的 PI 号还在：本 PI 也不能用以它开头的识别码前缀
     assert w.select(p1, [(b1, 1)], custom=inc(head + "Z", inc_customers=[cust])).code == "RULE_PREFIX_OVERLAP"
+
+
+def test_inc_tail_locked_like_width(w, sql):
+    """识别码固定字符锁定（同位数锁定，2026-12-16）：同一 PI 的两张单据用同一识别码前缀、固定字符不同时，
+    H+0+5 位流水与 H+0+「0」+4 位流水会编出相同的号，选规则即报 RULE_INC_TAIL；别的 PI 同样须用已用的固定字符。"""
+    org = w.org(uid("O")[:10])
+    cust = C()
+    head = H()
+    _, p1, a = mk(w, ("M1", 2), org=org, customer=cust)
+    _, _, b = mk(w, ("M1", 2), pi=p1, org=org, customer=cust)
+    ok(w.select(p1, [(a, 1)], custom=inc(head, seq_len=5)))
+    w.generate(p1, bills=[a])
+    r = w.select(p1, [(b, 1)], custom=inc(head, tail="0", seq_len=4))
+    assert r.code == "RULE_INC_TAIL" and '""' in r.body["message"], str(r)
+    ok(w.select(p1, [(b, 1)], custom=inc(head, seq_len=5)))
+    w.generate(p1, bills=[b])
+    assert sns(sql, p1) == [f"{head}0{i:05d}" for i in (1, 2, 3, 4)]
+    # 别的 PI：固定字符不同报 RULE_INC_TAIL，相同时照常取下一个值
+    _, p2, c = mk(w, ("M1", 1), org=org, customer=cust)
+    r = w.select(p2, [(c, 1)], custom=inc(head, tail="T", seq_len=5))
+    assert r.code == "RULE_INC_TAIL", str(r)
+    ok(w.select(p2, [(c, 1)], custom=inc(head, seq_len=5)))
+    w.generate(p2)
+    assert sns(sql, p2) == [f"{head}100001"]

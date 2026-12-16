@@ -118,6 +118,7 @@
   "RULE_INC_PICK_INVALID": "ID code {value} of prefix {prefix} is not a released segment; pick again",
   "RULE_NOT_INC": "Rule {rule_code} has no ID code, so it has no customers",
   "RULE_INC_WIDTH": "ID code of prefix {prefix} is used with {width} digit(s); the ID code digit count cannot change, please change the prefix",
+  "RULE_INC_TAIL": "The fixed characters after the ID code of prefix {prefix} are already used as {tail}; they cannot change, please change the prefix",
   "RULE_INC_TAKEN": "Preview expired: ID code {value} of prefix {prefix} was taken by PI {pi}; please select the rule again",
   "RULE_INC_NO_CUSTOMER": "PI {pi} has no customer code and cannot use an ID code",
   "RULE_INC_READONLY": "Rule {rule_code} has an ID code; only its name and customers can be changed in the rule library, edit the format in \"Select rule\" on the generate page",
