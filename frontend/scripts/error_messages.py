@@ -255,4 +255,5 @@ E = {
 "REPORT_BOX_DATE": ("Entry date must be a valid date (yyyy-MM-dd)", "Thời gian điền phải là ngày hợp lệ (yyyy-MM-dd)"),
 "REPORT_BOX_BATCH_NOT_FOUND": ("This batch does not exist or has been voided; please refresh", "Lô này không tồn tại hoặc đã bị hủy, vui lòng làm mới"),
 "REPORT_BOX_VOID_NOT_LAST": ("Only the latest batch (batch {batch}) can be voided, to keep this PI’s numbering continuous", "Chỉ hủy được lô mới nhất (lô {batch}) để dải số của PI này liên tục"),
+"REPORT_BOX_VOID_NOT_LAST_CUSTOMER": ("With customer-wide numbering only the customer’s latest batch can be voided ({pi} batch {batch}), so the ranges stay continuous", "Khi đánh số liên tục theo khách hàng, chỉ hủy được lô mới nhất của khách ({pi} lô {batch}) để dải số liên tục"),
 }

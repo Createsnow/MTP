@@ -225,7 +225,7 @@ def test_box_export(w, api):
         "厂区",
         "填写时间",
         "箱数",
-        "累计箱号",
+        "累计箱数",
         "起始箱号",
         "结束箱号",
         "箱号范围",
@@ -290,3 +290,159 @@ def test_box_concurrent_generate_same_pi_no_overlap(app_client, w, api, sql):
             nxt = r["end_no"] + 1
         assert sql.scalar("SELECT max_box_no FROM rpt_box_pi WHERE pi_no = %s", pi) == nxt - 1
         assert sum(r["qty"] for r in rows) == sum(i % 7 + 1 for i in range(12))
+
+
+# ---------------------------------------------------------------------- 编号规则（2026-12-16 抽出、可配置）
+
+RULE_KEYS = (
+    "SN_BOX0832_SCOPE",
+    "SN_BOX0832_START_NO",
+    "SN_BOX0832_QTY_MAX",
+    "SN_BOX0832_LABEL",
+    "SN_BOX0832_LABEL_WIDTH",
+)
+
+
+@pytest.fixture
+def rule_env(monkeypatch):
+    """改编号规则配置（只在本用例内）：先清掉全部配置项，回到默认值。"""
+    for k in RULE_KEYS:
+        monkeypatch.setenv(k, "")
+
+    def put(**kv: str) -> None:
+        for k, v in kv.items():
+            monkeypatch.setenv(f"SN_BOX0832_{k.upper()}", v)
+
+    return put
+
+
+def test_box_rule_defaults_follow_demo(rule_env):
+    """不配置时与需求 demo 一致：按 PI 独立、从 1 起、上一批结束 + 1、箱数 1～9999 的整数、只显示数字。"""
+    from app.modules.report.services import box_rule
+
+    r = box_rule.rule()
+    assert r.to_json() == {"scope": "pi", "start_no": 1, "qty_max": 9999, "label": "plain", "width": 4}
+    # demo 的例子：0832-2534：30 → 31-95(65) → 96-130(35)
+    top = 0
+    for qty, want in ((30, (1, 30)), (65, (31, 95)), (35, (96, 130))):
+        assert r.range_for(top, qty) == want
+        top = want[1]
+    assert [r.qty_ok(x) for x in ("1", 9999, " 7 ")] == [1, 9999, 7]
+    assert [r.qty_ok(x) for x in (0, -1, "1.5", "", None, "abc", 10000, True, "１２")] == [None] * 9
+    assert (r.label_of("0832-2534", 30), r.range_label("0832-2534", 1, 30)) == ("30", "1-30")
+    # 带 PI 前缀（demo 方案说明的「PI 末四位 + 4 位序号」）
+    p = box_rule.BoxRule(label="pi")
+    assert (p.label_of("0832-2534", 30), p.range_label("0832-2534", 1, 30)) == ("2534-0030", "2534-0001~2534-0030")
+    assert box_rule.BoxRule(label="pi", width=2).label_of("0832-2534", 123) == "2534-123", "超出位数不截断"
+    # 起始箱号：还没有批次时从它起，之后接着最大箱号
+    s = box_rule.BoxRule(start_no=1001)
+    assert (s.range_for(0, 5), s.range_for(1005, 2)) == ((1001, 1005), (1006, 1007))
+
+
+def test_box_rule_bad_config_refuses(rule_env):
+    from app.modules.report.services import box_rule
+
+    rule_env(scope="team", start_no="0", qty_max="1.5", label="x", label_width="9")
+    r, problems = box_rule.load()
+    assert r == box_rule.BoxRule() and len(problems) == 5, problems
+    with pytest.raises(RuntimeError, match="SN_BOX0832_SCOPE=team"):
+        box_rule.check()
+    rule_env(scope="CUSTOMER", start_no="", qty_max="", label="", label_width="")
+    assert box_rule.rule().scope == "customer", "大小写不论"
+
+
+def test_box_rule_start_qty_label_configured(w, api, sql, rule_env):
+    rule_env(start_no="1001", qty_max="50", label="pi", label_width="5")
+    emp_no = _emp()
+    op = w.user(emp_no, "operator", w.org(uid("O")[:10]))
+    ov = ok(api.get(BASE, op))
+    assert ov["rule"] == {"scope": "pi", "start_no": 1001, "qty_max": 50, "label": "pi", "width": 5}
+    assert ov["qty_max"] == 50
+    ok(api.post(BASE, m(pi_no="0832-2560"), op))
+    assert _gen(api, op, "0832-2560", 51).code == "REPORT_BOX_QTY"
+    b1 = ok(_gen(api, op, "0832-2560", 30))
+    assert (b1["batch"]["start_no"], b1["batch"]["end_no"]) == (1001, 1030)
+    assert b1["batch"]["range_label"] == "2560-01001~2560-01030" and b1["pi"]["next_label"] == "2560-01031"
+    b2 = ok(_gen(api, op, "0832-2560", 20))["batch"]
+    assert (b2["start_no"], b2["end_no"], b2["cum"]) == (1031, 1050, None)
+    d = ok(api.get(f"{BASE}/0832-2560", op))
+    assert [x["cum"] for x in d["items"]] == [30, 50], "累计箱数 = 本 PI 箱数合计，不是最大箱号"
+    assert (d["pi"]["total"], d["pi"]["max_box_no"], d["pi"]["next_box_no"]) == (50, 1050, 1051)
+    a = sql.one(
+        "SELECT start_sn, end_sn FROM sn_audit WHERE action = 'REPORT_BOX_GENERATE' AND result = 'OK' AND pi_no = %s "
+        "ORDER BY id LIMIT 1",
+        "0832-2560",
+    )
+    assert (a["start_sn"], a["end_sn"]) == ("2560-01001", "2560-01030"), "操作痕迹记显示的箱号"
+    head = {"Authorization": f"Bearer {op}"}
+    rows = xlsx_rows(api.client.get(f"{BASE}/export" + q(pi_no="0832-2560"), headers=head).content)
+    assert [r[6:11] for r in rows[1:]] == [
+        [30, 30, "2560-01001", "2560-01030", "2560-01001~2560-01030"],
+        [20, 50, "2560-01031", "2560-01050", "2560-01031~2560-01050"],
+    ]
+    # 改回只显示数字：已生成的号段不重排，只是显示变了
+    rule_env(label="")
+    assert ok(api.get(f"{BASE}/0832-2560", op))["items"][0]["range_label"] == "1001-1030"
+
+
+def test_box_rule_customer_scope(w, api, rule_env):
+    """按客户连续编号：跨 PI 顺延；只能作废客户的最新一批；改回按 PI 后各 PI 接着自己的最大箱号。"""
+    rule_env(scope="customer")
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    for pi in ("0832-2570", "0832-2571"):
+        ok(api.post(BASE, m(pi_no=pi), op))
+    a1 = ok(_gen(api, op, "0832-2570", 30))["batch"]
+    b1 = ok(_gen(api, op, "0832-2571", 40))["batch"]
+    a2 = ok(_gen(api, op, "0832-2570", 10))["batch"]
+    assert [(x["start_no"], x["end_no"]) for x in (a1, b1, a2)] == [(1, 30), (31, 70), (71, 80)]
+    assert [x["batch_no"] for x in (a1, b1, a2)] == [1, 1, 2], "批次序号仍按 PI 各自编"
+    ov = ok(api.get(BASE, op))
+    assert {p["pi_no"]: (p["next_box_no"], p["total"]) for p in ov["items"]} == {
+        "0832-2570": (81, 40),
+        "0832-2571": (81, 40),
+    }
+    # 2571 的批次是它自己的最新一批，但不是客户的最新一批
+    bad = api.post(f"{BASE}/0832-2571/batches/{b1['id']}/void", {}, op)
+    assert bad.status == 409 and bad.code == "REPORT_BOX_VOID_NOT_LAST_CUSTOMER"
+    assert bad["params"] == {"pi": "0832-2570", "batch": "02"}
+    v = ok(api.post(f"{BASE}/0832-2570/batches/{a2['id']}/void", {}, op))
+    assert v["next_box_no"] == 71
+    assert ok(_gen(api, op, "0832-2571", 5))["batch"]["start_no"] == 71
+    # 改回按 PI 独立：各 PI 接着自己的最大箱号，已生成的不重排
+    rule_env(scope="")
+    assert ok(_gen(api, op, "0832-2570", 1))["batch"]["start_no"] == 31
+    assert ok(_gen(api, op, "0832-2571", 1))["batch"]["start_no"] == 76
+
+
+def test_box_customer_scope_concurrent_no_overlap(app_client, w, api, sql, rule_env):
+    """按客户连续编号时多 PI 同时生成：整个客户串行，号段首尾相接、不重叠、不跳号。"""
+    from app.modules.report.services import box0832
+
+    rule_env(scope="customer")
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    pis = ("0832-2580", "0832-2581", "0832-2582")
+    for pi in pis:
+        ok(api.post(BASE, m(pi_no=pi), op))
+    cu = CurrentUser(None, "box-test", "并发", "operator", None, "PAGE", None)
+    errors: list[BaseException] = []
+
+    def run(pi: str, i: int) -> None:
+        try:
+            box0832.generate(
+                cu, pi, m(site_code="SS", fill_date="2026-12-05", qty=str(i % 5 + 1), idem_key=f"cc-{pi}-{i}")
+            )
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=run, args=(pi, i)) for i in range(8) for pi in pis]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    rows = sql.all("SELECT start_no, end_no FROM rpt_box_batch WHERE pi_no IN (%s, %s, %s) ORDER BY start_no", *pis)
+    nxt = 1
+    for r in rows:
+        assert r["start_no"] == nxt
+        nxt = r["end_no"] + 1
+    assert len(rows) == 24

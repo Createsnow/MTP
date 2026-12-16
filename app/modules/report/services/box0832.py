@@ -1,11 +1,14 @@
 """0832箱号登记（登记管理，2026-12-15）：客户 0832 的多订单 PI 箱号台账。
 
-- 号段口径：每张订单 PI 各自从 1 起编箱号，只在本 PI 内连续，与其他 PI 无关（「PI + 箱号」成对使用）。
-  新批次起始箱号 = 本 PI 当前最大箱号 + 1，结束箱号 = 起始 + 箱数 - 1；箱号范围由系统计算，不能手填。
-- 并发：生成、作废、结单、删除都在事务里先锁这张 PI 的行（rpt_box_pi FOR UPDATE）再读最大箱号，
-  同一 PI 串行、不同 PI 互不阻塞；唯一键 (pi_no, live_start)、(pi_no, live_batch) 是最后一道闸。
+- 号段口径（编号规则见 box_rule，可配置，默认与需求 demo 一致）：默认每张订单 PI 各自从 1 起编箱号，
+  只在本 PI 内连续（「PI + 箱号」成对使用）；可配置为客户 0832 跨 PI 连续编号。
+  新批次起始箱号 = 编号范围内当前最大箱号 + 1，结束箱号 = 起始 + 箱数 - 1；箱号范围由系统计算，不能手填。
+- 并发：生成、作废都在事务里先锁行再读最大箱号：按 PI 编号时只锁这张 PI（rpt_box_pi FOR UPDATE），同一 PI 串行、
+  不同 PI 互不阻塞；按客户连续编号时锁客户的全部 PI，整个客户串行。结单、删除锁这张 PI。
+  唯一键 (pi_no, live_start)、(pi_no, live_batch) 是 PI 内的最后一道闸（按客户连续时跨 PI 靠行锁保证）。
 - 幂等：页面每次提交带 idem_key，重复提交（连点、网络重试）返回原批次，不会多生成一段号。
-- 作废：只能作废最新一批（保证号段连续），号段回收，下一批从它的起始箱号重新起号；作废的批次留在表里（status = 0）。
+- 作废：只能作废编号范围内的最新一批（保证号段连续），号段回收，下一批从它的起始箱号重新起号；
+  作废的批次留在表里（status = 0）。
 - 结单：已结单的 PI 只读，不能追加、作废；可恢复进行中（留操作痕迹）。删除 PI：只能删没有有效批次的 PI。
 - 所有页面账户（系统管理员、管理员、普通操作员、审计员）都可查看和登记，不按授权组织过滤（与 SN号登记相同）。
 - 操作人取登录账户（批次的 created_by / created_name），页面不填。
@@ -22,6 +25,8 @@ from app.core import utils as util
 from app.core.errors import ErrorCode, biz
 from app.core.security import CurrentUser
 from app.db.session import db, is_duplicate
+from app.modules.report.services import box_rule
+from app.modules.report.services.box_rule import BoxRule
 from app.platform import audit, files
 
 CUSTOMER = "0832"
@@ -29,7 +34,6 @@ CUSTOMER = "0832"
 PI_RE = re.compile(rf"^{CUSTOMER}-(\d{{4}})$")
 #: 新建 PI 时建议的编号：现有最大的 4 位号 + 1（还没有 PI 时从 PI_SEED + 1 起）
 PI_SEED = 2533
-QTY_MAX = 9999
 IDEM_MAX = 64
 OPEN, CLOSED = 1, 0
 VALID, VOIDED = 1, 0
@@ -51,7 +55,7 @@ EXPORT_HEADERS = [
     "厂区",
     "填写时间",
     "箱数",
-    "累计箱号",
+    "累计箱数",
     "起始箱号",
     "结束箱号",
     "箱号范围",
@@ -73,15 +77,20 @@ def sites() -> list[dict]:
     return [{"code": k, "name": v[0], "short": v[1], "region": v[2]} for k, v in SITES.items()]
 
 
-def _pi_json(r: dict) -> dict:
+def _pi_json(r: dict, rule: BoxRule, total: int, customer_top: int) -> dict:
+    """total：有效批次的箱数合计；customer_top：客户全部 PI 的最大箱号（按客户连续编号时下一箱号接着它）。"""
+    top = customer_top if rule.scope == box_rule.SCOPE_CUSTOMER else r["max_box_no"]
+    nxt = rule.next_start(top)
     return {
         "pi_no": r["pi_no"],
         "customer_code": r["customer_code"],
         "status": "open" if r["status"] == OPEN else "closed",
         "batch_count": r["batch_count"],
-        "total": r["max_box_no"],
+        "total": total,
         "max_box_no": r["max_box_no"],
-        "next_box_no": r["max_box_no"] + 1,
+        "max_label": rule.label_of(r["pi_no"], r["max_box_no"]) if r["batch_count"] else "",
+        "next_box_no": nxt,
+        "next_label": rule.label_of(r["pi_no"], nxt),
         "last_fill_date": r["last_fill_date"].isoformat() if r["last_fill_date"] else None,
         "created_by": r["created_by"],
         "created_name": r["created_name"],
@@ -92,7 +101,8 @@ def _pi_json(r: dict) -> dict:
     }
 
 
-def _batch_json(r: dict) -> dict:
+def _batch_json(r: dict, rule: BoxRule, cum: int | None = None) -> dict:
+    """cum：本 PI 截至这一批的累计箱数（有效批次才有）。"""
     return {
         "id": r["id"],
         "pi_no": r["pi_no"],
@@ -103,6 +113,10 @@ def _batch_json(r: dict) -> dict:
         "qty": r["qty"],
         "start_no": r["start_no"],
         "end_no": r["end_no"],
+        "start_label": rule.label_of(r["pi_no"], r["start_no"]),
+        "end_label": rule.label_of(r["pi_no"], r["end_no"]),
+        "range_label": rule.range_label(r["pi_no"], r["start_no"], r["end_no"]),
+        "cum": cum,
         "status": "valid" if r["status"] == VALID else "voided",
         "created_by": r["created_by"],
         "created_name": r["created_name"],
@@ -117,6 +131,29 @@ def _all_pis() -> list[dict]:
     return db.all("SELECT * FROM rpt_box_pi WHERE customer_code = %s ORDER BY pi_no", CUSTOMER)
 
 
+def _totals() -> dict[str, int]:
+    """各 PI 有效批次的箱数合计。"""
+    rows = db.all(
+        "SELECT b.pi_no, SUM(b.qty) AS n FROM rpt_box_batch b JOIN rpt_box_pi p ON p.pi_no = b.pi_no "
+        "WHERE p.customer_code = %s AND b.status = %s GROUP BY b.pi_no",
+        CUSTOMER,
+        VALID,
+    )
+    return {r["pi_no"]: int(r["n"]) for r in rows}
+
+
+def _customer_top() -> int:
+    """客户全部 PI 的最大箱号（各 PI 的 max_box_no 取最大；在客户的 PI 行锁内读才准）。"""
+    return int(
+        db.one("SELECT COALESCE(MAX(max_box_no), 0) AS n FROM rpt_box_pi WHERE customer_code = %s", CUSTOMER)["n"]
+    )
+
+
+def _one_json(p: dict, rule: BoxRule) -> dict:
+    total = sum(r["qty"] for r in _batches(p["pi_no"], VALID))
+    return _pi_json(p, rule, total, _customer_top())
+
+
 def next_pi(rows: list[dict] | None = None) -> str:
     """建议的下一张 PI 编号：现有最大的 4 位号 + 1（不保证没人同时用，创建时仍按主键查重）。"""
     top = PI_SEED
@@ -128,9 +165,11 @@ def next_pi(rows: list[dict] | None = None) -> str:
 
 
 def overview() -> dict:
-    """总览：全部订单 PI（按编号）、合计、厂区下拉、建议的下一张 PI 编号。"""
+    """总览：全部订单 PI（按编号）、合计、厂区下拉、建议的下一张 PI 编号、编号规则。"""
+    rule = box_rule.rule()
     rows = _all_pis()
-    items = [_pi_json(r) for r in rows]
+    totals, top = _totals(), _customer_top()
+    items = [_pi_json(r, rule, totals.get(r["pi_no"], 0), top) for r in rows]
     return {
         "customer_code": CUSTOMER,
         "items": items,
@@ -142,7 +181,8 @@ def overview() -> dict:
         },
         "sites": sites(),
         "next_pi": next_pi(rows),
-        "qty_max": QTY_MAX,
+        "qty_max": rule.qty_max,
+        "rule": rule.to_json(),
     }
 
 
@@ -158,7 +198,8 @@ def _batches(pi_no: str, status: int) -> list[dict]:
 
 
 def detail(pi_no: str) -> dict:
-    """一张 PI 的台账：有效批次（按批次序号）、已作废的批次（按作废时间，新的在前）、厂区分布。"""
+    """一张 PI 的台账：有效批次（按批次序号，带本 PI 累计箱数）、已作废的批次（按作废时间，新的在前）、厂区分布。"""
+    rule = box_rule.rule()
     p = _pi(pi_no)
     valid = _batches(pi_no, VALID)
     voided = sorted(_batches(pi_no, VOIDED), key=lambda r: (r["voided_at"] or r["created_at"], r["id"]), reverse=True)
@@ -167,10 +208,14 @@ def detail(pi_no: str) -> dict:
         x = by_site.setdefault(r["site_code"], {"site_code": r["site_code"], "qty": 0, "batches": 0})
         x["qty"] += r["qty"]
         x["batches"] += 1
+    items, cum = [], 0
+    for r in valid:
+        cum += r["qty"]
+        items.append(_batch_json(r, rule, cum))
     return {
-        "pi": _pi_json(p),
-        "items": [_batch_json(r) for r in valid],
-        "voided": [_batch_json(r) for r in voided],
+        "pi": _pi_json(p, rule, cum, _customer_top()),
+        "items": items,
+        "voided": [_batch_json(r, rule) for r in voided],
         "by_site": [{**x, "site_name": site_name(x["site_code"])} for x in by_site.values()],
     }
 
@@ -228,14 +273,14 @@ def create_pi(cu: CurrentUser, raw: str | None) -> dict:
             cu, audit.entry(audit.REPORT_BOX_PI_CREATE).pi(pi_no).customer(CUSTOMER).info(f"新建订单 PI {pi_no}")
         )
         row = _pi(pi_no)
-    return _pi_json(row)
+    return _one_json(row, box_rule.rule())
 
 
-def _qty(v: object) -> int:
-    s = util.trim(v if isinstance(v, str) else None if v is None else str(v))
-    if not re.fullmatch(r"\d{1,9}", s) or not 1 <= int(s) <= QTY_MAX:
-        raise biz(ErrorCode.REPORT_BOX_QTY, max=QTY_MAX)
-    return int(s)
+def _qty(rule: BoxRule, v: object) -> int:
+    n = rule.qty_ok(v)
+    if n is None:
+        raise biz(ErrorCode.REPORT_BOX_QTY, max=rule.qty_max)
+    return n
 
 
 def _fill_date(v: str | None) -> date:
@@ -255,6 +300,14 @@ def _idem(v: str | None) -> str:
     return s
 
 
+def _lock(rule: BoxRule, pi_no: str) -> dict:
+    """生成、作废前锁行：按 PI 编号时只锁这张 PI；按客户连续编号时按编号顺序锁客户的全部 PI（整个客户串行，
+    读到的客户最大箱号在提交前不会变）。返回这张 PI（已锁）。"""
+    if rule.scope == box_rule.SCOPE_CUSTOMER:
+        db.all("SELECT pi_no FROM rpt_box_pi WHERE customer_code = %s ORDER BY pi_no FOR UPDATE", CUSTOMER)
+    return _pi(pi_no, lock=True)
+
+
 def _same_batch(pi_no: str, idem_key: str) -> dict | None:
     """重复提交：同一幂等键已生成过的批次（作废了也算，返回原批次，不再生成）。"""
     r = db.one("SELECT * FROM rpt_box_batch WHERE idem_key = %s", idem_key)
@@ -267,39 +320,42 @@ def generate(cu: CurrentUser, pi_no: str, body: dict) -> dict:
     """生成下一批箱号：锁 PI 行 → 读当前最大箱号 → 起始 = 最大 + 1 → 写批次、更新 PI（一个事务）。
     返回 {batch, pi, duplicate, earlier_than}：duplicate 为重复提交（返回原批次）；
     earlier_than 为上一批的填写时间（本批填写时间早于它时给出，按补录处理、不拦）。"""
-    qty = _qty(body.get("qty"))
+    rule = box_rule.rule()
+    qty = _qty(rule, body.get("qty"))
     site = util.trim(body.get("site_code"))
     if site not in SITES:
         raise biz(ErrorCode.REPORT_BOX_SITE, site=util.cut(site, 40) or "—")
     fill = _fill_date(body.get("fill_date"))
     key = _idem(body.get("idem_key"))
     try:
-        return _generate(cu, pi_no, qty, site, fill, key)
+        return _generate(cu, rule, pi_no, qty, site, fill, key)
     except Exception as e:
         # 两个相同的请求同时到：后一个在唯一键上撞了，返回先到的那个生成的批次
         if is_duplicate(e):
             again = _same_batch(pi_no, key)
             if again is not None:
                 return {
-                    "batch": _batch_json(again),
-                    "pi": _pi_json(_pi(pi_no)),
+                    "batch": _batch_json(again, rule),
+                    "pi": _one_json(_pi(pi_no), rule),
                     "duplicate": True,
                     "earlier_than": None,
                 }
         raise
 
 
-def _generate(cu: CurrentUser, pi_no: str, qty: int, site: str, fill: date, key: str) -> dict:
+def _generate(cu: CurrentUser, rule: BoxRule, pi_no: str, qty: int, site: str, fill: date, key: str) -> dict:
     with db.tx():
-        p = _pi(pi_no, lock=True)
+        p = _lock(rule, pi_no)
         same = _same_batch(pi_no, key)
         if same is not None:
-            return {"batch": _batch_json(same), "pi": _pi_json(p), "duplicate": True, "earlier_than": None}
+            return {"batch": _batch_json(same, rule), "pi": _one_json(p, rule), "duplicate": True, "earlier_than": None}
         if p["status"] != OPEN:
             raise biz(ErrorCode.REPORT_BOX_PI_CLOSED, pi=pi_no)
         valid = _batches(pi_no, VALID)
         top, n, _ = _summary(valid)
-        start, end, no = top + 1, top + qty, n + 1
+        if rule.scope == box_rule.SCOPE_CUSTOMER:
+            top = _customer_top()
+        (start, end), no = rule.range_for(top, qty), n + 1
         last = valid[-1]["fill_date"] if valid else None
         new_id = db.insert(
             "INSERT INTO rpt_box_batch(pi_no, batch_no, site_code, fill_date, qty, start_no, end_no, status, "
@@ -327,21 +383,26 @@ def _generate(cu: CurrentUser, pi_no: str, qty: int, site: str, fill: date, key:
             audit.entry(audit.REPORT_BOX_GENERATE)
             .pi(pi_no)
             .customer(CUSTOMER)
-            .range(str(start), str(end))
+            .range(rule.label_of(pi_no, start), rule.label_of(pi_no, end))
             .count(qty)
             .batch(str(no))
             .request(key)
-            .info(f"{pi_no} 第 {no:02d} 批 {site_name(site)} {fill.isoformat()} {qty} 箱 {start}-{end}"),
+            .info(
+                f"{pi_no} 第 {no:02d} 批 {site_name(site)} {fill.isoformat()} {qty} 箱 "
+                f"{rule.range_label(pi_no, start, end)}"
+            ),
         )
-        p = _pi(pi_no)
+        p = _one_json(_pi(pi_no), rule)
     earlier = last.isoformat() if last is not None and fill < last else None
-    return {"batch": _batch_json(row), "pi": _pi_json(p), "duplicate": False, "earlier_than": earlier}
+    return {"batch": _batch_json(row, rule), "pi": p, "duplicate": False, "earlier_than": earlier}
 
 
 def void(cu: CurrentUser, pi_no: str, batch_id: int) -> dict:
-    """作废最新一批：号段回收，下一批从它的起始箱号重新起号；已结单的 PI 不能作废。"""
+    """作废最新一批：号段回收，下一批从它的起始箱号重新起号；已结单的 PI 不能作废。
+    按客户连续编号时还须是客户的最新一批（结束箱号 = 客户最大箱号），否则号段中间会空出一段。"""
+    rule = box_rule.rule()
     with db.tx():
-        p = _pi(pi_no, lock=True)
+        p = _lock(rule, pi_no)
         if p["status"] != OPEN:
             raise biz(ErrorCode.REPORT_BOX_PI_CLOSED, pi=pi_no)
         valid = _batches(pi_no, VALID)
@@ -350,6 +411,16 @@ def void(cu: CurrentUser, pi_no: str, batch_id: int) -> dict:
             raise biz(ErrorCode.REPORT_BOX_BATCH_NOT_FOUND)
         if hit is not valid[-1]:
             raise biz(ErrorCode.REPORT_BOX_VOID_NOT_LAST, batch=f"{valid[-1]['batch_no']:02d}")
+        if rule.scope == box_rule.SCOPE_CUSTOMER and hit["end_no"] < _customer_top():
+            latest = db.one(
+                "SELECT b.pi_no, b.batch_no FROM rpt_box_batch b JOIN rpt_box_pi p ON p.pi_no = b.pi_no "
+                "WHERE p.customer_code = %s AND b.status = %s ORDER BY b.end_no DESC, b.id DESC LIMIT 1",
+                CUSTOMER,
+                VALID,
+            )
+            raise biz(
+                ErrorCode.REPORT_BOX_VOID_NOT_LAST_CUSTOMER, pi=latest["pi_no"], batch=f"{latest['batch_no']:02d}"
+            )
         db.exec(
             "UPDATE rpt_box_batch SET status = %s, live_batch = NULL, live_start = NULL, voided_by = %s, "
             "voided_name = %s, voided_at = %s WHERE id = %s AND status = %s",
@@ -366,17 +437,17 @@ def void(cu: CurrentUser, pi_no: str, batch_id: int) -> dict:
             audit.entry(audit.REPORT_BOX_VOID)
             .pi(pi_no)
             .customer(CUSTOMER)
-            .range(str(hit["start_no"]), str(hit["end_no"]))
+            .range(rule.label_of(pi_no, hit["start_no"]), rule.label_of(pi_no, hit["end_no"]))
             .count(hit["qty"])
             .batch(str(hit["batch_no"]))
             .request(hit["idem_key"])
             .info(
                 f"{pi_no} 作废第 {hit['batch_no']:02d} 批 {site_name(hit['site_code'])} {hit['fill_date'].isoformat()} "
-                f"{hit['qty']} 箱 {hit['start_no']}-{hit['end_no']}"
+                f"{hit['qty']} 箱 {rule.range_label(pi_no, hit['start_no'], hit['end_no'])}"
             ),
         )
-        p = _pi(pi_no)
-    return {"pi": _pi_json(p), "next_box_no": p["max_box_no"] + 1}
+        out = _one_json(_pi(pi_no), rule)
+    return {"pi": out, "next_box_no": out["next_box_no"]}
 
 
 def set_status(cu: CurrentUser, pi_no: str, close: bool) -> dict:
@@ -399,7 +470,7 @@ def set_status(cu: CurrentUser, pi_no: str, close: bool) -> dict:
                 ),
             )
         p = _pi(pi_no)
-    return _pi_json(p)
+    return _one_json(p, box_rule.rule())
 
 
 def delete_pi(cu: CurrentUser, pi_no: str) -> dict:
@@ -428,14 +499,18 @@ def delete_pi(cu: CurrentUser, pi_no: str) -> dict:
 # ================================================================== 导出
 
 
-def _export_rows(pi_no: str | None, tz_offset_min: int) -> Iterator[list]:
+def _export_rows(rule: BoxRule, pi_no: str | None, tz_offset_min: int) -> Iterator[list]:
     pis = {r["pi_no"]: r for r in ([_pi(pi_no)] if pi_no else _all_pis())}
     if not pis:
         return
     sql = "SELECT * FROM rpt_box_batch WHERE status = %s AND pi_no IN (" + ",".join(["%s"] * len(pis)) + ")"
     rows = db.all(sql + " ORDER BY pi_no, batch_no", VALID, *pis)
+    cum: dict[str, int] = {}
+    # 默认（只显示数字）起止箱号导出为数字；带 PI 前缀时导出为文字（如 2534-0030）
+    num = rule.label == box_rule.LABEL_PLAIN
     for r in rows:
         p = pis[r["pi_no"]]
+        cum[r["pi_no"]] = cum.get(r["pi_no"], 0) + r["qty"]
         yield [
             r["pi_no"],
             p["customer_code"],
@@ -444,10 +519,10 @@ def _export_rows(pi_no: str | None, tz_offset_min: int) -> Iterator[list]:
             site_name(r["site_code"]),
             r["fill_date"].isoformat(),
             r["qty"],
-            r["end_no"],
-            r["start_no"],
-            r["end_no"],
-            f"{r['start_no']}-{r['end_no']}",
+            cum[r["pi_no"]],
+            r["start_no"] if num else rule.label_of(r["pi_no"], r["start_no"]),
+            r["end_no"] if num else rule.label_of(r["pi_no"], r["end_no"]),
+            rule.range_label(r["pi_no"], r["start_no"], r["end_no"]),
             "已结单" if p["status"] == CLOSED else "进行中",
             f"{r['created_name']}（{r['created_by']}）" if r["created_name"] else r["created_by"],
             _local(r["created_at"], tz_offset_min),
@@ -463,4 +538,4 @@ def export(pi_no: str | None, tz_offset_min: int) -> Iterator[bytes]:
     pi = util.trim(pi_no) or None
     if pi:
         _pi(pi)
-    return files.xlsx_bytes("0832箱号登记", EXPORT_HEADERS, _export_rows(pi, tz_offset_min))
+    return files.xlsx_bytes("0832箱号登记", EXPORT_HEADERS, _export_rows(box_rule.rule(), pi, tz_offset_min))

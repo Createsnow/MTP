@@ -32,7 +32,7 @@
         <div class="facts">
           <span><b class="num">{{ cur.pi.batch_count }}</b> {{ t("box0832.unitBatch") }}</span>
           <span><b class="num">{{ cur.pi.total }}</b> {{ t("box0832.unitBox") }}</span>
-          <span>{{ t("box0832.nextNo") }} <b class="num hi">{{ cur.pi.next_box_no }}</b></span>
+          <span>{{ t("box0832.nextNo") }} <b class="num hi">{{ cur.pi.next_label }}</b></span>
           <span v-if="cur.by_site.length" class="muted sites">{{ bySiteText }}</span>
         </div>
         <span class="grow" />
@@ -82,10 +82,10 @@
       <div class="preview" :class="{ empty: !qtyOk, err: !!qtyErr }">
         <template v-if="qtyOk">
           <span class="muted">{{ t("box0832.thisBatch") }}</span>
-          <b class="mono">{{ cur.pi.next_box_no }} – {{ cur.pi.next_box_no + qtyNum - 1 }}</b>
+          <b class="mono">{{ cur.pi.next_label }} – {{ labelOf(cur.pi.pi_no, cur.pi.next_box_no + qtyNum - 1) }}</b>
           <span class="muted">{{ t("box0832.previewText", { n: qtyNum, total: cur.pi.total + qtyNum }) }}</span>
         </template>
-        <span v-else>{{ qtyErr || t("box0832.previewEmpty", { start: cur.pi.next_box_no }) }}</span>
+        <span v-else>{{ qtyErr || t("box0832.previewEmpty", { start: cur.pi.next_label }) }}</span>
       </div>
       <el-button type="primary" class="gen-btn" :loading="busy === 'gen'" @click="generate">{{ t("box0832.generate") }}</el-button>
     </div>
@@ -99,6 +99,7 @@
       <template v-if="cur">
         <div class="toolbar no-print">
           <h3 class="sec">{{ t("box0832.ledger") }}</h3>
+          <span class="muted small">{{ ruleText }}</span>
           <span class="grow" />
           <el-checkbox v-if="cur.voided.length" v-model="showVoided" size="small">{{ t("box0832.withVoided", { n: cur.voided.length }) }}</el-checkbox>
           <el-button size="small" :disabled="!cur.items.length" @click="copyAll"><el-icon><DocumentCopy /></el-icon><span>{{ t("box0832.copyAll") }}</span></el-button>
@@ -113,11 +114,11 @@
             <el-table-column :label="t('box0832.fillDate')" width="104"><template #default="{ row }"><span class="num">{{ dot(row.fill_date) }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.qty')" align="right" width="80"><template #default="{ row }"><span class="num">{{ row.qty }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.cum')" align="right" width="92">
-              <template #default="{ row }"><span v-if="row.status === 'valid'" class="num">{{ row.end_no }}</span></template>
+              <template #default="{ row }"><span v-if="row.cum !== null" class="num">{{ row.cum }}</span></template>
             </el-table-column>
-            <el-table-column :label="t('box0832.range')" min-width="130">
+            <el-table-column :label="t('box0832.range')" :min-width="ov.rule.label === 'pi' ? 210 : 130">
               <template #default="{ row }">
-                <span class="chip mono" :class="{ gone: row.status !== 'valid' }">{{ row.start_no }}-{{ row.end_no }}</span>
+                <span class="chip mono" :class="{ gone: row.status !== 'valid' }">{{ row.range_label }}</span>
                 <el-tag v-if="row.status !== 'valid'" size="small" type="info" class="void-tag">{{ t("box0832.voidedTag") }}</el-tag>
               </template>
             </el-table-column>
@@ -150,6 +151,7 @@
         <div class="toolbar no-print">
           <h3 class="sec">{{ t("box0832.piList") }}</h3>
           <el-input v-model="kw" class="w-kw" size="small" :placeholder="t('box0832.searchPi')" clearable prefix-icon="Search" />
+          <span class="muted small">{{ ruleText }}</span>
           <span class="grow" />
           <span class="muted small">{{ t("box0832.clickRow") }}</span>
         </div>
@@ -162,7 +164,7 @@
             </el-table-column>
             <el-table-column :label="t('box0832.batches')" align="right" width="80"><template #default="{ row }"><span class="num">{{ row.batch_count }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.totalBoxes')" align="right" width="100"><template #default="{ row }"><span class="num">{{ row.total }}</span></template></el-table-column>
-            <el-table-column :label="t('box0832.nextNo')" align="right" width="100"><template #default="{ row }"><span class="num">{{ row.next_box_no }}</span></template></el-table-column>
+            <el-table-column :label="t('box0832.nextNo')" align="right" width="100"><template #default="{ row }"><span class="num">{{ row.next_label }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.lastFill')" width="110"><template #default="{ row }"><span class="num">{{ dot(row.last_fill_date) }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.lastChange')" min-width="220" show-overflow-tooltip>
               <template #default="{ row }">
@@ -188,11 +190,11 @@
         <tbody>
           <tr v-for="b in cur.items" :key="b.id">
             <td>{{ pad(b.batch_no) }}</td><td>{{ b.site_name }}（{{ b.site_code }}）</td><td>{{ dot(b.fill_date) }}</td><td class="r">{{ b.qty }}</td>
-            <td class="r">{{ b.end_no }}</td><td>{{ b.start_no }}-{{ b.end_no }}</td><td>{{ who(b.created_name, b.created_by) }}</td>
+            <td class="r">{{ b.cum }}</td><td>{{ b.range_label }}</td><td>{{ who(b.created_name, b.created_by) }}</td>
           </tr>
         </tbody>
         <tfoot v-if="cur.items.length">
-          <tr><td colspan="3">{{ t("box0832.sumLabel", { n: cur.pi.batch_count }) }}</td><td class="r">{{ cur.pi.total }}</td><td class="r">{{ cur.pi.total }}</td><td>1-{{ cur.pi.total }}</td><td /></tr>
+          <tr><td colspan="3">{{ t("box0832.sumLabel", { n: cur.pi.batch_count }) }}</td><td class="r">{{ cur.pi.total }}</td><td class="r">{{ cur.pi.total }}</td><td>{{ spanText }}</td><td /></tr>
         </tfoot>
       </table>
       <table v-else class="print-table">
@@ -205,7 +207,7 @@
         <tbody>
           <tr v-for="p in ov.items" :key="p.pi_no">
             <td>{{ p.pi_no }}</td><td>{{ statusText(p.status) }}</td><td class="r">{{ p.batch_count }}</td>
-            <td class="r">{{ p.total }}</td><td class="r">{{ p.next_box_no }}</td><td>{{ dot(p.last_fill_date) }}</td>
+            <td class="r">{{ p.total }}</td><td class="r">{{ p.next_label }}</td><td>{{ dot(p.last_fill_date) }}</td>
           </tr>
         </tbody>
         <tfoot v-if="ov.items.length">
@@ -249,6 +251,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type InputInstance } from "element-plus";
 import { api, urls } from "@/api";
 import type { Box0832Batch, Box0832Detail, Box0832Overview, Box0832Pi } from "@/types/api";
+import { boxLabel, boxRange } from "@/boxLabel.js";
 import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import { copyText } from "@/utils/clipboard";
@@ -270,6 +273,7 @@ const ov = ref<Box0832Overview>({
   sites: [],
   next_pi: "",
   qty_max: 9999,
+  rule: { scope: "pi", start_no: 1, qty_max: 9999, label: "plain", width: 4 },
 });
 const customer = computed(() => ov.value.customer_code);
 const loading = ref(false);
@@ -306,6 +310,25 @@ const ledgerRows = computed<Box0832Batch[]>(() => {
   return [...cur.value.items, ...cur.value.voided].sort((a, b) => a.batch_no - b.batch_no || a.id - b.id);
 });
 const ledgerRowClass = ({ row }: { row: Box0832Batch }) => (row.status === "valid" ? "" : "voided-row");
+
+/** 按编号规则显示箱号（与后端 box_rule 同一算法；库里存的是整数） */
+const labelOf = (pi: string, n: number) => boxLabel(ov.value.rule, pi, n);
+/** 编号规则说明（台账、PI 清单的工具栏上） */
+const ruleText = computed(() => {
+  const r = ov.value.rule;
+  return t("box0832.ruleLine", {
+    scope: r.scope === "customer" ? t("box0832.ruleScopeCustomer") : t("box0832.ruleScopePi"),
+    start: r.start_no,
+    max: r.qty_max,
+    label: r.label === "pi" ? t("box0832.ruleLabelPi", { eg: boxLabel(r, `${customer.value}-2534`, 30) }) : "",
+  });
+});
+/** 表尾号段：按 PI 独立编号时是第一批起始到最后一批结束（首尾相接）；按客户连续时本 PI 的号段不连续，不显示 */
+const spanText = computed(() => {
+  const items = cur.value?.items || [];
+  if (!items.length || ov.value.rule.scope !== "pi") return "";
+  return boxRange(ov.value.rule, items[0].pi_no, items[0].start_no, items[items.length - 1].end_no);
+});
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const dot = (d: string | null | undefined) => (d ? d.replace(/-/g, ".") : "—");
@@ -419,8 +442,8 @@ async function generate() {
     form.idem_key = newKey();
     form.qty = "";
     const b = r.batch;
-    if (r.duplicate) ElMessage.info(t("box0832.duplicate", { range: `${b.start_no}-${b.end_no}` }));
-    else ElMessage.success(t("box0832.generated", { pi, range: `${b.start_no}-${b.end_no}`, n: b.qty }));
+    if (r.duplicate) ElMessage.info(t("box0832.duplicate", { range: b.range_label }));
+    else ElMessage.success(t("box0832.generated", { pi, range: b.range_label, n: b.qty }));
     if (r.earlier_than) ElMessage.warning(t("box0832.earlier", { date: dot(r.earlier_than) }));
     await reload();
     await focusQty();
@@ -444,9 +467,9 @@ async function voidBatch(b: Box0832Batch) {
         no: pad(b.batch_no),
         site: b.site_name,
         n: b.qty,
-        range: `${b.start_no}-${b.end_no}`,
+        range: b.range_label,
         op: who(b.created_name, b.created_by),
-        start: b.start_no,
+        start: b.start_label,
       }),
       t("box0832.voidTitle"),
       { type: "warning", confirmButtonText: t("box0832.void"), confirmButtonClass: "el-button--danger" },
@@ -457,7 +480,7 @@ async function voidBatch(b: Box0832Batch) {
   busy.value = "void";
   try {
     await api.box0832Void(pi, b.id);
-    ElMessage.warning(t("box0832.voided", { start: b.start_no }));
+    ElMessage.warning(t("box0832.voided", { start: b.start_label }));
     await reload();
   } finally {
     busy.value = "";
@@ -521,19 +544,19 @@ async function deletePi() {
 }
 
 async function copyRange(b: Box0832Batch) {
-  const s = `${b.start_no}-${b.end_no}`;
+  const s = b.range_label;
   if (await copyText(s)) ElMessage.success(t("box0832.copied", { text: s }));
   else ElMessage.error(t("common.copyFailed"));
 }
 
 async function copyAll() {
   if (!cur.value?.items.length) return;
-  const s = cur.value.items.map((b) => `${b.start_no}-${b.end_no}`).join(", ");
+  const s = cur.value.items.map((b) => b.range_label).join(", ");
   if (await copyText(s)) ElMessage.success(t("box0832.copiedAll", { n: cur.value.items.length }));
   else ElMessage.error(t("common.copyFailed"));
 }
 
-/** 表尾合计（只算有效批次）：合计 N 批、箱数、累计、1-最大 */
+/** 表尾合计（只算有效批次）：合计 N 批、箱数、累计箱数、号段 */
 function summary({ columns }: { columns: unknown[] }) {
   const p = cur.value?.pi;
   const out = columns.map(() => "");
@@ -542,7 +565,7 @@ function summary({ columns }: { columns: unknown[] }) {
   out[1] = t("box0832.sumBatches", { n: p.batch_count });
   out[3] = String(p.total);
   out[4] = String(p.total);
-  out[5] = `1-${p.total}`;
+  out[5] = spanText.value;
   return out;
 }
 

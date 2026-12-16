@@ -324,16 +324,30 @@ export interface Box0832Site {
   region: string;
 }
 
+/** 0832箱号登记的编号规则（.env 配置，默认与需求 demo 一致）：pi 按 PI 独立 / customer 按客户连续；
+ * label plain 只显示数字 / pi 带 PI 末四位前缀（如 2534-0030，序号补足 width 位） */
+export interface Box0832Rule {
+  scope: "pi" | "customer";
+  start_no: number;
+  qty_max: number;
+  label: "plain" | "pi";
+  width: number;
+}
+
 export interface Box0832Pi {
   pi_no: string;
   customer_code: string;
   /** open 进行中 / closed 已结单（只读） */
   status: "open" | "closed";
   batch_count: number;
-  /** 累计箱数 = 当前最大箱号 */
+  /** 有效批次的箱数合计 */
   total: number;
   max_box_no: number;
+  /** 按当前规则显示的最大箱号（还没有批次时为空） */
+  max_label: string;
+  /** 下一批起始箱号（按编号规则：按 PI 独立时接本 PI 最大箱号，按客户连续时接客户最大箱号） */
   next_box_no: number;
+  next_label: string;
   last_fill_date: string | null;
   created_by: string;
   created_name: string;
@@ -353,6 +367,11 @@ export interface Box0832Batch {
   qty: number;
   start_no: number;
   end_no: number;
+  start_label: string;
+  end_label: string;
+  range_label: string;
+  /** 本 PI 截至这一批的累计箱数（已作废的批次为 null） */
+  cum: number | null;
   status: "valid" | "voided";
   created_by: string;
   created_name: string;
@@ -369,6 +388,7 @@ export interface Box0832Overview {
   sites: Box0832Site[];
   next_pi: string;
   qty_max: number;
+  rule: Box0832Rule;
 }
 
 export interface Box0832Detail {

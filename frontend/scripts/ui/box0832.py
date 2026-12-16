@@ -5,13 +5,13 @@ M = {
 "box0832.title": ("0832箱号登记", "0832 carton numbers", "Đăng ký số thùng 0832"),
 "box0832.desc": (
     "客户 0832 的多订单 PI 箱号台账：每张 PI 的箱号各自从 1 开始、只在本 PI 内连续（「PI + 箱号」成对使用）。新批次起始箱号 = 上一批结束箱号 + 1，"
-    "由系统计算、不能手填；只能作废最新一批；结单后台账只读。所有账户都可登记，操作人自动记为登录账户，每步留操作痕迹。",
+    "由系统计算、不能手填；只能作废最新一批；结单后台账只读。所有账户都可登记，操作人自动记为登录账户，每步留操作痕迹。编号规则（按 PI 独立 / 按客户连续、起始箱号、单批上限、箱号是否带 PI 前缀）在 .env 配置，默认如上（与需求 demo 一致）。",
     "Carton-number ledger for customer 0832 with multiple PIs: each PI numbers its cartons from 1, continuous within that PI only "
     "(always use “PI + carton no.” together). A new batch starts at the previous batch’s end + 1, calculated by the system; "
-    "only the latest batch can be voided; a closed PI is read-only. Every account can register; the operator is the logged-in account; every step is logged.",
+    "only the latest batch can be voided; a closed PI is read-only. Every account can register; the operator is the logged-in account; every step is logged. The numbering rule (per PI / per customer, first number, batch limit, PI prefix) is set in .env; the defaults are as above (same as the demo).",
     "Sổ số thùng của khách 0832 theo nhiều PI: mỗi PI đánh số thùng từ 1, chỉ liên tục trong PI đó (luôn dùng cặp “PI + số thùng”). "
     "Lô mới bắt đầu = số cuối lô trước + 1, do hệ thống tính; chỉ hủy được lô mới nhất; PI đã chốt chỉ được xem. "
-    "Mọi tài khoản đều đăng ký được, người nhập là tài khoản đang đăng nhập, mỗi bước đều được ghi vết.",
+    "Mọi tài khoản đều đăng ký được, người nhập là tài khoản đang đăng nhập, mỗi bước đều được ghi vết. Quy tắc đánh số (theo PI / theo khách, số bắt đầu, giới hạn mỗi lô, tiền tố PI) cấu hình trong .env; mặc định như trên (giống demo).",
 ),
 "box0832.newPi": ("新建订单 PI", "New PI", "Tạo PI mới"),
 "box0832.newPiSub": ("客户 {customer} · 新 PI 的箱号从 1 开始独立编号", "Customer {customer} · a new PI numbers its cartons from 1", "Khách {customer} · PI mới đánh số thùng riêng từ 1"),
@@ -61,6 +61,10 @@ M = {
 "box0832.enteredAt": ("登记时间", "Entered at", "Thời gian nhập"),
 "box0832.generate": ("生成箱号", "Generate", "Tạo số thùng"),
 "box0832.previewEmpty": ("本批从 {start} 号起 · 输入箱数后回车", "Starts at {start} · enter cartons, press Enter", "Bắt đầu từ {start} · nhập số thùng, nhấn Enter"),
+"box0832.ruleLine": ("编号规则：{scope} · 从 {start} 起 · 单批 ≤ {max} 箱{label}", "Numbering: {scope} · from {start} · ≤ {max} cartons per batch{label}", "Quy tắc đánh số: {scope} · từ {start} · mỗi lô ≤ {max} thùng{label}"),
+"box0832.ruleScopePi": ("按 PI 独立", "per PI", "theo từng PI"),
+"box0832.ruleScopeCustomer": ("按客户连续（跨 PI）", "continuous per customer (across PIs)", "liên tục theo khách (qua các PI)"),
+"box0832.ruleLabelPi": (" · 箱号带 PI 前缀（如 {eg}）", " · numbers carry the PI prefix (e.g. {eg})", " · số thùng kèm tiền tố PI (ví dụ {eg})"),
 "box0832.thisBatch": ("本批", "This batch", "Lô này"),
 "box0832.previewText": ("共 {n} 箱 · 生成后本 PI 合计 {total} 箱", "{n} cartons · PI total after this {total}", "{n} thùng · tổng PI sau khi tạo {total}"),
 "box0832.generated": ("「{pi}」已生成 {range}（{n} 箱）", "{pi}: generated {range} ({n} cartons)", "“{pi}” đã tạo {range} ({n} thùng)"),
@@ -72,7 +76,7 @@ M = {
 "box0832.copyAll": ("复制全部号段", "Copy all ranges", "Sao chép mọi dải số"),
 "box0832.emptyLedger": ("这个 PI 还没有批次：在上方输入第一批箱数，号段从 1 开始", "No batches yet: enter the first batch above; numbering starts at 1", "PI này chưa có lô: nhập lô đầu tiên ở trên, số bắt đầu từ 1"),
 "box0832.batch": ("批次", "Batch", "Lô"),
-"box0832.cum": ("累计箱号", "Cumulative", "Lũy kế"),
+"box0832.cum": ("累计箱数", "Cumulative cartons", "Lũy kế số thùng"),
 "box0832.range": ("箱号范围", "Carton range", "Phạm vi mã thùng"),
 "box0832.void": ("作废", "Void", "Hủy"),
 "box0832.voidOnlyLast": ("仅可作废最新一批，且订单须为进行中", "Only the latest batch of an open PI can be voided", "Chỉ hủy được lô mới nhất của PI đang làm"),

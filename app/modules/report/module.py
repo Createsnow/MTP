@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 from app.modules.report.routes import box0832, register
-from app.platform.module import Module
+from app.modules.report.services import box_rule
+from app.platform.module import Module, Step
 
 MODULE = Module(
     name="report",
@@ -12,4 +13,6 @@ MODULE = Module(
     order=55,
     depends_on=("org", "order", "sn"),
     routers=(register.router, box0832.router),
+    # 0832箱号登记的编号规则配置写错时拒绝启动（不按默认值悄悄生成号段）
+    startup=(Step("box0832_rule_check", 15, box_rule.check),),
 )

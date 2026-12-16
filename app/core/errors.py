@@ -343,6 +343,10 @@ class ErrorCode(Enum):
     REPORT_BOX_DATE = (400, "填写时间须为有效日期（yyyy-MM-dd）")
     REPORT_BOX_BATCH_NOT_FOUND = (404, "这一批不存在或已作废，请刷新")
     REPORT_BOX_VOID_NOT_LAST = (409, "只能作废最新一批（第 {batch} 批），以保证本 PI 的号段连续")
+    REPORT_BOX_VOID_NOT_LAST_CUSTOMER = (
+        409,
+        "按客户连续编号时只能作废客户的最新一批（{pi} 第 {batch} 批），以保证号段连续",
+    )
 
     @property
     def status(self) -> int:
