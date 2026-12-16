@@ -10,7 +10,8 @@
       <div v-if="cur">
         {{ t("box0832.printLedgerSub", { customer, pi: cur.pi.pi_no, batches: cur.pi.batch_count, boxes: cur.pi.total, time: printStamp }) }}
       </div>
-      <div v-else>{{ t("box0832.printOverviewSub", { customer, n: ov.items.length, time: printStamp }) }}</div>
+      <div v-else>{{ t("box0832.printOverviewSub", { customer, n: shownPis.length, time: printStamp }) }}</div>
+      <div v-if="siteFilter">{{ t("box0832.printSite", { site: siteLabel(siteFilter) }) }}</div>
     </div>
 
     <!-- 第一行：切换订单 PI + 本 PI 概况 + 操作 -->
@@ -32,6 +33,7 @@
         <div class="facts">
           <span><b class="num">{{ cur.pi.batch_count }}</b> {{ t("box0832.unitBatch") }}</span>
           <span><b class="num">{{ cur.pi.total }}</b> {{ t("box0832.unitBox") }}</span>
+          <span>{{ t("box0832.maxNo") }} <b class="num">{{ maxText(cur.pi) }}</b></span>
           <span>{{ t("box0832.nextNo") }} <b class="num hi">{{ cur.pi.next_label }}</b></span>
           <span v-if="cur.by_site.length" class="muted sites">{{ bySiteText }}</span>
         </div>
@@ -55,7 +57,8 @@
           <span><b class="num">{{ ov.stats.boxes }}</b> {{ t("box0832.unitBox") }}</span>
         </div>
         <span class="grow" />
-        <el-button :loading="exporting" :disabled="!ov.items.length" @click="exportXlsx()"><el-icon><Download /></el-icon><span>{{ t("box0832.exportAll") }}</span></el-button>
+        <el-button v-if="canLoadDemo" :loading="busy === 'demo'" @click="loadDemo"><el-icon><DataAnalysis /></el-icon><span>{{ t("box0832.loadDemo") }}</span></el-button>
+        <el-button :loading="exporting" :disabled="!shownPis.length" @click="exportXlsx()"><el-icon><Download /></el-icon><span>{{ t("box0832.exportAll") }}</span></el-button>
         <el-button @click="doPrint"><el-icon><Printer /></el-icon><span>{{ t("box0832.print") }}</span></el-button>
       </template>
     </div>
@@ -83,7 +86,7 @@
         <template v-if="qtyOk">
           <span class="muted">{{ t("box0832.thisBatch") }}</span>
           <b class="mono">{{ cur.pi.next_label }} – {{ labelOf(cur.pi.pi_no, cur.pi.next_box_no + qtyNum - 1) }}</b>
-          <span class="muted">{{ t("box0832.previewText", { n: qtyNum, total: cur.pi.total + qtyNum }) }}</span>
+          <span class="muted">{{ t("box0832.previewText", { n: qtyNum, max: labelOf(cur.pi.pi_no, cur.pi.next_box_no + qtyNum - 1), total: cur.pi.total + qtyNum }) }}</span>
         </template>
         <span v-else>{{ qtyErr || t("box0832.previewEmpty", { start: cur.pi.next_label }) }}</span>
       </div>
@@ -99,13 +102,19 @@
       <template v-if="cur">
         <div class="toolbar no-print">
           <h3 class="sec">{{ t("box0832.ledger") }}</h3>
+          <el-select v-model="siteSel" class="w-site-filter" size="small">
+            <el-option :value="ALL" :label="t('box0832.allSites')" />
+            <el-option-group v-for="g in siteGroups" :key="g.region" :label="g.region">
+              <el-option v-for="s in g.sites" :key="s.code" :value="s.code" :label="`${s.name}（${s.code}）`" />
+            </el-option-group>
+          </el-select>
           <span class="muted small">{{ ruleText }}</span>
           <span class="grow" />
           <el-checkbox v-if="cur.voided.length" v-model="showVoided" size="small">{{ t("box0832.withVoided", { n: cur.voided.length }) }}</el-checkbox>
-          <el-button size="small" :disabled="!cur.items.length" @click="copyAll"><el-icon><DocumentCopy /></el-icon><span>{{ t("box0832.copyAll") }}</span></el-button>
+          <el-button size="small" :disabled="!shownItems.length" @click="copyAll"><el-icon><DocumentCopy /></el-icon><span>{{ t("box0832.copyAll") }}</span></el-button>
         </div>
         <div class="fill-body no-print">
-          <el-table :data="ledgerRows" size="small" height="100%" :empty-text="t('box0832.emptyLedger')" :row-class-name="ledgerRowClass"
+          <el-table :data="ledgerRows" size="small" height="100%" :empty-text="cur.items.length && siteFilter ? t('box0832.noSiteBatch', { site: siteLabel(siteFilter) }) : t('box0832.emptyLedger')" :row-class-name="ledgerRowClass"
             show-summary :summary-method="summary">
             <el-table-column :label="t('box0832.batch')" width="64"><template #default="{ row }"><span class="mono muted">{{ pad(row.batch_no) }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.site')" min-width="150">
@@ -151,21 +160,35 @@
         <div class="toolbar no-print">
           <h3 class="sec">{{ t("box0832.piList") }}</h3>
           <el-input v-model="kw" class="w-kw" size="small" :placeholder="t('box0832.searchPi')" clearable prefix-icon="Search" />
+          <el-select v-model="siteSel" class="w-site-filter" size="small">
+            <el-option :value="ALL" :label="t('box0832.allSites')" />
+            <el-option-group v-for="g in siteGroups" :key="g.region" :label="g.region">
+              <el-option v-for="s in g.sites" :key="s.code" :value="s.code" :label="`${s.name}（${s.code}）`" />
+            </el-option-group>
+          </el-select>
+          <span v-if="siteFilter" class="small">{{ t("box0832.siteStats", siteStats) }}</span>
           <span class="muted small">{{ ruleText }}</span>
           <span class="grow" />
           <span class="muted small">{{ t("box0832.clickRow") }}</span>
         </div>
         <div class="fill-body no-print">
-          <el-table :data="shownPis" size="small" height="100%" row-class-name="click-row" :empty-text="kw ? t('box0832.noMatch', { kw }) : t('box0832.noPi')"
+          <el-table :data="shownPis" size="small" height="100%" row-class-name="click-row" :empty-text="overviewEmpty"
             @row-click="(r: Box0832Pi) => openPi(r.pi_no)">
             <el-table-column :label="t('box0832.pi')" min-width="120"><template #default="{ row }"><b class="mono">{{ row.pi_no }}</b></template></el-table-column>
+            <el-table-column :label="t('box0832.customer')" width="96"><template #default="{ row }"><span class="mono">{{ row.customer_code }}</span></template></el-table-column>
             <el-table-column :label="t('common.status')" width="96">
               <template #default="{ row }"><el-tag :type="row.status === 'open' ? 'success' : 'info'" size="small">{{ statusText(row.status) }}</el-tag></template>
             </el-table-column>
             <el-table-column :label="t('box0832.batches')" align="right" width="80"><template #default="{ row }"><span class="num">{{ row.batch_count }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.totalBoxes')" align="right" width="100"><template #default="{ row }"><span class="num">{{ row.total }}</span></template></el-table-column>
-            <el-table-column :label="t('box0832.nextNo')" align="right" width="100"><template #default="{ row }"><span class="num">{{ row.next_label }}</span></template></el-table-column>
+            <el-table-column :label="t('box0832.maxNo')" align="right" :width="ov.rule.label === 'pi' ? 120 : 100"><template #default="{ row }"><span class="num">{{ maxText(row) }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.lastFill')" width="110"><template #default="{ row }"><span class="num">{{ dot(row.last_fill_date) }}</span></template></el-table-column>
+            <el-table-column :label="t('box0832.siteDist')" min-width="240">
+              <template #default="{ row }">
+                <span v-for="x in siteSums(row)" :key="x.site_code" class="dist"><span class="site-tag" :class="`s-${x.site_code}`">{{ shortOf(x.site_code) }}</span><span class="num">{{ t("box0832.siteSum", { qty: x.qty, n: x.batches }) }}</span></span>
+                <span v-if="!siteSums(row).length" class="muted">—</span>
+              </template>
+            </el-table-column>
             <el-table-column :label="t('box0832.lastChange')" min-width="220" show-overflow-tooltip>
               <template #default="{ row }">
                 <span v-if="row.updated_at">{{ who(row.updated_name, row.updated_by) }} · <span class="num">{{ fmt(row.updated_at) }}</span></span>
@@ -188,30 +211,30 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="b in cur.items" :key="b.id">
+          <tr v-for="b in shownItems" :key="b.id">
             <td>{{ pad(b.batch_no) }}</td><td>{{ b.site_name }}（{{ b.site_code }}）</td><td>{{ dot(b.fill_date) }}</td><td class="r">{{ b.qty }}</td>
             <td class="r">{{ b.cum }}</td><td>{{ b.range_label }}</td><td>{{ who(b.created_name, b.created_by) }}</td>
           </tr>
         </tbody>
-        <tfoot v-if="cur.items.length">
-          <tr><td colspan="3">{{ t("box0832.sumLabel", { n: cur.pi.batch_count }) }}</td><td class="r">{{ cur.pi.total }}</td><td class="r">{{ cur.pi.total }}</td><td>{{ spanText }}</td><td /></tr>
+        <tfoot v-if="shownItems.length">
+          <tr><td colspan="3">{{ t("box0832.sumLabel", { n: shownItems.length }) }}</td><td class="r">{{ shownQty }}</td><td class="r">{{ siteFilter ? "" : cur.pi.total }}</td><td>{{ spanText }}</td><td /></tr>
         </tfoot>
       </table>
       <table v-else class="print-table">
         <thead>
           <tr>
-            <th>{{ t("box0832.pi") }}</th><th>{{ t("common.status") }}</th><th class="r">{{ t("box0832.batches") }}</th>
-            <th class="r">{{ t("box0832.totalBoxes") }}</th><th class="r">{{ t("box0832.nextNo") }}</th><th>{{ t("box0832.lastFill") }}</th>
+            <th>{{ t("box0832.pi") }}</th><th>{{ t("box0832.customer") }}</th><th>{{ t("common.status") }}</th><th class="r">{{ t("box0832.batches") }}</th>
+            <th class="r">{{ t("box0832.totalBoxes") }}</th><th class="r">{{ t("box0832.maxNo") }}</th><th>{{ t("box0832.lastFill") }}</th><th>{{ t("box0832.siteDist") }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="p in ov.items" :key="p.pi_no">
-            <td>{{ p.pi_no }}</td><td>{{ statusText(p.status) }}</td><td class="r">{{ p.batch_count }}</td>
-            <td class="r">{{ p.total }}</td><td class="r">{{ p.next_label }}</td><td>{{ dot(p.last_fill_date) }}</td>
+          <tr v-for="p in shownPis" :key="p.pi_no">
+            <td>{{ p.pi_no }}</td><td>{{ p.customer_code }}</td><td>{{ statusText(p.status) }}</td><td class="r">{{ p.batch_count }}</td>
+            <td class="r">{{ p.total }}</td><td class="r">{{ maxText(p) }}</td><td>{{ dot(p.last_fill_date) }}</td><td>{{ siteSumText(p) }}</td>
           </tr>
         </tbody>
-        <tfoot v-if="ov.items.length">
-          <tr><td colspan="2">{{ t("box0832.printTotal", { n: ov.stats.orders }) }}</td><td class="r">{{ ov.stats.batches }}</td><td class="r">{{ ov.stats.boxes }}</td><td colspan="2" /></tr>
+        <tfoot v-if="shownPis.length">
+          <tr><td colspan="3">{{ t("box0832.printTotal", { n: shownPis.length }) }}</td><td class="r">{{ shownStats.batches }}</td><td class="r">{{ shownStats.boxes }}</td><td colspan="3" /></tr>
         </tfoot>
       </table>
     </div>
@@ -243,6 +266,9 @@
  * - 每次「生成箱号」带幂等键：网络重试、连点不会多生成一段号（成功后才换新键）；
  * - 只能作废最新一批（号段回收）；已结单的 PI 只读；有有效批次的 PI 不能删；
  * - 导出 xlsx（一张 / 全部 PI）、打印（只打印本页的台账）、复制号段。
+ * - 2026-12-16：厂区筛选（台账、PI 清单共用，默认全部厂区）：只筛显示、导出、打印、复制，号段仍按 PI 计算；
+ *   显示口径与 demo 一致：当前最大箱号、累计箱号、预览「生成后最大箱号 · PI 总箱数」、厂区分布「N 箱 / N 批」；
+ *   系统管理员、管理员可「载入示例数据」（demo 的 3 张 PI，已存在的跳过）。
  * 所有页面账户都可用（不按授权组织过滤），与号池、MES 接口无关。
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
@@ -250,15 +276,17 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type InputInstance } from "element-plus";
 import { api, urls } from "@/api";
-import type { Box0832Batch, Box0832Detail, Box0832Overview, Box0832Pi } from "@/types/api";
+import type { Box0832Batch, Box0832Detail, Box0832Overview, Box0832Pi, Box0832SiteSum } from "@/types/api";
 import { boxLabel, boxRange } from "@/boxLabel.js";
 import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import { copyText } from "@/utils/clipboard";
 import { downloadWithToken } from "@/utils/download";
 import PageHead from "@/components/PageHead.vue";
+import { useAuthStore } from "@/stores/auth";
 
 const { t } = useI18n();
+const auth = useAuthStore();
 const { fmt } = useTime();
 const route = useRoute();
 const router = useRouter();
@@ -277,7 +305,7 @@ const ov = ref<Box0832Overview>({
 });
 const customer = computed(() => ov.value.customer_code);
 const loading = ref(false);
-const busy = ref<"" | "gen" | "status" | "delete" | "create" | "void">("");
+const busy = ref<"" | "gen" | "status" | "delete" | "create" | "void" | "demo">("");
 const exporting = ref(false);
 const kw = ref("");
 /** 当前打开的 PI（空 = 全部订单）；放在地址栏 ?pi= 里，刷新、收藏后还在同一张 PI */
@@ -285,10 +313,41 @@ const active = ref(typeof route.query.pi === "string" ? route.query.pi : "");
 const picker = ref(active.value || ALL);
 const cur = ref<Box0832Detail | null>(null);
 const showVoided = ref(false);
+/** 厂区筛选（空 = 全部厂区，默认）：台账、PI 清单共用；只筛显示，号段仍按 PI 计算 */
+const siteFilter = ref("");
+/** 厂区下拉的取值：「全部厂区」用 ALL（空串在下拉里会当成没选、显示占位文字） */
+const siteSel = computed({
+  get: () => siteFilter.value || ALL,
+  set: (v: string) => (siteFilter.value = v === ALL ? "" : v),
+});
+/** 载入示例数据：系统管理员、管理员（后端同样只放这两个角色） */
+const canLoadDemo = computed(() => auth.isAdmin || auth.isManager);
 
+/** PI 清单：按 PI 搜索；筛了厂区时只列在这个厂区有有效批次的 PI */
 const shownPis = computed(() => {
   const k = kw.value.trim().toUpperCase();
-  return k ? ov.value.items.filter((p) => p.pi_no.includes(k)) : ov.value.items;
+  const site = siteFilter.value;
+  return ov.value.items.filter(
+    (p) => (!k || p.pi_no.includes(k)) && (!site || (p.by_site || []).some((x) => x.site_code === site)),
+  );
+});
+/** PI 清单当前显示的合计（打印表尾用）：筛了厂区时只算这个厂区的批次、箱数 */
+const shownStats = computed(() => {
+  let batches = 0;
+  let boxes = 0;
+  for (const p of shownPis.value) {
+    for (const x of siteSums(p)) {
+      batches += x.batches;
+      boxes += x.qty;
+    }
+  }
+  return { batches, boxes };
+});
+const siteStats = computed(() => ({ site: siteLabel(siteFilter.value), n: shownPis.value.length, ...shownStats.value }));
+const overviewEmpty = computed(() => {
+  if (kw.value) return t("box0832.noMatch", { kw: kw.value });
+  if (siteFilter.value && ov.value.items.length) return t("box0832.noSitePi", { site: siteLabel(siteFilter.value) });
+  return t("box0832.noPi");
 });
 const isOpen = computed(() => cur.value?.pi.status === "open");
 const siteGroups = computed(() => {
@@ -300,14 +359,21 @@ const siteGroups = computed(() => {
   }
   return out;
 });
+/** 厂区分布（同 demo）：A栋5楼 177 箱 / 1 批 · B栋5楼 60 箱 / 1 批 */
 const bySiteText = computed(() =>
-  (cur.value?.by_site || []).map((x) => t("box0832.bySite", { site: shortOf(x.site_code), qty: x.qty })).join(" · "),
+  (cur.value?.by_site || [])
+    .map((x) => t("box0832.bySite", { site: shortOf(x.site_code), qty: x.qty, n: x.batches }))
+    .join(" · "),
 );
+const bySite = (b: Box0832Batch) => !siteFilter.value || b.site_code === siteFilter.value;
+/** 台账里当前显示的有效批次（按厂区筛选）；累计箱号、号段都是本 PI 的原值，不因筛选重算 */
+const shownItems = computed<Box0832Batch[]>(() => (cur.value?.items || []).filter(bySite));
+const shownQty = computed(() => shownItems.value.reduce((n, b) => n + b.qty, 0));
 /** 台账行：有效批次按批次序号；勾选「含已作废」时把作废的批次按批次序号插在中间（灰显、划线） */
 const ledgerRows = computed<Box0832Batch[]>(() => {
   if (!cur.value) return [];
-  if (!showVoided.value) return cur.value.items;
-  return [...cur.value.items, ...cur.value.voided].sort((a, b) => a.batch_no - b.batch_no || a.id - b.id);
+  if (!showVoided.value) return shownItems.value;
+  return [...shownItems.value, ...cur.value.voided.filter(bySite)].sort((a, b) => a.batch_no - b.batch_no || a.id - b.id);
 });
 const ledgerRowClass = ({ row }: { row: Box0832Batch }) => (row.status === "valid" ? "" : "voided-row");
 
@@ -323,10 +389,11 @@ const ruleText = computed(() => {
     label: r.label === "pi" ? t("box0832.ruleLabelPi", { eg: boxLabel(r, `${customer.value}-2534`, 30) }) : "",
   });
 });
-/** 表尾号段：按 PI 独立编号时是第一批起始到最后一批结束（首尾相接）；按客户连续时本 PI 的号段不连续，不显示 */
+/** 表尾号段：按 PI 独立编号时是第一批起始到最后一批结束（首尾相接，同 demo 的 1-合计）；
+ * 按客户连续时本 PI 的号段不连续、筛了厂区时显示的批次不连续，都不显示 */
 const spanText = computed(() => {
   const items = cur.value?.items || [];
-  if (!items.length || ov.value.rule.scope !== "pi") return "";
+  if (!items.length || ov.value.rule.scope !== "pi" || siteFilter.value) return "";
   return boxRange(ov.value.rule, items[0].pi_no, items[0].start_no, items[items.length - 1].end_no);
 });
 
@@ -335,6 +402,17 @@ const dot = (d: string | null | undefined) => (d ? d.replace(/-/g, ".") : "—")
 const who = (name: string | null, no: string | null) => (name && name !== no ? `${name}（${no}）` : no || name || "—");
 const statusText = (s: string) => (s === "open" ? t("box0832.statusOpen") : t("box0832.statusClosed"));
 const shortOf = (code: string) => ov.value.sites.find((s) => s.code === code)?.short || code;
+const siteLabel = (code: string) => {
+  const s = ov.value.sites.find((x) => x.code === code);
+  return s ? `${s.name}（${s.code}）` : code;
+};
+/** 当前最大箱号（同 demo：还没有批次时为 0） */
+const maxText = (p: Box0832Pi) => (p.batch_count ? p.max_label : "0");
+/** PI 清单的厂区分布：全部厂区时列出该 PI 的全部厂区，筛了厂区时只列这个厂区 */
+const siteSums = (p: Box0832Pi): Box0832SiteSum[] =>
+  (p.by_site || []).filter((x) => !siteFilter.value || x.site_code === siteFilter.value);
+const siteSumText = (p: Box0832Pi) =>
+  siteSums(p).map((x) => t("box0832.bySite", { site: shortOf(x.site_code), qty: x.qty, n: x.batches })).join(" · ");
 
 function today(): string {
   const d = new Date();
@@ -442,6 +520,8 @@ async function generate() {
     form.idem_key = newKey();
     form.qty = "";
     const b = r.batch;
+    // 筛着别的厂区时新批次看不到：回到全部厂区
+    if (siteFilter.value && siteFilter.value !== b.site_code) siteFilter.value = "";
     if (r.duplicate) ElMessage.info(t("box0832.duplicate", { range: b.range_label }));
     else ElMessage.success(t("box0832.generated", { pi, range: b.range_label, n: b.qty }));
     if (r.earlier_than) ElMessage.warning(t("box0832.earlier", { date: dot(r.earlier_than) }));
@@ -550,21 +630,23 @@ async function copyRange(b: Box0832Batch) {
 }
 
 async function copyAll() {
-  if (!cur.value?.items.length) return;
-  const s = cur.value.items.map((b) => b.range_label).join(", ");
-  if (await copyText(s)) ElMessage.success(t("box0832.copiedAll", { n: cur.value.items.length }));
+  const items = shownItems.value;
+  if (!items.length) return;
+  const s = items.map((b) => b.range_label).join(", ");
+  if (await copyText(s)) ElMessage.success(t("box0832.copiedAll", { n: items.length }));
   else ElMessage.error(t("common.copyFailed"));
 }
 
-/** 表尾合计（只算有效批次）：合计 N 批、箱数、累计箱数、号段 */
+/** 表尾合计（只算有效批次，同 demo：合计 N 批、箱数、累计箱号、号段 1-合计）；
+ * 筛了厂区时只合计这个厂区的批次、箱数，累计箱号与号段不显示（筛出的批次不连续） */
 function summary({ columns }: { columns: unknown[] }) {
   const p = cur.value?.pi;
   const out = columns.map(() => "");
-  if (!p || !p.batch_count) return out;
+  if (!p || !shownItems.value.length) return out;
   out[0] = t("box0832.sum");
-  out[1] = t("box0832.sumBatches", { n: p.batch_count });
-  out[3] = String(p.total);
-  out[4] = String(p.total);
+  out[1] = t("box0832.sumBatches", { n: shownItems.value.length });
+  out[3] = String(shownQty.value);
+  out[4] = siteFilter.value ? "" : String(p.total);
   out[5] = spanText.value;
   return out;
 }
@@ -572,11 +654,33 @@ function summary({ columns }: { columns: unknown[] }) {
 async function exportXlsx(pi?: string) {
   exporting.value = true;
   try {
-    await downloadWithToken(urls.box0832Export(pi), pi ? `0832箱号登记_${pi}.xlsx` : "0832箱号登记_全部订单.xlsx");
+    const site = siteFilter.value;
+    const name = (pi ? `0832箱号登记_${pi}` : "0832箱号登记_全部订单") + (site ? `_${site}` : "");
+    await downloadWithToken(urls.box0832Export(pi, site), `${name}.xlsx`);
   } catch (e) {
     ElMessage.error((e as Error).message);
   } finally {
     exporting.value = false;
+  }
+}
+
+// ---------------------------------------------------------------- 载入示例数据（需求 demo 的 3 张 PI）
+
+async function loadDemo() {
+  try {
+    await ElMessageBox.confirm(t("box0832.loadDemoConfirm"), t("box0832.loadDemo"), { type: "info" });
+  } catch {
+    return;
+  }
+  busy.value = "demo";
+  try {
+    const r = await api.box0832LoadDemo();
+    if (r.created.length)
+      ElMessage.success(t("box0832.loadDemoDone", { pis: r.created.join("、"), batches: r.batches, boxes: r.boxes }));
+    if (r.skipped.length) ElMessage.warning(t("box0832.loadDemoSkipped", { pis: r.skipped.join("、") }));
+    await reload();
+  } finally {
+    busy.value = "";
   }
 }
 
@@ -663,6 +767,8 @@ usePageRefresh(reload);
 .w-site { width: 200px; }
 .w-qty { width: 130px; }
 .w-kw { width: 200px; }
+.w-site-filter { width: 190px; }
+.dist { display: inline-flex; align-items: center; margin-right: 10px; white-space: nowrap; }
 .bad :deep(.el-input__wrapper) { box-shadow: 0 0 0 1px var(--el-color-danger) inset; }
 .preview {
   flex: 1; min-width: 260px; display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 8px;

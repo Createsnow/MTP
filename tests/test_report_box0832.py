@@ -225,7 +225,7 @@ def test_box_export(w, api):
         "厂区",
         "填写时间",
         "箱数",
-        "累计箱数",
+        "累计箱号",
         "起始箱号",
         "结束箱号",
         "箱号范围",
@@ -254,6 +254,16 @@ def test_box_export(w, api):
     every = xlsx_rows(api.client.get(f"{BASE}/export", headers=head).content)
     assert [(r[0], r[10]) for r in every[1:]] == [("0832-2542", "1-30"), ("0832-2543", "1-7")]
     assert api.get(f"{BASE}/export" + q(pi_no="0832-0001"), aud).code == "REPORT_BOX_PI_NOT_FOUND"
+    # 按厂区导出：只出这个厂区的批次，累计箱号仍按本 PI 全部有效批次累计（与台账相同）
+    ok(_gen(api, aud, "0832-2542", 12, site="SS"))
+    ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(site_code="SS"), headers=head).content)
+    assert [(r[0], r[3], r[6], r[7], r[10]) for r in ss[1:]] == [
+        ("0832-2542", "SS", 12, 42, "31-42"),
+        ("0832-2543", "SS", 7, 7, "1-7"),
+    ]
+    one_ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(pi_no="0832-2542", site_code="SS"), headers=head).content)
+    assert [r[10] for r in one_ss[1:]] == ["31-42"]
+    assert api.get(f"{BASE}/export" + q(site_code="ZZ"), aud).code == "REPORT_BOX_SITE"
 
 
 def test_box_concurrent_generate_same_pi_no_overlap(app_client, w, api, sql):
@@ -446,3 +456,71 @@ def test_box_customer_scope_concurrent_no_overlap(app_client, w, api, sql, rule_
         assert r["start_no"] == nxt
         nxt = r["end_no"] + 1
     assert len(rows) == 24
+
+
+def _demo_calc(batches: list[tuple[str, str, int]]) -> list[tuple[int, int, int, int]]:
+    """需求 demo（box-ledger-0832.html）的 calc()：start = 上一批累计 + 1，cum += qty，end = cum。
+    返回 (批次, 起, 止, 累计)。"""
+    out, cum = [], 0
+    for i, (_, _, qty) in enumerate(batches, 1):
+        start = cum + 1
+        cum += qty
+        out.append((i, start, cum, cum))
+    return out
+
+
+def test_box_demo_data_same_as_demo(w, api, sql, admin):
+    """载入示例数据：与需求 demo 的 SEED 原样一致，号段、累计、合计与 demo 的 calc() 逐项相同；再载入不覆盖。"""
+    from app.modules.report.services import box0832
+
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    assert api.post(f"{BASE}/demo", {}, op).code == "FORBIDDEN"
+    assert sql.count("SELECT COUNT(*) FROM rpt_box_pi") == 0
+
+    since = sql.one("SELECT COALESCE(MAX(id), 0) AS n FROM sn_audit")["n"]
+    got = ok(api.post(f"{BASE}/demo", {}, admin)).body
+    assert got == {"created": ["0832-2534", "0832-2535", "0832-2536"], "skipped": [], "batches": 19, "boxes": 774}
+    for pi, batches in box0832.DEMO:
+        d = ok(api.get(f"{BASE}/{pi}", op))
+        assert [(x["batch_no"], x["start_no"], x["end_no"], x["cum"]) for x in d["items"]] == _demo_calc(list(batches))
+        assert [(x["site_code"], x["fill_date"], x["qty"]) for x in d["items"]] == list(batches)
+        total = sum(q for _, _, q in batches)
+        assert (d["pi"]["total"], d["pi"]["max_box_no"], d["pi"]["next_box_no"]) == (total, total, total + 1)
+        assert d["pi"]["last_fill_date"] == max(f for _, f, _ in batches)
+    # demo 方案说明里的号段：2534 到 357、最后一批 321-357；2535 重新从 1 开始到 120；2536 共 297
+    d = ok(api.get(f"{BASE}/0832-2534", op))
+    assert (d["items"][1]["range_label"], d["items"][-1]["range_label"], d["pi"]["total"]) == ("31-95", "321-357", 357)
+    assert [x["range_label"] for x in ok(api.get(f"{BASE}/0832-2535", op))["items"]] == ["1-40", "41-75", "76-120"]
+
+    ov = ok(api.get(BASE, op))
+    assert ov["stats"] == {"orders": 3, "open": 3, "batches": 19, "boxes": 774}
+    assert [(x["pi_no"], x["batch_count"], x["total"], x["max_box_no"]) for x in ov["items"]] == [
+        ("0832-2534", 9, 357, 357),
+        ("0832-2535", 3, 120, 120),
+        ("0832-2536", 7, 297, 297),
+    ]
+    # 总览带各 PI 的厂区分布（按厂区下拉的顺序）
+    assert [(x["site_code"], x["qty"], x["batches"]) for x in ov["items"][0]["by_site"]] == [
+        ("X2-VN", 90, 3),
+        ("X3-VN", 267, 6),
+    ]
+    assert [(x["site_code"], x["qty"], x["batches"]) for x in ov["items"][2]["by_site"]] == [
+        ("SZ-A5", 177, 1),
+        ("SZ-B5", 60, 1),
+        ("SS", 60, 5),
+    ]
+    # 走正常生成：每批都留痕
+    trace = "SELECT COUNT(*) FROM sn_audit WHERE id > %s AND action = %s AND result = 'OK'"
+    assert sql.count(trace, since, "REPORT_BOX_GENERATE") == 19 and sql.count(trace, since, "REPORT_BOX_PI_CREATE") == 3
+
+    # 再载入：已存在的 PI 整张跳过，不覆盖、不追加；只缺的那张补上
+    ok(_gen(api, op, "0832-2535", 5))
+    ok(api.post(f"{BASE}/0832-2536/close", {}, op))
+    for b in reversed(ok(api.get(f"{BASE}/0832-2534", op))["items"]):
+        ok(api.post(f"{BASE}/0832-2534/batches/{b['id']}/void", {}, op))
+    ok(api.post(f"{BASE}/0832-2534/delete", {}, op))
+    again = ok(api.post(f"{BASE}/demo", {}, admin)).body
+    assert again == {"created": ["0832-2534"], "skipped": ["0832-2535", "0832-2536"], "batches": 9, "boxes": 357}
+    assert ok(api.get(f"{BASE}/0832-2535", op))["pi"]["total"] == 125
+    assert ok(api.get(f"{BASE}/0832-2536", op))["pi"]["status"] == "closed"
+    assert ok(api.get(f"{BASE}/0832-2534", op))["items"][-1]["range_label"] == "321-357"

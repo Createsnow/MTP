@@ -103,6 +103,8 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/box0832/{pi_no}/close", "box_close"),
             ("/api/report/box0832/{pi_no}/reopen", "box_reopen"),
             ("/api/report/box0832/{pi_no}/delete", "box_pi_delete"),
+            # 载入示例数据（2026-12-16，需求 demo 的 3 张 PI；仅系统管理员、管理员）
+            ("/api/report/box0832/demo", "box_load_demo"),
         )
     ),
     # 首页 SN 生成排行榜（2026-12-09，只读，非 MES 接口）

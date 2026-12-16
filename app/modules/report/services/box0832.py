@@ -13,6 +13,10 @@
 - 所有页面账户（系统管理员、管理员、普通操作员、审计员）都可查看和登记，不按授权组织过滤（与 SN号登记相同）。
 - 操作人取登录账户（批次的 created_by / created_name），页面不填。
 - 每次写都留操作痕迹（sn_audit，与写入同一事务）。与号池、MES 接口无关：不读写 SN 的表。
+- 厂区筛选（2026-12-16）：总览每张 PI 带厂区分布（by_site，有效批次按厂区合计），页面按厂区筛选（默认全部厂区）；
+  导出可带厂区（site_code，不传为全部厂区）。筛选只影响显示、导出，不影响编号（号段仍按 PI 计算）。
+- 示例数据（2026-12-16）：load_demo 把需求 demo 的 3 张 PI（19 批 / 774 箱）按 demo 原样写入：逐批走正常的生成逻辑
+  （同一套编号规则、行锁、操作痕迹），操作人为点按钮的账户；某张 PI 已存在就整张跳过、不覆盖。
 """
 
 from __future__ import annotations
@@ -55,7 +59,7 @@ EXPORT_HEADERS = [
     "厂区",
     "填写时间",
     "箱数",
-    "累计箱数",
+    "累计箱号",
     "起始箱号",
     "结束箱号",
     "箱号范围",
@@ -63,6 +67,48 @@ EXPORT_HEADERS = [
     "操作人",
     "登记时间",
 ]
+
+
+#: 需求 demo 的示例数据（box-ledger-0832.html 的 SEED，原样）：PI → [(厂区, 填写时间, 箱数)]，按批次顺序。
+#: 按 PI 独立编号时号段与 demo 相同：2534 为 1-30 … 321-357（357 箱）、2535 为 1-40 … 76-120、2536 为 1-177 … 288-297
+DEMO: tuple[tuple[str, tuple[tuple[str, str, int], ...]], ...] = (
+    (
+        "0832-2534",
+        (
+            ("X2-VN", "2026-12-02", 30),
+            ("X3-VN", "2026-12-04", 65),
+            ("X3-VN", "2026-12-05", 35),
+            ("X3-VN", "2026-12-06", 50),
+            ("X2-VN", "2026-12-06", 30),
+            ("X2-VN", "2026-12-07", 30),
+            ("X3-VN", "2026-12-07", 40),
+            ("X3-VN", "2026-12-08", 40),
+            ("X3-VN", "2026-12-08", 37),
+        ),
+    ),
+    (
+        "0832-2535",
+        (
+            ("X2-VN", "2026-12-04", 40),
+            ("X3-VN", "2026-12-06", 35),
+            ("X2-VN", "2026-12-08", 45),
+        ),
+    ),
+    (
+        "0832-2536",
+        (
+            ("SZ-A5", "2026-12-01", 177),
+            ("SZ-B5", "2026-12-03", 60),
+            ("SS", "2026-12-06", 10),
+            ("SS", "2026-12-06", 10),
+            ("SS", "2026-12-07", 10),
+            ("SS", "2026-12-08", 20),
+            ("SS", "2026-12-09", 10),
+        ),
+    ),
+)
+#: 示例数据批次的幂等键前缀（demo-0832-2534-01 …）
+DEMO_KEY = "demo"
 
 
 # ================================================================== 读
@@ -77,8 +123,9 @@ def sites() -> list[dict]:
     return [{"code": k, "name": v[0], "short": v[1], "region": v[2]} for k, v in SITES.items()]
 
 
-def _pi_json(r: dict, rule: BoxRule, total: int, customer_top: int) -> dict:
-    """total：有效批次的箱数合计；customer_top：客户全部 PI 的最大箱号（按客户连续编号时下一箱号接着它）。"""
+def _pi_json(r: dict, rule: BoxRule, total: int, customer_top: int, by_site: list[dict] | None = None) -> dict:
+    """total：有效批次的箱数合计；customer_top：客户全部 PI 的最大箱号（按客户连续编号时下一箱号接着它）；
+    by_site：有效批次的厂区分布（总览才带）。"""
     top = customer_top if rule.scope == box_rule.SCOPE_CUSTOMER else r["max_box_no"]
     nxt = rule.next_start(top)
     return {
@@ -98,6 +145,7 @@ def _pi_json(r: dict, rule: BoxRule, total: int, customer_top: int) -> dict:
         "updated_by": r["updated_by"],
         "updated_name": r["updated_name"],
         "updated_at": util.fmt(r["updated_at"]),
+        **({"by_site": by_site} if by_site is not None else {}),
     }
 
 
@@ -142,6 +190,29 @@ def _totals() -> dict[str, int]:
     return {r["pi_no"]: int(r["n"]) for r in rows}
 
 
+def _site_totals() -> dict[str, list[dict]]:
+    """各 PI 有效批次的厂区分布：[{site_code, site_name, qty, batches}]，按厂区下拉的顺序。"""
+    rows = db.all(
+        "SELECT b.pi_no, b.site_code, SUM(b.qty) AS qty, COUNT(*) AS n FROM rpt_box_batch b "
+        "JOIN rpt_box_pi p ON p.pi_no = b.pi_no WHERE p.customer_code = %s AND b.status = %s "
+        "GROUP BY b.pi_no, b.site_code",
+        CUSTOMER,
+        VALID,
+    )
+    order = {k: i for i, k in enumerate(SITES)}
+    out: dict[str, list[dict]] = {}
+    for r in sorted(rows, key=lambda r: (r["pi_no"], order.get(r["site_code"], len(order)), r["site_code"])):
+        out.setdefault(r["pi_no"], []).append(
+            {
+                "site_code": r["site_code"],
+                "site_name": site_name(r["site_code"]),
+                "qty": int(r["qty"]),
+                "batches": int(r["n"]),
+            }
+        )
+    return out
+
+
 def _customer_top() -> int:
     """客户全部 PI 的最大箱号（各 PI 的 max_box_no 取最大；在客户的 PI 行锁内读才准）。"""
     return int(
@@ -165,11 +236,11 @@ def next_pi(rows: list[dict] | None = None) -> str:
 
 
 def overview() -> dict:
-    """总览：全部订单 PI（按编号）、合计、厂区下拉、建议的下一张 PI 编号、编号规则。"""
+    """总览：全部订单 PI（按编号，各带厂区分布）、合计、厂区下拉、建议的下一张 PI 编号、编号规则。"""
     rule = box_rule.rule()
     rows = _all_pis()
-    totals, top = _totals(), _customer_top()
-    items = [_pi_json(r, rule, totals.get(r["pi_no"], 0), top) for r in rows]
+    totals, top, by_site = _totals(), _customer_top(), _site_totals()
+    items = [_pi_json(r, rule, totals.get(r["pi_no"], 0), top, by_site.get(r["pi_no"], [])) for r in rows]
     return {
         "customer_code": CUSTOMER,
         "items": items,
@@ -496,21 +567,49 @@ def delete_pi(cu: CurrentUser, pi_no: str) -> dict:
     return {"pi_no": pi_no, "voided_removed": voided}
 
 
+def load_demo(cu: CurrentUser) -> dict:
+    """载入需求 demo 的示例数据（DEMO）：每张 PI 一个事务——新建 PI，再按 demo 的顺序逐批生成（同一套编号规则、
+    行锁、操作痕迹，操作人为当前账户，幂等键 demo-<PI>-<批次>）。已存在的 PI 整张跳过，不覆盖、不追加。
+    返回 {created: [PI…], skipped: [PI…], batches, boxes}（batches / boxes 为本次写入的批次数、箱数）。
+    只有系统管理员、管理员可以载入（其他账户照常登记，但不能一键灌示例 PI）。"""
+    if not (cu.is_admin or cu.is_manager):
+        raise biz(ErrorCode.FORBIDDEN)
+    rule = box_rule.rule()
+    created: list[str] = []
+    skipped: list[str] = []
+    batches = boxes = 0
+    for pi_no, rows in DEMO:
+        with db.tx():
+            if db.exists("SELECT 1 FROM rpt_box_pi WHERE pi_no = %s FOR UPDATE", pi_no):
+                skipped.append(pi_no)
+                continue
+            create_pi(cu, pi_no)
+            for i, (site, fill, qty) in enumerate(rows, 1):
+                _generate(cu, rule, pi_no, qty, site, date.fromisoformat(fill), f"{DEMO_KEY}-{pi_no}-{i:02d}")
+            created.append(pi_no)
+            batches += len(rows)
+            boxes += sum(q for _, _, q in rows)
+    return {"created": created, "skipped": skipped, "batches": batches, "boxes": boxes}
+
+
 # ================================================================== 导出
 
 
-def _export_rows(rule: BoxRule, pi_no: str | None, tz_offset_min: int) -> Iterator[list]:
+def _export_rows(rule: BoxRule, pi_no: str | None, site: str | None, tz_offset_min: int) -> Iterator[list]:
     pis = {r["pi_no"]: r for r in ([_pi(pi_no)] if pi_no else _all_pis())}
     if not pis:
         return
     sql = "SELECT * FROM rpt_box_batch WHERE status = %s AND pi_no IN (" + ",".join(["%s"] * len(pis)) + ")"
     rows = db.all(sql + " ORDER BY pi_no, batch_no", VALID, *pis)
+    # 累计箱号按本 PI 全部有效批次累计（与台账相同），筛厂区只是不输出别的厂区的行
     cum: dict[str, int] = {}
     # 默认（只显示数字）起止箱号导出为数字；带 PI 前缀时导出为文字（如 2534-0030）
     num = rule.label == box_rule.LABEL_PLAIN
     for r in rows:
         p = pis[r["pi_no"]]
         cum[r["pi_no"]] = cum.get(r["pi_no"], 0) + r["qty"]
+        if site and r["site_code"] != site:
+            continue
         yield [
             r["pi_no"],
             p["customer_code"],
@@ -533,9 +632,13 @@ def _local(t: datetime | None, off: int) -> str:
     return "" if t is None else (t + timedelta(minutes=off)).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def export(pi_no: str | None, tz_offset_min: int) -> Iterator[bytes]:
-    """导出 xlsx：一张 PI（pi_no）或全部 PI 的有效批次，按 PI、批次序号排列；登记时间按账户时区。"""
+def export(pi_no: str | None, tz_offset_min: int, site_code: str | None = None) -> Iterator[bytes]:
+    """导出 xlsx：一张 PI（pi_no）或全部 PI 的有效批次，按 PI、批次序号排列；site_code 只导出这个厂区的批次
+    （不传为全部厂区）；登记时间按账户时区。"""
     pi = util.trim(pi_no) or None
     if pi:
         _pi(pi)
-    return files.xlsx_bytes("0832箱号登记", EXPORT_HEADERS, _export_rows(box_rule.rule(), pi, tz_offset_min))
+    site = util.trim(site_code) or None
+    if site and site not in SITES:
+        raise biz(ErrorCode.REPORT_BOX_SITE, site=util.cut(site, 40))
+    return files.xlsx_bytes("0832箱号登记", EXPORT_HEADERS, _export_rows(box_rule.rule(), pi, site, tz_offset_min))

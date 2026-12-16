@@ -28,10 +28,25 @@ def box_pi_create(body: BoxPiIn, cu: UserDep) -> dict:
     return box0832.create_pi(cu, body.pi_no)
 
 
-@router.get("/export", summary="导出 xlsx：pi_no 为一张 PI，不传为全部 PI；只含有效批次，按 PI、批次序号排列")
-def box_export(cu: UserDep, pi_no: str | None = None):
+@router.post(
+    "/demo",
+    summary="载入示例数据（需求 demo 的 3 张 PI / 19 批 / 774 箱）：逐批走正常生成逻辑；已存在的 PI 跳过不覆盖；"
+    "仅系统管理员、管理员",
+)
+def box_load_demo(cu: UserDep) -> dict:
+    return box0832.load_demo(cu)
+
+
+@router.get(
+    "/export",
+    summary="导出 xlsx：pi_no 为一张 PI，不传为全部 PI；site_code 为一个厂区，不传为全部厂区；"
+    "只含有效批次，按 PI、批次序号排列",
+)
+def box_export(cu: UserDep, pi_no: str | None = None, site_code: str | None = None):
     name = f"0832箱号登记_{pi_no.strip()}" if pi_no and pi_no.strip() else "0832箱号登记_全部订单"
-    return download(name, box0832.export(pi_no, register.tz_offset(cu)))
+    if site_code and site_code.strip():
+        name += f"_{site_code.strip()}"
+    return download(name, box0832.export(pi_no, register.tz_offset(cu), site_code))
 
 
 @router.get(
