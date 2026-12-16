@@ -355,6 +355,24 @@ export interface Box0832Pi {
   updated_by: string | null;
   updated_name: string | null;
   updated_at: string | null;
+  /** 有效批次的厂区分布（按厂区下拉的顺序；总览才带，2026-12-16） */
+  by_site?: Box0832SiteSum[];
+}
+
+/** 一张 PI 在一个厂区的有效批次合计 */
+export interface Box0832SiteSum {
+  site_code: string;
+  site_name: string;
+  qty: number;
+  batches: number;
+}
+
+/** 载入示例数据（需求 demo 的 3 张 PI）的结果：created 新建的 PI，skipped 已存在而跳过的 PI */
+export interface Box0832DemoResult {
+  created: string[];
+  skipped: string[];
+  batches: number;
+  boxes: number;
 }
 
 export interface Box0832Batch {
@@ -370,7 +388,7 @@ export interface Box0832Batch {
   start_label: string;
   end_label: string;
   range_label: string;
-  /** 本 PI 截至这一批的累计箱数（已作废的批次为 null） */
+  /** 累计箱号：本 PI 截至这一批的累计箱数（已作废的批次为 null） */
   cum: number | null;
   status: "valid" | "voided";
   created_by: string;
@@ -395,7 +413,7 @@ export interface Box0832Detail {
   pi: Box0832Pi;
   items: Box0832Batch[];
   voided: Box0832Batch[];
-  by_site: { site_code: string; site_name: string; qty: number; batches: number }[];
+  by_site: Box0832SiteSum[];
 }
 
 export interface Box0832GenResult {

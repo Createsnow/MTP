@@ -303,6 +303,7 @@ _PATH_ACTIONS = (
     (r"/api/report/box0832/[^/]+/close", REPORT_BOX_PI_CLOSE),
     (r"/api/report/box0832/[^/]+/reopen", REPORT_BOX_PI_REOPEN),
     (r"/api/report/box0832/[^/]+/delete", REPORT_BOX_PI_DELETE),
+    (r"/api/report/box0832/demo", REPORT_BOX_PI_CREATE),
     (r"/api/report/box0832", REPORT_BOX_PI_CREATE),
     (r"/api/mes/v1/batches/next", SN_PULL),
     (r"/api/mes/v1/receipts", SN_RECEIPT),

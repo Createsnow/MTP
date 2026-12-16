@@ -1,5 +1,5 @@
 import { http } from "./http";
-import type { Box0832Detail, Box0832GenResult, Box0832Overview, Box0832Pi } from "@/types/api";
+import type { Box0832DemoResult, Box0832Detail, Box0832GenResult, Box0832Overview, Box0832Pi } from "@/types/api";
 
 type Q = Record<string, unknown>;
 
@@ -226,6 +226,8 @@ export const api = {
   box0832Close: (pi: string) => post<Box0832Pi>(`/report/box0832/${enc(pi)}/close`),
   box0832Reopen: (pi: string) => post<Box0832Pi>(`/report/box0832/${enc(pi)}/reopen`),
   box0832DeletePi: (pi: string) => post(`/report/box0832/${enc(pi)}/delete`),
+  /** 载入示例数据（需求 demo 的 3 张 PI，已存在的跳过；仅系统管理员、管理员，2026-12-16） */
+  box0832LoadDemo: () => post<Box0832DemoResult>("/report/box0832/demo"),
   /** xlsx 直接作请求体（与 SN 导入相同） */
   registerImport: (file: Blob, file_name: string) =>
     http.post<any, any>("/report/register/import", file, {
@@ -251,8 +253,9 @@ export const urls = {
   auditExport: (params: Q) => withQuery(`${base}/audits/export`, params),
   snImportTemplate: () => `${base}/sn-import/template`,
   registerExport: (params: Q) => withQuery(`${base}/report/register/export`, params),
-  /** 0832箱号登记导出：pi_no 为一张 PI，不传为全部 PI（2026-12-15） */
-  box0832Export: (piNo?: string) => withQuery(`${base}/report/box0832/export`, { pi_no: piNo }),
+  /** 0832箱号登记导出：pi_no 为一张 PI，不传为全部 PI（2026-12-15）；site 为一个厂区，不传为全部厂区（2026-12-16） */
+  box0832Export: (piNo?: string, site?: string) =>
+    withQuery(`${base}/report/box0832/export`, { pi_no: piNo, site_code: site || undefined }),
   rankExport: (params: Q) => withQuery(`${base}/dashboard/rank/export`, params),
   /** 预演的重号明细（xlsx，只对发起人有效，2026-12-15） */
   genDupExport: (token: string) => withQuery(`${base}/generate/dups-export`, { token }),
