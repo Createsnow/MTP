@@ -318,3 +318,32 @@ def test_same_or_single_seq_start_generates_together(w, sql):
         w.generate(pi, bills=[b, a])
         assert sns(sql, a) == [f"{pre}0300", f"{pre}0301"], starts
         assert sns(sql, b) == [f"{pre}0302", f"{pre}0303"], starts
+
+
+def test_prefix_usage_pi_top_is_per_prefix(w, api, sql):
+    """规则库前缀详情「最大号」按 PI 在这个前缀下自己生成到的最大流水：同一 PI 的单据 A 用 X 出 1～3、单据 B 用 Y
+    从起始号 500 出 500～501 时，X 下本 PI 的最大号是 3（不是整张 PI 的 501）；双 SN 的第二前缀同样只算第二 SN。"""
+    org, pi, a = mk(w, ("M1", 3))
+    _, _, b = mk(w, ("M1", 2), pi=pi, org=org)
+    x, y = P(), P()
+    ok(w.select(pi, [(a, 1)], custom=C(x)))
+    w.generate(pi, bills=[a])
+    ok(w.select(pi, [(b, 1)], custom={**C(y), "seq_start": 500}))
+    w.generate(pi, bills=[b])
+
+    def top(prefix: str, p: str) -> int:
+        body = ok(api.get(f"/api/rules/prefixes/usage?prefix={prefix}", w.admin)).body
+        return next(r["top_seq"] for r in body["pis"] if r["pi_no"] == p)
+
+    assert (top(x, pi), top(y, pi)) == (3, 501)
+    # 删掉 X 的最后一个号：X 下最大号退回 2，Y 不变
+    ok(w.delete(pi, start_sn=f"{x}0003", reason="t"))
+    assert (top(x, pi), top(y, pi)) == (2, 501)
+    # 双 SN：第一前缀起始号 900，第二前缀从 1 起，第二前缀下只算第二 SN
+    org2, pi2, d = mk(w, ("M1", 2))
+    ok(api.post("/api/generate/dual", m(pi_no=pi2, dual=True), w.admin))
+    f1, f2 = P(), P()
+    ok(w.select(pi2, [(d, 1)], custom={**C(f1), "seq_start": 900}))
+    ok(api.post("/api/rules/line-select", m(pi_no=pi2, lines=[m(bill_no=d, seq=1)], custom=C(f2), slot=2), w.admin))
+    w.generate(pi2)
+    assert (top(f1, pi2), top(f2, pi2)) == (901, 2)
