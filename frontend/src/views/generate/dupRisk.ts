@@ -4,12 +4,17 @@ type T = (key: string, params?: Record<string, unknown>) => string;
 
 /** 后台 risks 的一条：prefix 本次前缀，other 与之互为开头的前缀，pis 用 other 的 PI（最多 5 个），pi_count 合计，
  *  generated other 上现在有号，range 可能重号的流水范围（短前缀的流水，给不出为 null）。
- *  kind = FORMAT（2026-12-16）：同一前缀下别的流水格式（other 即本前缀，fmt 为那种格式，generated 为那种格式生成过号）。 */
+ *  kind = FORMAT（2026-12-16）：同一前缀下别的流水格式（other 即本前缀，fmt 为那种格式，generated 为那种格式生成过号）；
+ *  变更（六）起 fmt 另带附件项次段（attach_diff 为与本次的不同）与 tail（流水格式、附件项次段都相同，只是流水之后的
+ *  米数 / 单位 / 后缀不同，开着上限自动突破时加位前后可能重号）。 */
 export interface DupRisk {
   prefix: string;
   other: string;
   kind?: "PREFIX" | "FORMAT";
-  fmt?: { base: number; seq_len: number; charset: string } | null;
+  fmt?: {
+    base: number; seq_len: number; charset: string;
+    with_attach?: boolean; attach_head?: string; attach_tail?: string; attach_diff?: boolean; tail?: boolean;
+  } | null;
   pis: string[];
   pi_count: number;
   generated: boolean;
@@ -44,13 +49,22 @@ export function capacityLine(c: Capacity | null | undefined, t: T): string {
   return c.grow && c.width ? t("dupSn.capGrow", p) : t("dupSn.capFull", p);
 }
 
+/** 风险里那种格式的文字：流水格式；附件项次段与本次不同时带上它；只是流水之后的部分不同时说明 */
+function riskFmtText(f: NonNullable<DupRisk["fmt"]>, t: T): string {
+  let out = fmtText(f, t);
+  if (f.attach_diff)
+    out += f.with_attach ? t("dupSn.fmtAttach", { head: f.attach_head ?? "", tail: f.attach_tail ?? "" }) : t("dupSn.fmtNoAttach");
+  if (f.tail) out += t("dupSn.fmtTail");
+  return out;
+}
+
 export function riskLines(risks: DupRisk[] | undefined | null, t: T): string[] {
   return (risks || []).map((r) => {
     const more = r.pi_count > r.pis.length ? t("dupSn.riskMore", { n: r.pi_count }) : "";
     if (r.kind === "FORMAT")
       return t("dupSn.riskFormat", {
         prefix: r.prefix,
-        format: r.fmt ? fmtText(r.fmt, t) : "",
+        format: r.fmt ? riskFmtText(r.fmt, t) : "",
         state: r.generated ? t("dupSn.riskFormatHas") : t("dupSn.riskFormatNone"),
         pis: r.pis.length ? t("dupSn.riskPis", { pis: r.pis.join("、") + more }) : "",
       });

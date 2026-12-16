@@ -1,7 +1,7 @@
 """同一前缀允许不同流水格式（2026-12-16）：
 - 同一前缀共用一个流水计数器（sn_prefix_counter），各 PI、各单据的号按自己规则的格式（进制、流水位数、字符表）写；
 - 流水格式按单据锁定：单据有号后只能继续用同一种（RULE_BILL_FORMAT_LOCKED），号全部删掉后可以换；
-  附件项次段仍按前缀锁定；
+  附件项次段 2026-12-16 变更（六）起同样按单据锁定（见 test_prefix_attach_free.py）；
 - 可能编出相同的号时（同位数换进制等）选规则提示重号风险（kind = FORMAT，不拦），生成时逐号查重、确认后跳过；
   号长固定且不同、前缀之后第一个字符拼不到一起、同字符表同后缀不带米数等编不出相同号时不提示、不查；
 - 登记记住格式（custom_json 的 fmt）：同一 PI 两张单据用同一前缀的两种格式时各按各的；
@@ -89,7 +89,13 @@ def test_cross_pi_decimal_and_hex_share_counter_dups_skipped(w, api, sql):
     r = ok(w.select(b, [(bb, 1)], custom=custom(pre, base=16)))
     risk = r["risks"]
     assert [(x["other"], x["kind"], x["generated"], x["pis"]) for x in risk] == [(pre, "FORMAT", True, [a])]
-    assert risk[0]["fmt"] == {"base": 10, "seq_len": 4, "charset": "0123456789"}
+    assert {k: risk[0]["fmt"][k] for k in ("base", "seq_len", "charset", "attach_diff", "tail")} == {
+        "base": 10,
+        "seq_len": 4,
+        "charset": "0123456789",
+        "attach_diff": False,
+        "tail": False,
+    }
     gen_skip(w, b, 3)
     assert sns(sql, b) == [f"{pre}000D", f"{pre}000E", f"{pre}000F", f"{pre}0013"]
     rid = sql.scalar("SELECT id FROM sn_rule WHERE prefix = %s", pre)
@@ -137,7 +143,17 @@ def test_bill_format_locked_other_bill_free(w, api, sql):
     assert r.code == "RULE_BILL_FORMAT_LOCKED", r.body
     assert r.body["params"]["bill_no"] == a
     ctx = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))
-    assert ctx["bill_formats"] == {a: {"prefix": pre, "base": 10, "seq_len": 4, "charset": "0123456789"}}
+    assert ctx["bill_formats"] == {
+        a: {
+            "prefix": pre,
+            "base": 10,
+            "seq_len": 4,
+            "charset": "0123456789",
+            "with_attach": False,
+            "attach_head": "",
+            "attach_tail": "",
+        }
+    }
     risk = ok(w.select(pi, [(b, 1)], custom=custom(pre, base=16)))["risks"]
     assert [(x["kind"], x["pis"]) for x in risk] == [("FORMAT", [pi])]
     w.generate(pi, bills=[b])
@@ -176,7 +192,8 @@ def test_registration_remembers_format(w, sql):
     assert sns(sql, pi, a) == [f"{pre}0001", f"{pre}0002", f"{pre}0005", f"{pre}0006"]
     assert sns(sql, pi, b) == [f"{pre}00003", f"{pre}00004"]
     pins = {r["bill_no"]: r["custom_json"] for r in sql.all("SELECT * FROM sn_bill_rule WHERE pi_no = %s", pi)}
-    assert pins[b] == '{"fmt": [16, 5, "0123456789ABCDEF"]}'
+    # 2026-12-16 变更（六）起另记附件项次段（带不带、前后连接符）
+    assert pins[b] == '{"fmt": [16, 5, "0123456789ABCDEF", false, "", ""]}'
 
 
 # ---------------------------------------------------------------- 容量、自动突破

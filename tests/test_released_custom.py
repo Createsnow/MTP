@@ -144,7 +144,8 @@ def test_not_released_when_other_pi_on_inc_head(w, sql):
     assert ok(w.select(p1, [(b1, 1)], custom=plain(h[:-1])))["risks"] == [], "多出的 Q 不是流水数字"
     # 2026-12-16 起同一前缀允许不同流水格式：位数不同也可以选（共用号段的流水计数器）
     ok(w.select(p1, [(b1, 1)], custom=inc(h, seq_len=6)))
-    assert w.select(p1, [(b1, 1)], custom=inc(h, **ATT)).code == "RULE_PREFIX_ATTACH_LOCKED"
+    # 2026-12-16 变更（六）起附件项次段也不按前缀锁定（按单据锁定；p1 的号已删光）
+    ok(w.select(p1, [(b1, 1)], custom=inc(h, **ATT)))
     assert w.select(p1, [(b1, 1)], custom=inc(h, end=99)).code == "RULE_INC_WIDTH", "识别码位数锁定"
     # 原规则照常能用
     ok(w.select(p1, [(b1, 1)], custom=inc(h)))

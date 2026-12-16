@@ -602,7 +602,7 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
         "pi_rule": rules.info(rules.pi_default(pi)),
         # 「选规则」的默认前缀：本 PI 已生成的号还在时为已用的前缀及其格式（见 rules.pi_prefix）
         "rule_prefix": rules.pi_prefix(pi),
-        # 本 PI 已占用的前缀 → 用过的格式（2026-12-16 起只作「选规则」的默认格式与附件项次段锁定；前缀已腾空、
+        # 本 PI 已占用的前缀 → 用过的格式（2026-12-16 起只作「选规则」的默认格式与附件项次连接符的默认值；前缀已腾空、
         # 只归本 PI 时不列出，见 rules.pi_prefix_locked）
         "prefix_locked": rules.pi_prefix_locked(pi),
         # 有号的单据 → 号上的前缀与流水格式（流水格式按单据锁定，见 rules.pi_bill_formats）

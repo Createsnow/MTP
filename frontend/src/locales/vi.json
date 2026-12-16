@@ -648,6 +648,9 @@
     "riskFormatNone": "định dạng đó chưa có số",
     "fmt": "hệ {base}, {len} chữ số",
     "fmtCharset": " (bảng ký tự {charset})",
+    "fmtAttach": ", ký tự nối \"{head}\" + hạng mục đính kèm + ký tự nối \"{tail}\"",
+    "fmtNoAttach": ", không có hạng mục đính kèm",
+    "fmtTail": ", mét / đơn vị / hậu tố sau số thứ tự khác (khi tự động mở rộng thêm chữ số có thể trùng số)",
     "capTitle": "Lưu ý dung lượng số thứ tự (không chặn)",
     "capGrow": "Số lớn nhất của tiền tố {prefix} ({last}) đã đạt giới hạn của {format} (các định dạng cùng tiền tố dùng chung bộ đếm); quy tắc này sẽ tiếp tục với {width} chữ số (tự động mở rộng)",
     "capFull": "Số lớn nhất của tiền tố {prefix} ({last}) đã đạt giới hạn của {format} (các định dạng cùng tiền tố dùng chung bộ đếm); định dạng này đã hết số (tiền tố chưa bật tự động mở rộng), tạo số sẽ thất bại",
@@ -858,6 +861,7 @@
       "attachTip": "Khi tạo, hạng mục đính kèm của từng dòng được ghi nguyên dạng (không bù 0: 1 là 1, 10 là 10; giống trên SN) giữa tiền tố và tuần tự; ký tự nối trước và sau mặc định là -, có thể để trống; bị khóa trong cùng tiền tố",
       "attachUsed": "ký tự nối \"{head}\" + hạng mục đính kèm + ký tự nối \"{tail}\"",
       "attachNone": "không có hạng mục đính kèm",
+      "billAttachLocked": "Chứng từ đã chọn {bill} đã có số với tiền tố {prefix} theo \"{used}\": không thể đổi việc có hạng mục đính kèm và ký tự nối (xóa hết số trước)",
       "col": {
         "NO": "STT",
         "PART": "Thành phần",

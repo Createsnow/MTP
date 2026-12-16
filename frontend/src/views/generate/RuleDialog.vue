@@ -298,15 +298,16 @@
                 </template>
                 <template v-else-if="p.kind === 'ATTACH'">
                   <!-- 附件项次：取物料行的附件项次原样（不补 0），前、后连接符默认 -，都可以不填；后连接符不填（或以数字、
-                       小数点开头）时提示可能重号（不拦）。前缀已归属本 PI 时按它锁定的连接符，置灰 -->
+                       小数点开头）时提示可能重号（不拦）。所选单据已按这个前缀出过号时按号上的连接符锁定，置灰
+                       （2026-12-16 变更（六）起按单据锁定，原来按前缀） -->
                   <span class="fi" :title="attachLockTitle">
                     {{ t("generate.rule.attachHead") }}
-                    <el-input v-model="p.head" :maxlength="SEP_MAX" size="small" class="w80 mono-in" :disabled="!!prefixFmt"
+                    <el-input v-model="p.head" :maxlength="SEP_MAX" size="small" class="w80 mono-in" :disabled="!!attachFmt"
                       :placeholder="t('common.optional')" />
                   </span>
                   <span class="fi" :title="attachLockTitle">
                     {{ t("generate.rule.attachTail") }}
-                    <el-input v-model="p.tail" :maxlength="SEP_MAX" size="small" class="w80 mono-in" :disabled="!!prefixFmt"
+                    <el-input v-model="p.tail" :maxlength="SEP_MAX" size="small" class="w80 mono-in" :disabled="!!attachFmt"
                       :placeholder="t('common.optional')" />
                   </span>
                   <span v-if="attachDup" class="fi seq-short">{{ t("generate.rule.attachNoSep") }}</span>
@@ -394,15 +395,17 @@ type Sample = { sn: string; segs: Seg[] | null };
 /** 分段：前缀（流水之前；带附件项次时为附件项次之前）/ 附件项次（附件项次及它与流水之间的固定字符，有附件项次时才有）/
  *  流水 / 后缀（流水之后，含米数、单位） */
 type SecKey = "PRE" | "ATT" | "SEQ" | "SUF";
-/** prefixLocked：本 PI 已占用的前缀 → 用过的格式（ctx.prefix_locked，见 rules.pi_prefix_locked）：默认格式、附件项次段锁定；
- *  billFormats：本 PI 有号的单据 → 号上的前缀与流水格式（ctx.bill_formats，2026-12-16 起进制、流水位数、字符表按单据锁定，
- *  所选单据有号时才置灰）；
+/** prefixLocked：本 PI 已占用的前缀 → 用过的格式（ctx.prefix_locked，见 rules.pi_prefix_locked）：默认格式与附件项次连接符的默认值；
+ *  billFormats：本 PI 有号的单据 → 号上的前缀、流水格式与附件项次段（ctx.bill_formats，2026-12-16 起进制、流水位数、字符表
+ *  与附件项次段按单据锁定，所选单据有号时才置灰）；
  *  nextSeq：本 PI 接续的下一个号（ctx.counter.next_seq），已用前缀时起始号的下限；
  *  piQuota：本 PI 全部物料行还可生成的数量之和（各行订单数量 − 本单已生成），按它定流水位数的默认值 */
 const props = defineProps<{
   modelValue: boolean; pi: string; lines: OrderLine[]; options: any[]; rulePrefix?: RulePrefix; nextSeq?: number; piQuota?: number;
   prefixLocked?: Record<string, CustomRule>;
-  billFormats?: Record<string, { prefix: string; base: number; seq_len: number; charset: string }>;
+  billFormats?: Record<string, {
+    prefix: string; base: number; seq_len: number; charset: string; with_attach?: boolean; attach_head?: string; attach_tail?: string;
+  }>;
   /** 2 = 第二 SN 的规则（双 SN 的 PI；规则、默认前缀、锁定前缀取 ctx.rule2）；不给为第一 SN */
   slot?: number;
   /** 本 PI 已有默认规则：显示「使用 PI 默认规则」（所选单据清掉单据规则） */
@@ -589,8 +592,9 @@ function applyTpl(k: keyof typeof TEMPLATES) {
 function addPart(kind: string) {
   if (addBlock.value[kind]) return;
   const p: Part = newPart(kind, today());
-  // 附件项次：连接符默认 -（前缀已归属本 PI、带附件项次时按它锁定的连接符）
-  if (kind === "ATTACH" && prefixFmt.value?.with_attach) Object.assign(p, { head: prefixFmt.value.attach_head ?? "", tail: prefixFmt.value.attach_tail ?? "" });
+  // 附件项次：连接符默认 -（所选单据已按这个前缀出号时按号上的连接符；否则本 PI 用过这个前缀、带附件项次时按它用过的）
+  const af = attachFmt.value?.with_attach ? attachFmt.value : prefixFmt.value;
+  if (kind === "ATTACH" && af?.with_attach) Object.assign(p, { head: af.attach_head ?? "", tail: af.attach_tail ?? "" });
   setParts(insertAt(parts.value, addIndex(parts.value, kind, target.value, partCtx.value), p));
 }
 /** 上移 / 下移第 i 个组件（d = -1 / 1）：越过流水即在前缀、后缀之间换段；放不下时按钮置灰 */
@@ -647,7 +651,7 @@ const filtered = computed(() => {
   if (!k) return props.options;
   return props.options.filter((o) => `${o.rule_code} ${o.rule_name} ${o.category_value}`.toLowerCase().includes(k));
 });
-/** 当前前缀用过的格式（已归属本 PI）：附件项次段按前缀锁定 */
+/** 当前前缀用过的格式（已归属本 PI）：只作附件项次连接符的默认值（2026-12-16 变更（六）起附件项次段按单据锁定，见 attachFmt） */
 const prefixFmt = computed(() => lockedOf(built.value.spec.prefix));
 /** 所选单据有号、号上的前缀正是当前前缀时锁定的流水格式（2026-12-16 按单据锁定：进制、流水位数、字符表置灰）；
  *  没有号的单据可以用同一前缀下别的流水格式（共用流水计数器，可能重号时提示） */
@@ -660,6 +664,9 @@ const lockedBill = computed(() => {
   return null;
 });
 const locked = computed(() => lockedBill.value);
+/** 附件项次段按单据锁定（2026-12-16 变更（六））：所选单据有号、号上的前缀正是当前前缀时，带不带附件项次、前后连接符
+ *  须与号上的相同（同一前缀下别的单据、别的 PI 可以不同，可能重号时提示风险、生成时逐号查重） */
+const attachFmt = computed(() => lockedBill.value);
 const lockTitle = computed(() => {
   const b = lockedBill.value;
   return b
@@ -670,16 +677,16 @@ const lockTitle = computed(() => {
 const attachDup = computed(() => attachWarn(built.value.spec));
 /** 自动突破开启、流水后紧跟的字符可能出现在流水里：加位前后可能重号（只提示，保存时再确认一次） */
 const growDup = computed(() => growWarn(built.value.spec, charsetOf(built.value.spec.base, built.value.spec.charset)));
-/** 前缀已归属本 PI 时附件项次段锁定（带不带、连接符与它相同）：不同时的提示，并且不能保存 */
-const attachLockTitle = computed(() => (prefixFmt.value ? attachLockError.value || undefined : undefined));
+/** 所选单据已按当前前缀出号时附件项次段锁定（带不带、连接符与号上的相同）：不同时的提示，并且不能保存 */
+const attachLockTitle = computed(() => (attachFmt.value ? attachLockError.value || undefined : undefined));
 const attachLockError = computed(() => {
-  const lk = prefixFmt.value;
+  const lk = attachFmt.value;
   if (!lk) return "";
   const s = built.value.spec;
   const w = !!s.with_attach, lw = !!lk.with_attach;
   if (w === lw && (!w || ((s.attach_head || "") === (lk.attach_head || "") && (s.attach_tail || "") === (lk.attach_tail || "")))) return "";
   const used = lw ? t("generate.rule.attachUsed", { head: lk.attach_head || "", tail: lk.attach_tail || "" }) : t("generate.rule.attachNone");
-  return translateApiError({ code: "RULE_PREFIX_ATTACH_LOCKED", params: { prefix: s.prefix, used } }, "");
+  return t("generate.rule.billAttachLocked", { bill: lk.bill, prefix: lk.prefix, used });
 });
 /** 本 PI 已用这个前缀（同格式沿用那一版、流水接续）：起始号下限为接续的下一个号，可改大往后跳。 */
 const prefixUsed = computed(() => !!props.rulePrefix?.custom && built.value.spec.prefix === props.rulePrefix.prefix);
@@ -817,10 +824,10 @@ watch(
     if ((p.charset ?? "") !== cs) p.charset = cs;
   },
 );
-/** 前缀改成已归属本 PI 的前缀：附件项次的连接符按前缀锁定（组成里有附件项次组件时改为锁定的连接符；带不带不自动改，
+/** 所选单据已按当前前缀出号：附件项次的连接符按单据锁定（组成里有附件项次组件时改为号上的连接符；带不带不自动改，
  *  不一致时提示） */
 watch(
-  () => [prefixFmt.value, parts.value.find((x) => x.kind === "ATTACH")?.id] as const,
+  () => [attachFmt.value, parts.value.find((x) => x.kind === "ATTACH")?.id] as const,
   ([lk]) => {
     const a = parts.value.find((x) => x.kind === "ATTACH");
     if (a && lk?.with_attach) {

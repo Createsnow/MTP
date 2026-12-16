@@ -2,7 +2,8 @@
 
 附件项次取每个物料行的附件项次（与号上的 attach_no 相同），前缀不变（一张 PI 一个前缀，流水按前缀接号），号仍由
 「前缀 + 流水」唯一确定；前后连接符默认 -、都可以不填（后连接符不填时页面提示可能重号，撞上时整次生成回滚）；
-同一前缀下带不带附件项次、前后连接符锁定。不带附件项次的规则、MES 报文字段都与原来相同。"""
+同一前缀下带不带附件项次、前后连接符 2026-12-16 变更（六）起不再锁定（按单据锁定）。不带附件项次的规则、MES 报文字段
+都与原来相同。"""
 
 from __future__ import annotations
 
@@ -70,26 +71,27 @@ def test_connectors_optional(w, api, sql):
     assert sns(sql, p2) == [(f"{q}3_0001", "3")]
 
 
-def test_attach_format_locked_under_prefix(w, api, sql):
-    """同一前缀下带不带附件项次、前后连接符锁定：别的 PI 共用这个前缀时不带附件项次或连接符不同都不能用（须换新前缀），
-    相同格式可以共用、流水接在共同的最大号之后。"""
+def test_attach_segment_free_under_prefix(w, api, sql):
+    """2026-12-16 变更（六）起同一前缀下带不带附件项次、前后连接符不再锁定（原 RULE_PREFIX_ATTACH_LOCKED）：别的 PI
+    共用这个前缀时可以不带附件项次或换连接符，流水接在共同的最大号之后；可能编出相同号的提示重号风险（FORMAT）。
+    相同格式照常共用。按单据锁定见 test_prefix_attach_free.py。"""
     org = w.org(uid("O")[:10])
     _, pi, bill = mk(w, ("M1", 2, "100", "1"), org=org)
     p = P()
     ok(w.select(pi, [(bill, 1)], custom=custom(p)))
     w.generate(pi)
     _, p2, b2 = mk(w, ("M1", 1, "100", "1"), org=org)
-    used = "前连接符「-」+ 附件项次 + 后连接符「-」"
-    for bad in (m(prefix=p, base=10, seq_len=4, with_length=False), custom(p, head=""), custom(p, tail="_")):
-        r = w.select(p2, [(b2, 1)], custom=bad)
-        assert r.code == "RULE_PREFIX_ATTACH_LOCKED", str(bad)
-        assert r.body["params"]["used"] == used
-    # 流水部分不同（2026-12-16 起同一前缀允许不同流水格式）：附件项次段相同就可以，带附件项次时号长不固定，提示重号风险
+    # 不带附件项次（紧跟前缀的是数字流水，对方是 -）、后连接符换成 _（项次之后紧跟的字符不同）：编不出相同的号，不提示
+    assert ok(w.select(p2, [(b2, 1)], custom=m(prefix=p, base=10, seq_len=4, with_length=False)))["risks"] == []
+    assert ok(w.select(p2, [(b2, 1)], custom=custom(p, tail="_")))["risks"] == []
+    # 前连接符不填：紧跟前缀的是项次数字，与 - 拼不到一起，也不提示
+    assert ok(w.select(p2, [(b2, 1)], custom=custom(p, head="")))["risks"] == []
+    # 流水部分不同（2026-12-16 变更（五））：带附件项次时号长不固定，提示重号风险
     risk = ok(w.select(p2, [(b2, 1)], custom=custom(p) | m(seq_len=5)))["risks"]
     assert [x["kind"] for x in risk] == ["FORMAT"]
-    ok(w.select(p2, [(b2, 1)], custom=custom(p)))
+    ok(w.select(p2, [(b2, 1)], custom=custom(p, tail="_")))
     w.generate(p2)
-    assert sns(sql, p2) == [(f"{p}-1-0003", "1")]
+    assert sns(sql, p2) == [(f"{p}-1_0003", "1")]
 
 
 def test_query_delete_and_unit_with_attach(w, api, sql):

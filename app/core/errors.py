@@ -129,7 +129,8 @@ class ErrorCode(Enum):
     )
     RULE_PREFIX_ATTACH_LOCKED = (
         409,
-        "前缀 {prefix} 已按「{used}」使用；同一前缀下带不带附件项次、附件项次的前后连接符不能改，须换新前缀",
+        "前缀 {prefix} 已按「{used}」使用，且带历史水位（水位以下的号查不到）；"
+        "附件项次段不能改成可能编出相同号的写法，须换新前缀",
     )
     RULE_ATTACH_SEP_INVALID = (400, "附件项次的前、后连接符各不超过 16 个字符")
     RULE_PREFIX_OVERLAP = (409, "前缀 {prefix} 与 PI {pi} 的前缀 {other} 一个是另一个的开头，可能编出相同的号，请更换")
@@ -149,7 +150,7 @@ class ErrorCode(Enum):
     )
     RULE_BILL_FORMAT_LOCKED = (
         409,
-        "单据 {bill_no} 已按前缀 {prefix}、{format} 生成过号，不能改用 {new}（号全部删掉后才能换流水格式）",
+        "单据 {bill_no} 已按前缀 {prefix}、{format} 生成过号，不能改用 {new}（号全部删掉后才能换流水格式或附件项次段）",
     )
     RULE_PI_DEFAULT_NONE = (400, "PI {pi} 还没有默认规则，请选规则")
     RULE_PREFIX_GROW_LOCKED = (409, "前缀 {prefix} 的流水已超出规则位数（已自动突破），不能关闭流水上限自动突破")

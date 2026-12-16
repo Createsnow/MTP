@@ -648,6 +648,9 @@
     "riskFormatNone": "that format has no SNs yet",
     "fmt": "base {base}, {len} digits",
     "fmtCharset": " (charset {charset})",
+    "fmtAttach": ", connector \"{head}\" + attachment item + connector \"{tail}\"",
+    "fmtNoAttach": ", no attachment item",
+    "fmtTail": ", with a different meter / unit / suffix after the serial (SNs may collide when the serial gains a digit under auto-extend)",
     "capTitle": "Serial capacity notice (not blocked)",
     "capGrow": "The largest serial of prefix {prefix} ({last}) has reached the limit of {format} (all formats under one prefix share the serial counter); this rule will continue with {width} digits (auto-extend)",
     "capFull": "The largest serial of prefix {prefix} ({last}) has reached the limit of {format} (all formats under one prefix share the serial counter); this format is used up (auto-extend is off for the prefix) and generation will fail",
@@ -858,6 +861,7 @@
       "attachTip": "At generation each line's attachment item is written as is (no zero-padding: 1 stays 1, 10 stays 10; the same as on its SNs) between the prefix and the serial; the connectors before and after default to - and may be left empty; they are locked under the same prefix",
       "attachUsed": "connector \"{head}\" + attachment item + connector \"{tail}\"",
       "attachNone": "no attachment item",
+      "billAttachLocked": "Selected bill {bill} already has SNs with prefix {prefix} as \"{used}\": whether it has an attachment item and its connectors cannot change (delete all its SNs first)",
       "col": {
         "NO": "No.",
         "PART": "Part",

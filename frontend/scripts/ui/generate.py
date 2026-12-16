@@ -106,6 +106,7 @@ M = {
 "generate.rule.attachTip": ("生成时取每个物料行的附件项次原样写入（不补 0：1 就是 1，10 就是 10，与号上的附件项次相同），放在前缀与流水之间，前后连接符默认 -、可以不填；同一前缀下连接符锁定", "At generation each line's attachment item is written as is (no zero-padding: 1 stays 1, 10 stays 10; the same as on its SNs) between the prefix and the serial; the connectors before and after default to - and may be left empty; they are locked under the same prefix", "Khi tạo, hạng mục đính kèm của từng dòng được ghi nguyên dạng (không bù 0: 1 là 1, 10 là 10; giống trên SN) giữa tiền tố và tuần tự; ký tự nối trước và sau mặc định là -, có thể để trống; bị khóa trong cùng tiền tố"),
 "generate.rule.attachUsed": ("前连接符「{head}」+ 附件项次 + 后连接符「{tail}」", "connector \"{head}\" + attachment item + connector \"{tail}\"", "ký tự nối \"{head}\" + hạng mục đính kèm + ký tự nối \"{tail}\""),
 "generate.rule.attachNone": ("不带附件项次", "no attachment item", "không có hạng mục đính kèm"),
+"generate.rule.billAttachLocked": ("所选单据 {bill} 已按前缀 {prefix}、「{used}」生成过号：带不带附件项次、前后连接符不能改（号全部删掉后才能换）", "Selected bill {bill} already has SNs with prefix {prefix} as \"{used}\": whether it has an attachment item and its connectors cannot change (delete all its SNs first)", "Chứng từ đã chọn {bill} đã có số với tiền tố {prefix} theo \"{used}\": không thể đổi việc có hạng mục đính kèm và ký tự nối (xóa hết số trước)"),
 "generate.rule.col.NO": ("顺序", "No.", "STT"),
 "generate.rule.col.PART": ("组件", "Part", "Thành phần"),
 "generate.rule.col.SET": ("设置", "Settings", "Thiết lập"),

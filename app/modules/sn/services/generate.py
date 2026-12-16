@@ -977,7 +977,7 @@ def load_lines_of(groups: dict[str, list[tuple[str, int]]]) -> dict[str, list[Li
         eff2: dict[str, dict | None] = {}
         used = rules.bills_used_prefixes(pbills)
         used2: dict[str, str] = {}
-        # 有号的单据的流水格式（单据流水格式锁定）：只在同一前缀下有几种流水格式时才会不同，按单据取一枚号即可
+        # 有号的单据的流水格式与附件项次段（按单据锁定）：只在同一前缀下有几种时才会不同，按单据取一枚号即可
         fmts = rules.bills_used_formats(sorted(used))
         fmts2: dict = {}
         if dual:
@@ -1113,7 +1113,7 @@ def _rule_issue(
 ) -> str | None:
     """规则这一项的生成条件：NO_RULE 没选规则 / RULE_PREFIX 前缀不能用 / RULE_PI_PREFIX 与登记的前缀不同 /
     RULE_BILL_LOCKED 单据已用别的前缀或别的流水格式出号（如单据在金蝶改了 PI 后沿用的新 PI 默认规则是别的前缀，
-    或同一前缀的别的流水格式，2026-12-16），须选与它相同的规则。"""
+    或同一前缀的别的流水格式、附件项次段，2026-12-16 变更（五）、（六）），须选与它相同的规则。"""
     if res is None:
         return "NO_RULE"
     if not res.ready:
@@ -1132,7 +1132,7 @@ def _rule_issue(
     if locked_fmt is not None:
         mk = ("fmt", res.version.get("id"), res.spec())
         if mk not in taken:
-            taken[mk] = rules.version_serial(res.version)
+            taken[mk] = rules.version_lock(res.version)
         if taken[mk] != tuple(locked_fmt):
             return "RULE_BILL_LOCKED"
     return None
@@ -2452,7 +2452,7 @@ def _resolved_of(pi: str, x: dict) -> rules.Resolved:
     fmt = None
     if kind != rules.KIND_INC and x["version_id"] is not None:
         v = db.one("SELECT * FROM sn_rule_version WHERE id = %s", x["version_id"])
-        fmt = None if v is None else rules.version_serial(v)
+        fmt = None if v is None else rules.version_lock(v)
     res = rules.resolve(rule, pi, rules.SRC_LINE, kind, fmt)
     if res.version is None or res.version["id"] != x["version_id"]:
         raise biz(ErrorCode.GEN_PREVIEW_CHANGED)

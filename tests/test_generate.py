@@ -432,7 +432,9 @@ def test_custom_rule_shared_by_lines_generated_separately(w, sql):
     w.generate(pi, lines=[(bill, 1)])
     rid = _pi_rule_id(sql, pi)
     row = sql.one("SELECT rule_id, custom_json FROM sn_pi_rule WHERE pi_no = %s", pi)
-    assert (row["rule_id"], row["custom_json"]) == (rid, '{"fmt": [10, 6, "0123456789"]}'), "登记记住流水格式"
+    assert (row["rule_id"], row["custom_json"]) == (rid, '{"fmt": [10, 6, "0123456789", false, "", ""]}'), (
+        "登记记住流水格式"
+    )
     w.generate(pi, lines=[(bill, 2)])
     assert _pi_rule_count(sql, pi) == 1
     sns = [r["sn"] for r in sql.all("SELECT sn FROM sn_item WHERE pi_no = %s ORDER BY seq_dec", pi)]
@@ -605,7 +607,11 @@ def test_custom_rule_seq_start(w, api, sql):
     assert _pi_rule_count(sql, pi) == 1
     rid = _pi_rule_id(sql, pi)
     row = sql.one("SELECT rule_id, custom_json, seq_start FROM sn_pi_rule WHERE pi_no = %s", pi)
-    assert (row["rule_id"], row["custom_json"], row["seq_start"]) == (rid, '{"fmt": [10, 4, "0123456789"]}', None)
+    assert (row["rule_id"], row["custom_json"], row["seq_start"]) == (
+        rid,
+        '{"fmt": [10, 4, "0123456789", false, "", ""]}',
+        None,
+    )
     g = ok(api.get(f"/api/generate/gaps?pi={pi}", w.admin))
     assert (g["next_seq"], g["total"], g["segments"][0]["start_seq"], g["segments"][0]["end_seq"]) == (106, 100, 1, 100)
 
