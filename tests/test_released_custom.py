@@ -142,7 +142,8 @@ def test_not_released_when_other_pi_on_inc_head(w, sql):
     w.generate(p2)
     assert f"{h}1" in [x["other"] for x in ok(w.select(p1, [(b1, 1)], custom=plain(h)))["risks"]]
     assert ok(w.select(p1, [(b1, 1)], custom=plain(h[:-1])))["risks"] == [], "多出的 Q 不是流水数字"
-    assert w.select(p1, [(b1, 1)], custom=inc(h, seq_len=6)).code == "RULE_PREFIX_FORMAT_LOCKED"
+    # 2026-12-16 起同一前缀允许不同流水格式：位数不同也可以选（共用号段的流水计数器）
+    ok(w.select(p1, [(b1, 1)], custom=inc(h, seq_len=6)))
     assert w.select(p1, [(b1, 1)], custom=inc(h, **ATT)).code == "RULE_PREFIX_ATTACH_LOCKED"
     assert w.select(p1, [(b1, 1)], custom=inc(h, end=99)).code == "RULE_INC_WIDTH", "识别码位数锁定"
     # 原规则照常能用

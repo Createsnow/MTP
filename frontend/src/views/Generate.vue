@@ -310,9 +310,9 @@
     </el-drawer>
 
     <!-- 默认值按所选单据（selRule：单据规则相同时为它，有锁定的单据时为锁定的，否则为 PI 默认规则） -->
-    <RuleDialog v-if="ctx" v-model="ruleDlg.open" :pi="ctx.pi_no" :lines="ruleDlg.lines" :options="ctx.rule_options" :rule-prefix="selRule(1).rulePrefix" :prefix-locked="ctx.prefix_locked" :next-seq="selRule(1).nextSeq" :pi-quota="piQuota" :has-default="!!ctx.pi_rule" @saved="reloadCtx" />
+    <RuleDialog v-if="ctx" v-model="ruleDlg.open" :pi="ctx.pi_no" :lines="ruleDlg.lines" :options="ctx.rule_options" :rule-prefix="selRule(1).rulePrefix" :prefix-locked="ctx.prefix_locked" :bill-formats="ctx.bill_formats" :next-seq="selRule(1).nextSeq" :pi-quota="piQuota" :has-default="!!ctx.pi_rule" @saved="reloadCtx" />
     <!-- 双 SN：第二 SN 的规则（同一个对话框，规则选项、默认前缀、锁定前缀取 ctx.rule2） -->
-    <RuleDialog v-if="ctx?.rule2" v-model="ruleDlg.open2" :slot="2" :pi="ctx.pi_no" :lines="ruleDlg.lines" :options="ctx.rule2.rule_options" :rule-prefix="selRule(2).rulePrefix" :prefix-locked="ctx.rule2.prefix_locked" :next-seq="selRule(2).nextSeq" :pi-quota="piQuota" :has-default="!!ctx.rule2.rule" @saved="reloadCtx" />
+    <RuleDialog v-if="ctx?.rule2" v-model="ruleDlg.open2" :slot="2" :pi="ctx.pi_no" :lines="ruleDlg.lines" :options="ctx.rule2.rule_options" :rule-prefix="selRule(2).rulePrefix" :prefix-locked="ctx.rule2.prefix_locked" :bill-formats="ctx.rule2.bill_formats" :next-seq="selRule(2).nextSeq" :pi-quota="piQuota" :has-default="!!ctx.rule2.rule" @saved="reloadCtx" />
 
     <GenConfirmDialog v-model="genDlg" :preview="gen.preview" :unlock-limit="unlockLimit"
       :loading="busy === 'run'" @confirm="runGen" />

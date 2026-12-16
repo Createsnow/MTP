@@ -432,26 +432,28 @@ def test_custom_rule_shared_by_lines_generated_separately(w, sql):
     w.generate(pi, lines=[(bill, 1)])
     rid = _pi_rule_id(sql, pi)
     row = sql.one("SELECT rule_id, custom_json FROM sn_pi_rule WHERE pi_no = %s", pi)
-    assert (row["rule_id"], row["custom_json"]) == (rid, None)
+    assert (row["rule_id"], row["custom_json"]) == (rid, '{"fmt": [10, 6, "0123456789"]}'), "登记记住流水格式"
     w.generate(pi, lines=[(bill, 2)])
     assert _pi_rule_count(sql, pi) == 1
     sns = [r["sn"] for r in sql.all("SELECT sn FROM sn_item WHERE pi_no = %s ORDER BY seq_dec", pi)]
     assert sns == [f"{p}{i:06d}" for i in range(1, 6)]
 
 
-def test_custom_prefix_taken_after_select_flagged_in_preview(w):
-    """两张 PI 选了同一前缀、不同位数的自定义规则：一张先生成后，另一张预演即标「规则须换前缀」，不等生成时才失败
-    （同格式时可共用前缀，见 test_shared_prefix_*）。"""
+def test_custom_prefix_taken_after_select_flagged_in_preview(w, sql):
+    """两张 PI 选了同一前缀、不同位数的自定义规则（2026-12-16 起同一前缀允许不同流水格式）：一张先生成后，
+    另一张照样可生成，共用前缀计数器接着编号、按自己的位数写号。"""
     _, pa, ba = mk(w, ("M1", 2))
     _, pb, bb = mk(w, ("M1", 2))
-    c = m(prefix=P(), base=10, seq_len=6, with_length=False)
+    p0 = P()
+    c = m(prefix=p0, base=10, seq_len=6, with_length=False)
     ok(w.select(pa, [(ba, 1)], custom=c))
     ok(w.select(pb, [(bb, 1)], custom={**c, "seq_len": 5}))
     w.generate(pa)
     p = ok(w.preview(pb))
-    assert p["generatable"] is False and p["issues"][0]["issues"] == ["RULE_PREFIX"]
-    ok(w.select(pb, [(bb, 1)], custom={**c, "prefix": P()}))
+    assert p["generatable"] is True
     w.generate(pb)
+    sns = [r["sn"] for r in sql.all("SELECT sn FROM sn_item WHERE seq_prefix = %s ORDER BY seq_dec", p0)]
+    assert sns == [f"{p0}000001", f"{p0}000002", f"{p0}00003", f"{p0}00004"]
 
 
 def test_pi_bills_share_first_bill_prefix(w, api, sql):
@@ -469,8 +471,9 @@ def test_pi_bills_share_first_bill_prefix(w, api, sql):
     w.generate(pi, lines=[(first, 1)])
     ctx = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))
     assert ctx["rule_prefix"]["prefix"] == prefix and ctx["rule_prefix"]["custom"]["seq_len"] == 4
-    # 同一 PI 换流水位数：同一前缀下进制、位数、字符表锁定
-    assert w.select(pi, [(second, 1)], custom={**c, "seq_len": 5}).code == "RULE_PREFIX_FORMAT_LOCKED"
+    # 已出号的单据换流水位数：按单据锁定格式（2026-12-16）；没出号的单据可以换
+    assert w.select(pi, [(first, 1)], custom={**c, "seq_len": 5}).code == "RULE_BILL_FORMAT_LOCKED"
+    ok(w.select(pi, [(second, 1)], custom={**c, "seq_len": 5}))
     ok(w.select(pi, [(second, 1)], custom=ctx["rule_prefix"]["custom"]))
     rid = _pi_rule_id(sql, pi)
     assert sql.scalar("SELECT rule_id FROM sn_pi_rule WHERE pi_no = %s", pi) == rid
@@ -478,9 +481,9 @@ def test_pi_bills_share_first_bill_prefix(w, api, sql):
     assert _pi_rule_count(sql, pi) == 1
     sns = [r["sn"] for r in sql.all("SELECT sn FROM sn_item WHERE pi_no = %s ORDER BY seq_dec", pi)]
     assert sns == [f"{prefix}{i:04d}" for i in range(1, 6)]
-    # 别的 PI 用这个前缀：同格式可共用，换位数报格式锁定
+    # 别的 PI 用这个前缀：同格式、换位数都可以共用（共用计数器）
     _, other, ob = mk(w, ("M1", 1))
-    assert w.select(other, [(ob, 1)], custom={**c, "seq_len": 5}).code == "RULE_PREFIX_FORMAT_LOCKED"
+    ok(w.select(other, [(ob, 1)], custom={**c, "seq_len": 5}))
     ok(w.select(other, [(ob, 1)], custom=c))
 
 
@@ -568,8 +571,8 @@ def test_pi_prefix_kept_until_all_sns_deleted(w, api):
 
 
 def test_custom_prefix_taken_before_run_reports_conflict(w, api):
-    """确认生成时再查前缀能否用：预演后前缀被别的 PI 按别的位数先用，生成报格式锁定（页面弹窗），不只是「预演已改变」；
-    同格式时共用前缀，确认时自动顺延到别的 PI 之后（shifted）。"""
+    """确认生成时再查前缀：预演后前缀被别的 PI 先用，确认时自动顺延到别的 PI 之后（shifted）；
+    2026-12-16 起不同位数也共用前缀计数器，按自己的位数写号。"""
     _, pa, ba = mk(w, ("M1", 2))
     _, pb, bb = mk(w, ("M1", 2))
     _, pc, bc = mk(w, ("M1", 2))
@@ -580,10 +583,10 @@ def test_custom_prefix_taken_before_run_reports_conflict(w, api):
     token = ok(w.preview(pb))["token"]
     token_c = ok(w.preview(pc))["token"]
     w.generate(pa)
-    r = api.post("/api/generate/run", m(token=token), w.admin)
-    assert r.code == "RULE_PREFIX_FORMAT_LOCKED"
-    j = ok(api.post("/api/generate/run", m(token=token_c), w.admin))
+    j = ok(api.post("/api/generate/run", m(token=token), w.admin))
     assert (j["status"], j["shifted"], j["start_seq_dec"], j["end_seq_dec"]) == ("SUCCESS", True, 3, 4)
+    j = ok(api.post("/api/generate/run", m(token=token_c), w.admin))
+    assert (j["status"], j["shifted"], j["start_seq_dec"], j["end_seq_dec"]) == ("SUCCESS", True, 5, 6)
 
 
 def test_custom_rule_seq_start(w, api, sql):
@@ -602,7 +605,7 @@ def test_custom_rule_seq_start(w, api, sql):
     assert _pi_rule_count(sql, pi) == 1
     rid = _pi_rule_id(sql, pi)
     row = sql.one("SELECT rule_id, custom_json, seq_start FROM sn_pi_rule WHERE pi_no = %s", pi)
-    assert (row["rule_id"], row["custom_json"], row["seq_start"]) == (rid, None, None)
+    assert (row["rule_id"], row["custom_json"], row["seq_start"]) == (rid, '{"fmt": [10, 4, "0123456789"]}', None)
     g = ok(api.get(f"/api/generate/gaps?pi={pi}", w.admin))
     assert (g["next_seq"], g["total"], g["segments"][0]["start_seq"], g["segments"][0]["end_seq"]) == (106, 100, 1, 100)
 

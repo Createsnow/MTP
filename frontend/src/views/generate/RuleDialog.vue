@@ -104,6 +104,10 @@
         <el-alert v-if="risks.length" type="warning" :closable="false" show-icon class="mt" :title="t('dupSn.riskTitle')">
           <div v-for="(x, i) in risks" :key="i">{{ x }}</div>
         </el-alert>
+        <!-- 流水容量（2026-12-16）：同一前缀各格式共用计数器，前缀最大号已到本格式上限时提示（不拦） -->
+        <el-alert v-if="capacity" type="warning" :closable="false" show-icon class="mt" :title="t('dupSn.capTitle')">
+          <div>{{ capacity }}</div>
+        </el-alert>
       </div>
 
       <div class="cols">
@@ -297,12 +301,12 @@
                        小数点开头）时提示可能重号（不拦）。前缀已归属本 PI 时按它锁定的连接符，置灰 -->
                   <span class="fi" :title="attachLockTitle">
                     {{ t("generate.rule.attachHead") }}
-                    <el-input v-model="p.head" :maxlength="SEP_MAX" size="small" class="w80 mono-in" :disabled="!!locked"
+                    <el-input v-model="p.head" :maxlength="SEP_MAX" size="small" class="w80 mono-in" :disabled="!!prefixFmt"
                       :placeholder="t('common.optional')" />
                   </span>
                   <span class="fi" :title="attachLockTitle">
                     {{ t("generate.rule.attachTail") }}
-                    <el-input v-model="p.tail" :maxlength="SEP_MAX" size="small" class="w80 mono-in" :disabled="!!locked"
+                    <el-input v-model="p.tail" :maxlength="SEP_MAX" size="small" class="w80 mono-in" :disabled="!!prefixFmt"
                       :placeholder="t('common.optional')" />
                   </span>
                   <span v-if="attachDup" class="fi seq-short">{{ t("generate.rule.attachNoSep") }}</span>
@@ -353,7 +357,7 @@ import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Bottom, Delete, Lock, QuestionFilled, Top } from "@element-plus/icons-vue";
 import { api } from "@/api";
-import { riskLines } from "./dupRisk";
+import { capacityLine, fmtText, riskLines } from "./dupRisk";
 import { ApiError } from "@/api/http";
 import { BASES } from "@/constants";
 import { useTime } from "@/composables/useTime";
@@ -390,12 +394,15 @@ type Sample = { sn: string; segs: Seg[] | null };
 /** 分段：前缀（流水之前；带附件项次时为附件项次之前）/ 附件项次（附件项次及它与流水之间的固定字符，有附件项次时才有）/
  *  流水 / 后缀（流水之后，含米数、单位） */
 type SecKey = "PRE" | "ATT" | "SEQ" | "SUF";
-/** prefixLocked：本 PI 已占用的前缀 → 锁定的格式（ctx.prefix_locked，见 rules.pi_prefix_locked；号全部删掉后仍锁定）；
+/** prefixLocked：本 PI 已占用的前缀 → 用过的格式（ctx.prefix_locked，见 rules.pi_prefix_locked）：默认格式、附件项次段锁定；
+ *  billFormats：本 PI 有号的单据 → 号上的前缀与流水格式（ctx.bill_formats，2026-12-16 起进制、流水位数、字符表按单据锁定，
+ *  所选单据有号时才置灰）；
  *  nextSeq：本 PI 接续的下一个号（ctx.counter.next_seq），已用前缀时起始号的下限；
  *  piQuota：本 PI 全部物料行还可生成的数量之和（各行订单数量 − 本单已生成），按它定流水位数的默认值 */
 const props = defineProps<{
   modelValue: boolean; pi: string; lines: OrderLine[]; options: any[]; rulePrefix?: RulePrefix; nextSeq?: number; piQuota?: number;
   prefixLocked?: Record<string, CustomRule>;
+  billFormats?: Record<string, { prefix: string; base: number; seq_len: number; charset: string }>;
   /** 2 = 第二 SN 的规则（双 SN 的 PI；规则、默认前缀、锁定前缀取 ctx.rule2）；不给为第一 SN */
   slot?: number;
   /** 本 PI 已有默认规则：显示「使用 PI 默认规则」（所选单据清掉单据规则） */
@@ -476,6 +483,8 @@ const busy = ref("");
 const incPreview = ref<IncPreview | null>(null);
 /** 重号风险（2026-12-15）：与别的普通前缀互为开头、可能编出相同号时的提示文字（不拦，生成时逐号查重） */
 const risks = ref<string[]>([]);
+/** 流水容量提示（2026-12-16 同一前缀下各格式共用计数器：前缀最大号已到本格式的上限；不拦） */
+const capacity = ref("");
 /** 识别码取不到值的原因（已用完须改前缀、前缀已锁定别的客户等），按当前语言 */
 const incErrorText = (e: IncPreview["error"]) => (e ? translateApiError({ code: e.code, params: e.params ?? {} }, e.message) : "");
 
@@ -581,7 +590,7 @@ function addPart(kind: string) {
   if (addBlock.value[kind]) return;
   const p: Part = newPart(kind, today());
   // 附件项次：连接符默认 -（前缀已归属本 PI、带附件项次时按它锁定的连接符）
-  if (kind === "ATTACH" && locked.value?.with_attach) Object.assign(p, { head: locked.value.attach_head ?? "", tail: locked.value.attach_tail ?? "" });
+  if (kind === "ATTACH" && prefixFmt.value?.with_attach) Object.assign(p, { head: prefixFmt.value.attach_head ?? "", tail: prefixFmt.value.attach_tail ?? "" });
   setParts(insertAt(parts.value, addIndex(parts.value, kind, target.value, partCtx.value), p));
 }
 /** 上移 / 下移第 i 个组件（d = -1 / 1）：越过流水即在前缀、后缀之间换段；放不下时按钮置灰 */
@@ -638,30 +647,33 @@ const filtered = computed(() => {
   if (!k) return props.options;
   return props.options.filter((o) => `${o.rule_code} ${o.rule_name} ${o.category_value}`.toLowerCase().includes(k));
 });
-/** 当前前缀锁定的格式（已归属本 PI）；置灰进制、流水位数时的悬停说明 */
-const locked = computed(() => lockedOf(built.value.spec.prefix));
-const lockTitle = computed(() =>
-  locked.value
-    ? translateApiError(
-      {
-        code: "RULE_PREFIX_FORMAT_LOCKED",
-        params: {
-          prefix: built.value.spec.prefix, base: locked.value.base, seq_len: locked.value.seq_len,
-          charset: charsetOf(locked.value.base, locked.value.charset),
-        },
-      },
-      "",
-    )
-    : undefined,
-);
+/** 当前前缀用过的格式（已归属本 PI）：附件项次段按前缀锁定 */
+const prefixFmt = computed(() => lockedOf(built.value.spec.prefix));
+/** 所选单据有号、号上的前缀正是当前前缀时锁定的流水格式（2026-12-16 按单据锁定：进制、流水位数、字符表置灰）；
+ *  没有号的单据可以用同一前缀下别的流水格式（共用流水计数器，可能重号时提示） */
+const lockedBill = computed(() => {
+  const prefix = built.value.spec.prefix;
+  for (const l of props.lines) {
+    const f = props.billFormats?.[l.bill_no];
+    if (f && f.prefix === prefix) return { bill: l.bill_no, ...f };
+  }
+  return null;
+});
+const locked = computed(() => lockedBill.value);
+const lockTitle = computed(() => {
+  const b = lockedBill.value;
+  return b
+    ? t("generate.rule.billFmtLocked", { bill: b.bill, prefix: b.prefix, format: fmtText(b, t) })
+    : undefined;
+});
 /** 后连接符不填（或以数字、小数点开头）：项次与流水分不开，可能重号（只提示，保存时再确认一次） */
 const attachDup = computed(() => attachWarn(built.value.spec));
 /** 自动突破开启、流水后紧跟的字符可能出现在流水里：加位前后可能重号（只提示，保存时再确认一次） */
 const growDup = computed(() => growWarn(built.value.spec, charsetOf(built.value.spec.base, built.value.spec.charset)));
 /** 前缀已归属本 PI 时附件项次段锁定（带不带、连接符与它相同）：不同时的提示，并且不能保存 */
-const attachLockTitle = computed(() => (locked.value ? attachLockError.value || undefined : undefined));
+const attachLockTitle = computed(() => (prefixFmt.value ? attachLockError.value || undefined : undefined));
 const attachLockError = computed(() => {
-  const lk = locked.value;
+  const lk = prefixFmt.value;
   if (!lk) return "";
   const s = built.value.spec;
   const w = !!s.with_attach, lw = !!lk.with_attach;
@@ -792,7 +804,7 @@ watch([incCustomers, incPick], () => mode.value === "CUSTOM" && hasInc.value && 
 
 /** 流水组件（行上只显示结果，进制、位数、自动突破、起始号、字符表在「修改」浮窗里改） */
 const seqPart = computed(() => parts.value.find((p) => p.kind === "SEQ"));
-/** 前缀改成（或套用常用格式后成为）已归属本 PI 的前缀：进制、流水位数改为它锁定的格式（同一前缀下不能改） */
+/** 所选单据有号、前缀改成（或套用常用格式后成为）号上的前缀：进制、流水位数、字符表改为号上的格式（按单据锁定） */
 watch(
   () => [locked.value, seqPart.value?.id] as const,
   ([lk]) => {
@@ -803,9 +815,15 @@ watch(
     // 字符表同样锁定（空 = 默认字符表）
     const cs = normCharset(lk.base, lk.charset);
     if ((p.charset ?? "") !== cs) p.charset = cs;
-    // 附件项次的连接符同样锁定（组成里有附件项次组件时改为锁定的连接符；带不带不自动改，不一致时提示）
+  },
+);
+/** 前缀改成已归属本 PI 的前缀：附件项次的连接符按前缀锁定（组成里有附件项次组件时改为锁定的连接符；带不带不自动改，
+ *  不一致时提示） */
+watch(
+  () => [prefixFmt.value, parts.value.find((x) => x.kind === "ATTACH")?.id] as const,
+  ([lk]) => {
     const a = parts.value.find((x) => x.kind === "ATTACH");
-    if (a && lk.with_attach) {
+    if (a && lk?.with_attach) {
       if (a.head !== (lk.attach_head ?? "")) a.head = lk.attach_head ?? "";
       if (a.tail !== (lk.attach_tail ?? "")) a.tail = lk.attach_tail ?? "";
     }
@@ -861,6 +879,7 @@ async function previewCustom() {
   sample.brk = null;
   sample.error = "";
   risks.value = [];
+  capacity.value = "";
   const { spec, errors } = built.value;
   if (errors.length || !spec.prefix || attachLockError.value) return;
   try {
@@ -878,6 +897,7 @@ async function previewCustom() {
     });
     incPreview.value = r.inc ?? null;
     risks.value = riskLines(r.risks, t);
+    capacity.value = capacityLine(r.capacity, t);
     if (r.inc?.error) sample.error = incErrorText(r.inc.error);
     const list: any[] = r.samples ?? [];
     const len = spec.length_pad ? String(r.sample_length ?? "").padStart(spec.length_pad, "0") : String(r.sample_length ?? "");
@@ -968,6 +988,8 @@ async function save() {
     // 重号风险：保存成功（不拦），另提示一次
     const rl = riskLines(r?.risks, t);
     if (rl.length) ElMessage.warning({ message: `${t("dupSn.riskTitle")}：${rl.join("；")}`, duration: 10000, showClose: true });
+    const cap = capacityLine(r?.capacity, t);
+    if (cap) ElMessage.warning({ message: cap, duration: 10000, showClose: true });
     if (r?.rule?.inc?.prefix) ElMessage.info(t("generate.rule.savedInc", { prefix: r.rule.inc.prefix }));
     emit("saved");
     emit("update:modelValue", false);

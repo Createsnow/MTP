@@ -21,6 +21,8 @@ M = {
 "rules.search": ("前缀 / 规则编码 / PI", "Prefix / code / PI", "Tiền tố / mã / PI"),
 "rules.colPrefix": ("前缀", "Prefix", "Tiền tố"),
 "rules.seqFormat": ("流水格式", "Serial format", "Định dạng tuần tự"),
+"rules.formatsTag": ("{n} 种流水格式", "{n} serial formats", "{n} định dạng số thứ tự"),
+"rules.formatsTip": ("同一前缀下有几种流水格式，共用一个流水计数器：{list}", "This prefix has several serial formats sharing one serial counter: {list}", "Tiền tố này có nhiều định dạng số thứ tự, dùng chung một bộ đếm: {list}"),
 "rules.seqFormatVal": ("{base} 进制 · {n} 位", "Base {base} · {n} digits", "Hệ {base} · {n} chữ số"),
 "rules.ruleCount": ("规则", "Rules", "Quy tắc"),
 "rules.ruleCountVal": ("{n} 条", "{n}", "{n}"),

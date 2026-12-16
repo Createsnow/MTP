@@ -120,14 +120,16 @@ def test_tail_delete_rolls_back_no_lower_than_floor(w, api, sql):
 
 
 def test_floor_prefix_counts_as_live(w, api, sql):
-    """有水位的前缀算有号：不算腾空（同 PI 也不能改流水格式；改用与它互为开头的前缀时提示重号风险），规则不能删。
+    """有水位的前缀算有号：不算腾空（水位以下的号不在号池、查不了重：可能编出相同号的别的流水格式仍锁定，
+    同字符表只改位数可以，2026-12-16；改用与它互为开头的前缀时提示重号风险），规则不能删。
     没有水位时（对照）这个前缀已腾空，上面这些都放行——正式库就会编出与测试库相同的号。"""
     _, p0, _, pre0 = carried(w, sql, floor=False)
     assert rules.prefix_released(pre0, p0) and not rules._live(pre0)
     _, pi, bill, pre = carried(w, sql)
     assert not rules.prefix_released(pre, pi) and rules._live(pre) and not rules.prefix_abandoned(pre)
-    assert w.select(pi, [(bill, 1)], custom=custom(pre, seq_len=6)).code == "RULE_PREFIX_FORMAT_LOCKED"
     assert w.select(pi, [(bill, 1)], custom=custom(pre, base=16)).code == "RULE_PREFIX_FORMAT_LOCKED"
+    assert ok(w.select(pi, [(bill, 1)], custom=custom(pre, seq_len=6)))["risks"] == []
+    ok(w.select(pi, [(bill, 1)], custom=custom(pre)))
     # 互为开头 2026-12-15 起不拦：有水位的前缀算有号，提示重号风险
     risk = ok(w.select(pi, [(bill, 1)], custom=custom(pre + "9")))["risks"]
     assert [(x["other"], x["generated"]) for x in risk] == [(pre, True)]

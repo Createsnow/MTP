@@ -84,8 +84,9 @@ def test_attach_format_locked_under_prefix(w, api, sql):
         r = w.select(p2, [(b2, 1)], custom=bad)
         assert r.code == "RULE_PREFIX_ATTACH_LOCKED", str(bad)
         assert r.body["params"]["used"] == used
-    # 流水部分不同仍报原来的错误码
-    assert w.select(p2, [(b2, 1)], custom=custom(p) | m(seq_len=5)).code == "RULE_PREFIX_FORMAT_LOCKED"
+    # 流水部分不同（2026-12-16 起同一前缀允许不同流水格式）：附件项次段相同就可以，带附件项次时号长不固定，提示重号风险
+    risk = ok(w.select(p2, [(b2, 1)], custom=custom(p) | m(seq_len=5)))["risks"]
+    assert [x["kind"] for x in risk] == ["FORMAT"]
     ok(w.select(p2, [(b2, 1)], custom=custom(p)))
     w.generate(p2)
     assert sns(sql, p2) == [(f"{p}-1-0003", "1")]

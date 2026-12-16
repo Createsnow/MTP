@@ -95,6 +95,7 @@
   "RULE_USED_FORMAT_LOCKED": "Rule {rule_code} has been used for generation; its prefix, base, serial length and charset cannot change. One prefix has one rule, so create a new rule (new prefix)",
   "RULE_PI_PREFIX_LOCKED": "PI {pi} already has SNs generated with prefix {prefix}; a PI can use only one rule prefix, so {new} cannot be used. To change length, unit or suffix, use \"Select rule → Custom\"",
   "RULE_BILL_PREFIX_LOCKED": "Bill {bill_no} already has SNs generated with prefix {prefix}, so {new} cannot be used (re-select only after all its SNs are deleted). To change length, unit or suffix, use \"Select rule → Custom\"",
+  "RULE_BILL_FORMAT_LOCKED": "Bill {bill_no} already has SNs generated with prefix {prefix} in {format}, so {new} cannot be used (the serial format can change only after all its SNs are deleted)",
   "RULE_PI_DEFAULT_NONE": "PI {pi} has no default rule yet; please select a rule",
   "RULE_PREFIX_GROW_LOCKED": "The serials of prefix {prefix} already exceed the rule length (auto-extended); auto-extend cannot be turned off",
   "RULE_LINE_REQUIRED": "Please select material lines",

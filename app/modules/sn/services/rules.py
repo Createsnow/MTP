@@ -522,18 +522,51 @@ def same_seq_format(a: codec.Spec, b: codec.Spec) -> bool:
     )
 
 
-def format_locked(prefix: str, used: codec.Spec, spec: codec.Spec) -> BizError:
-    """同一前缀下格式与已用的不同（same_seq_format 为假）时的错误：流水部分不同报 RULE_PREFIX_FORMAT_LOCKED，
-    只有附件项次段不同报 RULE_PREFIX_ATTACH_LOCKED。"""
-    if (used.base, used.seq_len, used.charset) != (spec.base, spec.seq_len, spec.charset):
-        return biz(
-            ErrorCode.RULE_PREFIX_FORMAT_LOCKED,
-            prefix=prefix,
-            base=used.base,
-            seq_len=used.seq_len,
-            charset=used.charset,
-        )
-    return biz(ErrorCode.RULE_PREFIX_ATTACH_LOCKED, prefix=prefix, used=attach_text(used))
+def serial_key(s: codec.Spec) -> tuple[int, int, str]:
+    """流水格式：进制、流水位数、字符表（2026-12-16 起同一前缀下可以不同，见文首「流水格式」）。"""
+    return (s.base, s.seq_len, s.charset)
+
+
+def same_attach(a: codec.Spec, b: codec.Spec) -> bool:
+    """附件项次段相同：带不带附件项次、前后连接符（同一前缀下仍锁定）。"""
+    return (a.with_attach, a.attach_head, a.attach_tail) == (b.with_attach, b.attach_head, b.attach_tail)
+
+
+def version_serial(v: dict) -> tuple[int, int, str]:
+    """版本的流水格式（上限自动突破另出的版本按原版本的位数）。"""
+    return serial_key(spec_of(base_of(v)))
+
+
+def serial_text(key: tuple[int, int, str]) -> str:
+    """流水格式的说明文字（提示用）：十进制 4 位，自定义字符表时带上字符表。"""
+    base, n, cs = key
+    out = f"{base}进制{n}位"
+    return out if cs == codec.DEFAULT_CHARSETS.get(base) else f"{out}（字符表 {cs}）"
+
+
+#: 登记行（规则库规则）记住的流水格式（2026-12-16，见 reg_pin）：custom_json 里的键
+PIN_KEY = "fmt"
+
+
+def pin_json(spec: codec.Spec | tuple | None) -> str | None:
+    """规则库规则登记时记下的流水格式（存在登记行的 custom_json 里，rule_id 不为空时才有这个含义）。"""
+    if spec is None:
+        return None
+    key = spec if isinstance(spec, tuple) else serial_key(spec)
+    return json.dumps({PIN_KEY: list(key)}, ensure_ascii=False, sort_keys=True)
+
+
+def reg_pin(row: dict | None) -> tuple[int, int, str] | None:
+    """登记行记住的流水格式：同一前缀下各单据可以用不同的流水格式（2026-12-16），登记为规则库规则后
+    （rule_id 不为空）须记住是哪一种，否则本 PI 在这条规则下有几种格式的版本时会按最近用的那一版解析，单据串了格式。
+    早先的登记没有记（那时同一前缀只有一种格式）时为 None，按原来的解析。"""
+    if row is None or row.get("rule_id") is None or not row.get("custom_json"):
+        return None
+    try:
+        v = json.loads(row["custom_json"]).get(PIN_KEY)
+    except (ValueError, AttributeError):
+        return None
+    return None if not v else (int(v[0]), int(v[1]), str(v[2]))
 
 
 def check_prefix(
@@ -695,21 +728,35 @@ def _prefix_rules(
         if v["id"] == exclude_version:
             continue
         # 规则库保存（pi 为空）不能与已有前缀相同（一个前缀一条规则）。PI 用已有前缀时归到这个前缀的规则下
-        # （尚未归属的版本即规则的当前版本，见 _attach），流水部分须相同（同前缀各 PI 共用一套流水，见 generate）
+        # （尚未归属的版本即规则的当前版本，见 _attach），同前缀各 PI 共用一套流水（见 generate）
         if pi is None:
             raise biz(ErrorCode.RULE_PREFIX_CONFLICT, prefix=prefix)
-        # 与 prefix 同名的识别码号段已腾空、只归本 PI 或已废弃：不锁定格式
+        # 与 prefix 同名的识别码号段已腾空、只归本 PI 或已废弃：不锁定
         if v["inc_head"] is not None and _released_version(v, pi):
             continue
-        # 突破版本（同前缀、由原版本加位而来）按原版本的流水格式比较
+        # 流水格式（进制、流水位数、字符表）2026-12-16 起不锁定：格式不同只提示重号风险（overlap_risks），生成时逐号
+        # 查重（单据有号时按单据锁定，见 check_bills_locked）。附件项次段仍锁定。
+        # 突破版本（同前缀、由原版本加位而来）按原版本比较
         b = by_id.get(v["derived_from"]) or v
-        if spec is None or free or same_seq_format(spec_of(b), spec) or _retired(b, currents):
+        if spec is None or free or same_attach(spec_of(b), spec) or _retired(b, currents):
             continue
-        raise format_locked(prefix, spec_of(b), spec)
+        raise biz(ErrorCode.RULE_PREFIX_ATTACH_LOCKED, prefix=prefix, used=attach_text(spec_of(b)))
+    # 有历史水位的前缀（prefix_floor：水位以下的号在测试库、没有带过来）：生成时逐号查重查不到那些号，可能编出相同号的
+    # 别的流水格式（format_pair_safe 判不了安全）仍按前缀锁定；编不出相同号的（如同字符表只改位数）照常可以
+    if spec is not None and pi is not None and not free and prefix_floor(prefix) > 0:
+        grow = prefix_grow(prefix)
+        for key, e in _prefix_formats(prefix, exclude_version).items():
+            if key != serial_key(spec) and not all(format_pair_safe(spec, x, grow) for x in e["specs"]):
+                raise biz(
+                    ErrorCode.RULE_PREFIX_FORMAT_LOCKED, prefix=prefix, base=key[0], seq_len=key[1], charset=key[2]
+                )
 
 
 #: 重号风险最多列出几个前缀
 RISK_MAX = 20
+#: 重号风险的种类：与别的前缀互为开头（2026-12-15）/ 同一前缀、别的流水格式（2026-12-16）
+RISK_PREFIX = "PREFIX"
+RISK_FORMAT = "FORMAT"
 
 
 def overlap_exists(prefix: str | None) -> bool:
@@ -761,6 +808,133 @@ def _pair_range(a: codec.Spec, a_grow: bool, b: codec.Spec, b_grow: bool) -> dic
     return {"prefix": short.prefix, "start": lo, "end": hi}
 
 
+def format_pair_safe(a: codec.Spec, b: codec.Spec, grow: bool) -> bool:
+    """同一前缀下两种格式 a、b（2026-12-16）共用前缀计数器（流水各不相同）时能否编出相同的号：
+    - 流水格式相同：同一流水写出来相同、不同流水写出来不同，不会；
+    - 号长都固定（不带米数、单位、附件项次，也不自动突破，grow 为这个前缀的开关）且不同：不会；
+    - 前缀之后的第一个字符（codec.lead_chars：流水第一位，带附件项次时为前连接符第一个字符或项次第一位）
+      拼不到一起（如字符表没有相同的字符）：不会；
+    - 字符表相同（进制相同）、后缀相同、都不带米数、单位、附件项次：号 = 前缀 + 流水 + 后缀，号相同时流水写出来相同、
+      流水也就相同（各位数的写法都是同一套进位），而同一前缀下流水不会相同，不会（自动突破也一样）。
+    其余按可能重号（宁可多查）：选规则时提示重号风险，生成时逐号查重。"""
+    if serial_key(a) == serial_key(b):
+        return True
+    la, lb = _fixed_len(a, grow), _fixed_len(b, grow)
+    if la is not None and lb is not None and la != lb:
+        return True
+    if not (codec.lead_chars(a) & codec.lead_chars(b)):
+        return True
+    plain = not any(x.with_length or x.with_unit or x.with_attach for x in (a, b))
+    return plain and a.charset == b.charset and a.suffix == b.suffix
+
+
+def _prefix_formats(prefix: str, exclude_version: int | None = None) -> dict[tuple[int, int, str], dict]:
+    """前缀下在用的流水格式（2026-12-16 同一前缀下可以有几种）：{格式: {spec, specs, pis, used}}。见 formats_of。"""
+    return formats_of([prefix], exclude_version).get(prefix, {})
+
+
+def formats_of(prefixes, exclude_version: int | None = None) -> dict[str, dict[tuple[int, int, str], dict]]:
+    """各前缀下在用的流水格式：前缀 → {格式: {spec, specs, pis, used}}（一次查完，规则库前缀列表用）。
+    在用的版本：已归属 PI 的，或规则的当前版本（规则库里还没生成过的规则）；规则库改版留下的、没用过的旧版本不算。
+    上限自动突破的版本按原版本的格式。spec 取这种格式最早的一版，specs 为这种格式各版本的格式（后缀等可以不同），
+    pis 为归属的 PI，used 为这种格式生成过号（版本标记已使用）。"""
+    xs = sorted({p for p in prefixes if p})
+    if not xs:
+        return {}
+    vs = db.all(
+        "SELECT v.* FROM sn_rule_version v JOIN sn_rule r ON r.id = v.rule_id "
+        f"WHERE v.prefix IN ({marks(len(xs))}) AND v.id <> %s "
+        "AND (v.claimed_pi IS NOT NULL OR v.version = r.current_version) ORDER BY v.id",
+        *xs,
+        exclude_version or 0,
+    )
+    by_id = {v["id"]: v for v in vs}
+    out: dict[str, dict[tuple[int, int, str], dict]] = {}
+    for v in vs:
+        p = by_id.get(v["derived_from"]) if v["derived_from"] is not None else None
+        if v["derived_from"] is not None and p is None:
+            p = db.one("SELECT * FROM sn_rule_version WHERE id = %s", v["derived_from"])
+        b = p if is_grow_version(v, p) else v
+        key = serial_key(spec_of(b))
+        e = out.setdefault(v["prefix"], {}).setdefault(
+            key, {"spec": spec_of(b), "specs": [], "pis": set(), "used": False}
+        )
+        e["specs"].append(spec_of(v))
+        if v["claimed_pi"]:
+            e["pis"].add(v["claimed_pi"])
+        e["used"] = e["used"] or bool(v["used"])
+    return out
+
+
+def formats_risky(fm: dict[tuple[int, int, str], dict], grow: bool) -> bool:
+    """前缀下在用的几种流水格式之间可能编出相同的号（format_pair_safe 判不了安全）。"""
+    specs = [x for e in fm.values() for x in e["specs"]]
+    return any(
+        serial_key(a) != serial_key(b) and not format_pair_safe(a, b, grow)
+        for i, a in enumerate(specs)
+        for b in specs[i + 1 :]
+    )
+
+
+def format_risks(
+    prefix: str,
+    spec: codec.Spec,
+    pi: str | None = None,
+    exclude_version: int | None = None,
+    grow: bool | None = None,
+) -> list[dict]:
+    """同一前缀、别的流水格式的重号风险（2026-12-16）：前缀下在用的别的格式（_prefix_formats）与本次的格式 spec
+    可能编出相同的号（format_pair_safe 判不了安全）时列出，不拦截；生成时逐号查重。前缀已腾空只归 pi、已废弃时不算。
+    返回与 overlap_risks 相同的项，kind = FORMAT、other 为同一前缀、format 为那种格式的说明。
+    grow：本次的上限自动突破（None 按前缀的设置；同一前缀共用一个开关）。"""
+    if _plain_skip(prefix, pi):
+        return []
+    grow = prefix_grow(prefix) if grow is None else bool(grow)
+    mine = serial_key(spec)
+    out = []
+    for key, e in _prefix_formats(prefix, exclude_version).items():
+        if key == mine or all(format_pair_safe(spec, x, grow) for x in e["specs"]):
+            continue
+        pis = sorted(e["pis"])
+        out.append(
+            {
+                "prefix": prefix,
+                "other": prefix,
+                "kind": RISK_FORMAT,
+                "format": serial_text(key),
+                "fmt": {"base": key[0], "seq_len": key[1], "charset": key[2]},
+                "pis": pis[:5],
+                "pi_count": len(pis),
+                "generated": e["used"] and _live(prefix),
+                "range": None,
+            }
+        )
+    return out
+
+
+def format_risk_exists(spec: codec.Spec) -> bool:
+    """生成时要不要逐号查重（同一前缀、别的流水格式，见 format_risks；不按 PI 排除，宁可多查）。
+    在事务里时按最新已提交的数据另开短事务读（已持有前缀锁：同前缀先生成的已提交）。"""
+    if db.tx_local() is not None:
+        with db.new_tx():
+            return bool(format_risks(spec.prefix, spec))
+    return bool(format_risks(spec.prefix, spec))
+
+
+def specs_format_risk(specs) -> bool:
+    """同一次生成里同一前缀用了几种流水格式（不同单据）、可能编出相同的号（format_pair_safe）：要逐号查重。"""
+    by_prefix: dict[str, list[codec.Spec]] = {}
+    for sp in specs:
+        by_prefix.setdefault(sp.prefix, []).append(sp)
+    for prefix, group in by_prefix.items():
+        if len({serial_key(x) for x in group}) < 2:
+            continue
+        grow = prefix_grow(prefix)
+        if any(not format_pair_safe(a, b, grow) for i, a in enumerate(group) for b in group[i + 1 :]):
+            return True
+    return False
+
+
 def overlap_risks(
     prefix: str | None,
     spec: codec.Spec | None,
@@ -776,7 +950,9 @@ def overlap_risks(
     不算：编不出相同号的（_overlap_safe：短前缀之后的第一个字符拼不出长前缀多出的部分）、号长对不上的（_pair_range）、
     已废弃的、pi 给出时已腾空只归 pi 的（_plain_skip；识别码号段按前缀层，_inc_head_skip）。
     spec：本次要用的格式（None 时按可能重号）；grow：本次的上限自动突破（None 按前缀的设置）。
-    返回 [{prefix, other, pis, pi_count, generated, range}]：pis 用 other 的 PI
+    2026-12-16 起还列出同一前缀下别的流水格式（format_risks，kind = FORMAT、format 为那种格式；前缀互为开头的
+    kind = PREFIX），排在前面。
+    返回 [{prefix, other, kind, pis, pi_count, generated, range}]：pis 用 other 的 PI
     （生成过的与已选未生成的，最多 5 个，pi_count 为合计），generated 为 other 上现在有号，range 为可能重号的流水
     范围（{prefix 短前缀, start, end}，给不出为 None）。exclude_version：不算的版本（就地改前缀时本规则的旧版本）。
     在事务里时按最新已提交的数据另开短事务读（与入场判断相同：等过在途的生成后要看到对方刚提交的版本）。"""
@@ -808,7 +984,7 @@ def _overlap_risks(
         *heads,
     )
     mine_grow = prefix_grow(prefix) if grow is None else bool(grow)
-    out: list[dict] = []
+    out: list[dict] = [] if spec is None else format_risks(prefix, spec, pi, exclude_version, mine_grow)
     skip_heads: dict[str, bool] = {}
     for row in rows:
         other, other_head = row["prefix"], row["inc_head"]
@@ -858,6 +1034,7 @@ def _overlap_risks(
                 "other": other,
                 "pis": pis[:5],
                 "pi_count": len(pis),
+                "kind": RISK_PREFIX,
                 "generated": _live(other),
                 "range": rng,
             }
@@ -924,16 +1101,17 @@ def prefix_released(prefix: str, pi: str) -> bool:
 
 
 def _retired(b: dict, currents: dict[int, dict | None]) -> bool:
-    """已退役的版本：归属某张 PI、流水格式与所在规则的当前版本不同（前缀已腾空时本 PI 换了格式，旧格式的版本
-    只留作已删号的记录，见 _attach），不再锁定这个前缀的格式。同一前缀下有号的版本都与当前版本同格式（换格式
-    须前缀已腾空，换后当前版本跟着换），所以按当前版本比较即按现用格式比较。currents：同一次判断里规则只查一次。"""
+    """已退役的版本：归属某张 PI、附件项次段与所在规则的当前版本不同（前缀已腾空时本 PI 换了附件项次段，旧的版本
+    只留作已删号的记录，见 _attach），不再锁定这个前缀的附件项次段。同一前缀下附件项次段锁定（换须前缀已腾空，
+    换后当前版本跟着换），所以按当前版本比较即按现用的比较。流水格式 2026-12-16 起不锁定，不在这里比。
+    currents：同一次判断里规则只查一次。"""
     if b["claimed_pi"] is None or b.get("inc_head") is not None:
         return False
     if b["rule_id"] not in currents:
         r = db.one("SELECT * FROM sn_rule WHERE id = %s", b["rule_id"])
         currents[b["rule_id"]] = None if r is None or r["prefix"] != b["prefix"] else current_version(r)
     cur = currents[b["rule_id"]]
-    return cur is not None and cur["id"] != b["id"] and not same_seq_format(spec_of(cur), spec_of(b))
+    return cur is not None and cur["id"] != b["id"] and not same_attach(spec_of(cur), spec_of(b))
 
 
 def _heads(text: str) -> list[str]:
@@ -1207,9 +1385,9 @@ def _tail_locked(inc: Inc, rows: list[dict]) -> BizError:
 def _inc_guard(inc: Inc, value: int, spec: codec.Spec, pi: str, current: tuple[str, ...] | None) -> None:
     """识别码前缀的防重：
     - 这个值已归别的 PI（没释放）：RULE_INC_TAKEN（选规则后被别的 PI 先生成占走）；
-    - 这个号段（完整前缀，含改选的已释放号段）已按别的进制 / 位数 / 字符表 / 附件项次段用过（不论是本前缀层的号段、
-      完全相同的普通前缀，还是别的前缀层拼出的相同号段）：RULE_PREFIX_FORMAT_LOCKED / RULE_PREFIX_ATTACH_LOCKED。
-      格式相同时与它共用这个前缀（同一前缀一套流水，号不会重复）。
+    - 这个号段（完整前缀，含改选的已释放号段）已按别的附件项次段用过（不论是本前缀层的号段、完全相同的普通前缀，
+      还是别的前缀层拼出的相同号段）：RULE_PREFIX_ATTACH_LOCKED。与它共用这个前缀（同一前缀一套流水）；
+      流水格式（进制、位数、字符表）不同不拦（2026-12-16），只提示重号风险、生成时逐号查重。
     普通前缀、别的识别码前缀层与 head 相同或一个是另一个的开头不再拦（2026-12-16）：只提示重号风险（overlap_risks），
     生成时逐号查重，由用户确认跳过重号或取消改规则。
     同一 head 下各值之间不互相校验：识别码位数锁定、紧跟前缀，值不同的号在这一位上一定不同。
@@ -1224,12 +1402,13 @@ def _inc_guard(inc: Inc, value: int, spec: codec.Spec, pi: str, current: tuple[s
             raise biz(ErrorCode.RULE_INC_TAKEN, prefix=head, value=inc.text(value), pi=r["claimed_pi"])
     free = inc_head_released(head, pi)
     for v in db.all("SELECT * FROM sn_rule_version WHERE prefix = %s", spec.prefix):
-        # 号段已腾空、只归本 PI（或同名的普通前缀已腾空 / 已废弃）：格式不锁定
+        # 号段已腾空、只归本 PI（或同名的普通前缀已腾空 / 已废弃）：不锁定
         if free if v["inc_head"] == head else _released_version(v, pi):
             continue
+        # 流水格式 2026-12-16 起不锁定（只提示重号风险、生成时逐号查重）；附件项次段仍锁定
         b = base_of(v)
-        if not same_seq_format(spec_of(b), spec):
-            raise format_locked(spec.prefix, spec_of(b), spec)
+        if not same_attach(spec_of(b), spec):
+            raise biz(ErrorCode.RULE_PREFIX_ATTACH_LOCKED, prefix=spec.prefix, used=attach_text(spec_of(b)))
 
 
 def _released_version(v: dict, pi: str) -> bool:
@@ -1335,7 +1514,7 @@ def own_version(pi: str, spec: codec.Spec) -> Resolved | None:
         r = db.one("SELECT * FROM sn_rule WHERE id = %s", v["rule_id"])
         if r is None:
             continue
-        res = resolve(r, pi, SRC_LINE)
+        res = resolve(r, pi, SRC_LINE, fmt=serial_key(spec))
         # 规则在本 PI 下用的须正是这一版（规则另出过新版时不沿用，免得之后按新版生成）
         if res.version is not None and res.version["id"] == v["id"]:
             return res
@@ -1531,10 +1710,10 @@ def _customer_inc_default(pi: str) -> dict | None:
 
 
 def pi_prefix_locked(pi: str) -> dict[str, dict]:
-    """本 PI 已占用的前缀 → 锁定的格式（同 pi_prefix 的 custom：本 PI 这个前缀最新的版本，不算上限自动突破另出的版本）。
-    号全部删掉后前缀仍归属本 PI；还有别的 PI 用过或登记过这个前缀时进制和流水位数仍锁定（check_prefix）：生成页
-    「选规则」前缀是其中之一时按这个格式，免得按默认位数保存时报 RULE_PREFIX_FORMAT_LOCKED。前缀已腾空、只归本 PI
-    （prefix_released）时不锁定，不列出。"""
+    """本 PI 已占用的前缀 → 用过的格式（同 pi_prefix 的 custom：本 PI 这个前缀最新的版本，不算上限自动突破另出的版本）。
+    生成页「选规则」前缀是其中之一时默认按这个格式；附件项次段按前缀锁定（check_prefix，RULE_PREFIX_ATTACH_LOCKED），
+    页面按它提示。2026-12-16 起进制、流水位数、字符表不再按前缀锁定（按单据锁定，见 pi_bill_formats），这里只作默认值。
+    前缀已腾空、只归本 PI（prefix_released）时不列出。"""
     out: dict[str, dict] = {}
     memo: dict[str, bool] = {}
     free: dict[str, bool] = {}
@@ -1668,6 +1847,8 @@ def preview(
         "risks": overlap_risks(
             spec.prefix, spec, util.trim(pi_in) or None, grow=grow, head=None if inc is None else inc.head
         ),
+        # 前缀最大号已到这种格式的上限（2026-12-16 同一前缀下各格式共用计数器）：不拦，提示
+        "capacity": capacity(spec, grow),
     }
 
 
@@ -1971,10 +2152,14 @@ def prefix_archive(q: str | None = None, pi: str | None = None, facs: tuple[str,
         {g["prefix"] for g in groups.values() if g["inc"] is not None},
         {g["prefix"] for g in groups.values() if g["mixed"]},
     )
+    # 同一前缀下在用的流水格式（2026-12-16 可以有几种，共用流水计数器）
+    fmts = formats_of([g["prefix"] for g in out if g["inc"] is None])
     for g in sorted(out, key=lambda x: (x["last_at"], x["prefix"]), reverse=True):
         c = counters.get(g["prefix"])
         top = 0 if c is None else int(c["last_seq_dec"] or 0)
         spec = g["spec"]
+        fm = fmts.get(g["prefix"], {}) if g["inc"] is None else {}
+        grow_on = True if c is None else bool(c["seq_grow"])
         res.append(
             {
                 "prefix": g["prefix"],
@@ -1995,7 +2180,22 @@ def prefix_archive(q: str | None = None, pi: str | None = None, facs: tuple[str,
                 "role": SLOT2 if g["prefix"] in seconds else SLOT1,
                 # 重号风险（2026-12-15）：与这些前缀互为开头、可能编出相同的号（不拦，生成时逐号查重）；2026-12-16 起
                 # 含识别码前缀层，同名的普通与识别码挂在同一条规则下、可能重号时含它自己
-                "dup_risk": sorted(risky.get(g["prefix"], ())),
+                # 2026-12-16 起同一前缀下几种流水格式可能编出相同的号时也含它自己
+                "dup_risk": sorted(
+                    set(risky.get(g["prefix"], ())) | ({g["prefix"]} if formats_risky(fm, grow_on) else set())
+                ),
+                # 同一前缀下在用的流水格式（2026-12-16，共用流水计数器）：[{base, seq_len, charset, pis, used}]，
+                # 只有一种时与 base、seq_len、charset 相同
+                "formats": [
+                    {
+                        "base": k[0],
+                        "seq_len": k[1],
+                        "charset": k[2],
+                        "pis": sorted(e["pis"]),
+                        "used": e["used"],
+                    }
+                    for k, e in fm.items()
+                ],
                 # 同名的普通规则与识别码规则挂在同一条规则下（2026-12-16）
                 "mixed": g["mixed"],
                 # 识别码前缀：{head, start, end, width, rule_id, customers,
@@ -2688,22 +2888,51 @@ KIND_PLAIN = "P"
 KIND_INC = "I"
 
 
-def resolve(rule: dict, pi: str, source: str, kind: str | None = None) -> Resolved:
+def resolve(
+    rule: dict, pi: str, source: str, kind: str | None = None, fmt: tuple[int, int, str] | None = None
+) -> Resolved:
     """规则 rule 在 PI 下用哪一版：本 PI 在这条规则下已有自己的版本 → 用它（最近用的那一版；规则库之后改了当前版本
     也不变）；没有时当前版本尚无 PI → 首次归属本 PI（CLAIM），已归属别的 PI → 共用前缀（SHARE：生成时为本 PI 另出
     同前缀的版本）。
     kind：本 PI 用这条规则的普通版本（KIND_PLAIN）还是识别码版本（KIND_INC），按登记（reg_kind）或预演时的版本给出；
     不给（规则库点选等）按规则的当前版本。同名的普通规则与识别码规则挂在同一条规则下时，当前版本是先建的那一种，
-    后来的一种按 kind 解析（见 _resolve_in）。"""
-    return _resolve_in(rule, _versions_of(rule["id"]), pi, source, kind)
+    后来的一种按 kind 解析（见 _resolve_in）。
+    fmt：用哪种流水格式（2026-12-16 同一前缀下可以有几种，见 reg_pin、library_fmt）；不给按原来的
+    （本 PI 最近用的版本）。"""
+    return _resolve_in(rule, _versions_of(rule["id"]), pi, source, kind, fmt)
 
 
-def _resolve_in(rule: dict, vs: list[dict], pi: str, source: str, kind: str | None = None) -> Resolved:
+def library_fmt(rule: dict, vs: list[dict] | None = None) -> tuple[int, int, str] | None:
+    """规则库点选这条规则时用的流水格式：规则当前版本的（2026-12-16：本 PI 已有同格式的版本时沿用它，没有时共用
+    当前版本；同一前缀下别的流水格式的版本只给登记了那种格式的单据用）。当前版本带识别码时为 None（按原来的）。"""
+    t = _current_of(rule, _versions_of(rule["id"]) if vs is None else vs)
+    if t is None or t.get("inc_head") is not None:
+        return None
+    return serial_key(spec_of(t))
+
+
+def _fmt_of(v: dict, by_id: dict[int, dict]) -> tuple[int, int, str]:
+    """版本的流水格式（同 version_serial，版本已取出时不另查库）。"""
+    p = by_id.get(v["derived_from"]) if v.get("derived_from") is not None else None
+    return serial_key(spec_of(p if is_grow_version(v, p) else v))
+
+
+def _resolve_in(
+    rule: dict,
+    vs: list[dict],
+    pi: str,
+    source: str,
+    kind: str | None = None,
+    fmt: tuple[int, int, str] | None = None,
+) -> Resolved:
     """同 resolve，版本已取出（vs 为该规则全部版本，新版本在前）。
     kind 与当前版本不是同一种（同名的普通规则与识别码规则挂在同一条规则下，2026-12-16）：
     - 要识别码、当前版本是普通版本：按这条规则下最早的识别码版本的配置（_inc_template）取值，同 _resolve_inc；
     - 要普通、当前版本是识别码版本：本 PI 已有的普通版本，没有时共用这条规则最新的普通版本的前缀。
-    这条规则下没有另一种版本时按当前版本（与原来相同）。"""
+    这条规则下没有另一种版本时按当前版本（与原来相同）。
+    fmt（普通版本）：只用这种流水格式的版本——本 PI 这种格式的版本，没有时共用这条规则下这种格式的版本（当前版本是
+    这种格式时用当前版本）；规则下没有这种格式的版本时按原来的（不给 fmt 相同）。同一前缀下各单据可以用不同的流水
+    格式（2026-12-16），登记记住了格式（reg_pin），单据不会因为本 PI 别的单据用了别的格式而串格式。"""
     t = _current_of(rule, vs)
     if t is None:
         raise biz(ErrorCode.RULE_VERSION_NOT_FOUND)
@@ -2712,12 +2941,27 @@ def _resolve_in(rule: dict, vs: list[dict], pi: str, source: str, kind: str | No
         tpl = _inc_template(vs)
         if tpl is not None:
             return _resolve_inc(rule, vs, tpl, pi, source)
+    by_id = {v["id"]: v for v in vs}
     plain = [v for v in vs if v.get("inc_head") is None]
+    if fmt is not None and (kind == KIND_PLAIN or not t_inc):
+        same = [v for v in plain if _fmt_of(v, by_id) == fmt]
+        if same:
+            own = _own_version_in(same, pi)
+            if own is not None:
+                return Resolved(source, MODE_LIBRARY, PLAN_USE, rule, own)
+            if not t_inc and t in same:
+                tpl = t
+            else:
+                tpl = max(
+                    (v for v in same if not is_grow_version(v, by_id.get(v["derived_from"]))), key=lambda v: v["id"]
+                )
+            if tpl["claimed_pi"] is None:
+                return Resolved(source, MODE_LIBRARY, PLAN_CLAIM, rule, tpl)
+            return Resolved(source, MODE_LIBRARY, PLAN_SHARE, rule, tpl, other_pi=tpl["claimed_pi"])
     if kind == KIND_PLAIN and t_inc and plain:
         own = _own_version_in(plain, pi)
         if own is not None:
             return Resolved(source, MODE_LIBRARY, PLAN_USE, rule, own)
-        by_id = {v["id"]: v for v in vs}
         tpl = max((v for v in plain if not is_grow_version(v, by_id.get(v["derived_from"]))), key=lambda v: v["id"])
         if tpl["claimed_pi"] is None:
             return Resolved(source, MODE_LIBRARY, PLAN_CLAIM, rule, tpl)
@@ -3040,12 +3284,72 @@ def bills_used_prefixes(bills) -> dict[str, str]:
     return {r["b"]: r["p"] for r in rows if r["p"]}
 
 
-def check_bills_locked(bills, target: str | None) -> None:
-    """单据有号（自己生成、还没删的）时前缀锁定：所选规则的前缀须与号上的前缀相同（RULE_BILL_PREFIX_LOCKED）。"""
+def bills_used_formats(bills) -> dict[str, tuple[str, tuple[int, int, str]]]:
+    """单据自己生成、还没删的号（含已转出的）的前缀与流水格式：单据编号 → (前缀, 流水格式)；没有号的单据不在结果里。
+    单据有号时流水格式按单据锁定（2026-12-16，见 check_bills_locked），一张单据的号只有一种格式：每张单据（每个前缀）
+    取一枚号的版本即可（MIN(id) 走生成单据索引，不扫这张单据的全部号）。第二 SN 上下文按第二 SN。"""
+    xs = sorted({b for b in bills if b})
+    if not xs:
+        return {}
+    if slot() == SLOT2:
+        rows = db.all(
+            "SELECT i.gen_bill_no b, s.seq_prefix p, s.rule_version_id v FROM sn_item i "
+            "JOIN sn_item_sub s ON s.item_id = i.id WHERE i.id IN ("
+            "SELECT MIN(x.id) FROM sn_item x JOIN sn_item_sub y ON y.item_id = x.id "
+            f"WHERE x.gen_bill_no IN ({marks(len(xs))}) AND x.origin = 'GEN' GROUP BY x.gen_bill_no)",
+            *xs,
+        )
+    else:
+        rows = db.all(
+            "SELECT gen_bill_no b, seq_prefix p, rule_version_id v FROM sn_item WHERE id IN ("
+            f"SELECT MIN(id) FROM sn_item WHERE gen_bill_no IN ({marks(len(xs))}) AND origin = 'GEN' "
+            "GROUP BY gen_bill_no)",
+            *xs,
+        )
+    out: dict[str, tuple[str, tuple[int, int, str]]] = {}
+    memo: dict[int, tuple[int, int, str] | None] = {}
+    for r in rows:
+        vid = int(r["v"] or 0)
+        if vid not in memo:
+            v = db.one("SELECT * FROM sn_rule_version WHERE id = %s", vid) if vid else None
+            memo[vid] = None if v is None else version_serial(v)
+        if r["p"] and memo[vid] is not None:
+            out[r["b"]] = (r["p"], memo[vid])
+    return out
+
+
+def pi_bill_formats(pi: str) -> dict[str, dict]:
+    """生成页「选规则」：本 PI 有号的单据 → 号上的前缀与流水格式（{prefix, base, seq_len, charset}；2026-12-16 起
+    流水格式按单据锁定，所选单据有号时页面才置灰进制、流水位数、字符表）。第二 SN 上下文按第二 SN。"""
+    bills = sorted({r["bill_no"] for r in _pi_lines(pi)})
+    return {
+        b: {"prefix": p, "base": k[0], "seq_len": k[1], "charset": k[2]}
+        for b, (p, k) in bills_used_formats(bills).items()
+    }
+
+
+def check_bills_locked(bills, target: str | None, spec: codec.Spec | None = None) -> None:
+    """单据有号（自己生成、还没删的）时前缀锁定：所选规则的前缀须与号上的前缀相同（RULE_BILL_PREFIX_LOCKED）；
+    spec 给出时流水格式也按单据锁定（2026-12-16：同一前缀下各 PI、各单据可以用不同的流水格式，一张单据有号后只能
+    继续用同一种，RULE_BILL_FORMAT_LOCKED；号全部删掉后可以换）。spec 为本次要用的格式（上限自动突破的按原位数）。"""
     used = bills_used_prefixes(bills)
     for b in sorted(used):
         if used[b] != target:
             raise biz(ErrorCode.RULE_BILL_PREFIX_LOCKED, bill_no=b, prefix=used[b], new=target or "-")
+    if spec is None or not used:
+        return
+    want = serial_key(spec)
+    fmts = bills_used_formats(sorted(used))
+    for b in sorted(fmts):
+        p, key = fmts[b]
+        if p == target and key != want:
+            raise biz(
+                ErrorCode.RULE_BILL_FORMAT_LOCKED,
+                bill_no=b,
+                prefix=p,
+                format=serial_text(key),
+                new=serial_text(want),
+            )
 
 
 def pi_bills(pi: str) -> list[str]:
@@ -3128,6 +3432,31 @@ def prefix_last(prefix: str | None) -> int:
     )
 
 
+def capacity(spec: codec.Spec, grow: bool | None = None) -> dict | None:
+    """容量提示（2026-12-16 同一前缀下各流水格式共用一个计数器）：前缀最大号已到这种格式的最大流水时（别的格式先编到
+    了这里，或本格式本来就用到了头）提示——开着上限自动突破时下一个号从更多位起编（width 为下一个号的位数），
+    关着时本格式的流水已用完（生成会报流水用完）。不拦，选规则、编辑时提示。没到上限时 None。
+    grow：None 按前缀的开关。"""
+    last = prefix_last(spec.prefix)
+    mx = codec.max_seq(spec)
+    if last < mx:
+        return None
+    on = prefix_grow(spec.prefix) if grow is None else bool(grow)
+    nxt = last + 1
+    width = codec.seq_width(nxt, spec) if on and nxt <= codec.max_seq_grow(spec) else None
+    return {
+        "prefix": spec.prefix,
+        "format": serial_text(serial_key(spec)),
+        "base": spec.base,
+        "seq_len": spec.seq_len,
+        "charset": spec.charset,
+        "max_seq": mx,
+        "last": last,
+        "grow": on,
+        "width": width,
+    }
+
+
 def ensure_prefix(cu: CurrentUser, prefix: str, grow: bool | None) -> None:
     """登记规则前缀（第一张 PI 选这个前缀时）：自动突破开关按这次的选择（不填默认开启）；已登记的不改。"""
     if db.exists("SELECT EXISTS(SELECT 1 FROM sn_prefix_counter WHERE prefix = %s)", prefix):
@@ -3146,7 +3475,8 @@ def ensure_prefix(cu: CurrentUser, prefix: str, grow: bool | None) -> None:
 
 def set_prefix_grow(cu: CurrentUser, prefix_in: str | None, grow: bool) -> dict:
     """按前缀改流水上限自动突破开关（作用于这个前缀下的全部 PI）；已突破过规则位数（最大号超过原位数的最大流水）
-    后不能关闭。前缀须已登记（有 PI 选过）或规则库里有用这个前缀的规则；有规则时须能修改其中一条。"""
+    后不能关闭（2026-12-16 起同一前缀下可以有几种流水格式：任一种格式被突破过都不能关闭）。
+    前缀须已登记（有 PI 选过）或规则库里有用这个前缀的规则；有规则时须能修改其中一条。"""
     prefix = util.trim(prefix_in)
     with db.tx():
         locks.hold_prefix(prefix)
@@ -3165,13 +3495,15 @@ def set_prefix_grow(cu: CurrentUser, prefix_in: str | None, grow: bool) -> dict:
                     denied = e
             else:
                 raise denied
-            spec = spec_of(next(iter(_base_versions(vs)), vs[0]))
+            specs = [spec_of(v) for v in _base_versions(vs)] or [spec_of(vs[0])]
         else:
             for r in regs:
                 _check_pi_scope(cu, r["pi_no"])
-            spec = _custom_spec(json.loads(regs[0]["custom_json"] or "{}"))
+            specs = []
+        # 登记着的自定义规则（还没生成、没落成版本）的格式也算
+        specs += [_custom_spec(json.loads(r["custom_json"] or "{}")) for r in regs if r["rule_id"] is None]
         ensure_prefix(cu, prefix, True)
-        if not grow and prefix_last(prefix) > codec.max_seq(spec):
+        if not grow and specs and prefix_last(prefix) > min(codec.max_seq(x) for x in specs):
             raise biz(ErrorCode.RULE_PREFIX_GROW_LOCKED, prefix=prefix)
         db.exec(
             "UPDATE sn_prefix_counter SET seq_grow = %s, updated_at = %s WHERE prefix = %s",
@@ -3193,7 +3525,7 @@ def _registered(pi: str, row: dict | None) -> Resolved | None:
         r = db.one("SELECT * FROM sn_rule WHERE id = %s", row["rule_id"])
         if r is None:
             return None
-        res = resolve(r, pi, SRC_PI, reg_kind(r, row["prefix"]))
+        res = resolve(r, pi, SRC_PI, reg_kind(r, row["prefix"]), reg_pin(row))
     start = None if row["seq_start"] is None else int(row["seq_start"])
     return replace(res, seq_start=start, seq_grow=prefix_grow(row["prefix"]))
 
@@ -3348,8 +3680,9 @@ def line_rules_brief(pi: str, keys: list[tuple[str, int]]) -> dict[tuple[str, in
 def _resolve_for_select(rule: dict, pi: str, source: str) -> Resolved:
     """选用规则库规则：已归属别的 PI 时共用前缀（生成时另出同前缀的版本）；要换前缀即换到另一个前缀的规则。
     带识别码的规则：本 PI 没有自己的值时取下一个值（只预显示，生成时才另出版本），前缀防重按前缀层文本；
-    取不到值时报原因（已用完、前缀已锁定别的客户等，须在「自定义」里改前缀）。"""
-    res = resolve(rule, pi, source)
+    取不到值时报原因（已用完、前缀已锁定别的客户等，须在「自定义」里改前缀）。
+    流水格式按规则当前版本的（library_fmt，2026-12-16）。"""
+    res = resolve(rule, pi, source, fmt=library_fmt(rule))
     if res.inc is not None:
         if res.fail is not None:
             raise res.fail
@@ -3391,7 +3724,8 @@ def _row_ident(row: dict | None) -> tuple | None:
     if row is None:
         return None
     if row["rule_id"] is not None:
-        return ("R", int(row["rule_id"]))
+        # 同一条规则的不同流水格式（2026-12-16，见 reg_pin）也算改选
+        return ("R", int(row["rule_id"]), pin_json(reg_pin(row)))
     return ("C", json.dumps(json.loads(row["custom_json"] or "{}"), sort_keys=True))
 
 
@@ -3415,7 +3749,7 @@ def same_format_rule(cu: CurrentUser | None, pi: str, spec: codec.Spec) -> Resol
     if r is None or (cu is not None and r["factory_code"] is not None and not cu.can_read(r["factory_code"])):
         return None
     try:
-        res = resolve(r, pi, SRC_LINE)
+        res = resolve(r, pi, SRC_LINE, fmt=serial_key(spec))
     except BizError:
         return None
     if res.inc is None and res.version is not None and spec_of(res.version) == spec:
@@ -3445,10 +3779,15 @@ def _register(
         mark_second(cu, role_key(res))
     table, btable = reg_table(), bill_table()
     prev = db.one(f"SELECT * FROM {table} WHERE pi_no = %s FOR UPDATE", pi)
-    ident = ("R", int(rule_id)) if rule_id is not None else ("C", json.dumps(custom, sort_keys=True))
     ensure_prefix(cu, prefix, grow)
     now = util.now()
-    cj = None if custom is None else json.dumps(custom, ensure_ascii=False, sort_keys=True)
+    if rule_id is not None:
+        # 规则库规则：登记记住流水格式（同一前缀下各单据可以用不同的格式，2026-12-16，见 reg_pin）；识别码规则不记
+        cj = pin_json(res.spec()) if res.inc is None and res.ready else None
+        ident = ("R", int(rule_id), cj)
+    else:
+        cj = None if custom is None else json.dumps(custom, ensure_ascii=False, sort_keys=True)
+        ident = ("C", json.dumps(custom, sort_keys=True))
     xs = sorted(bills)
     pinned: list[str] = []
     if prev is None or set(xs) >= eligible_bills(pi):
@@ -3514,7 +3853,7 @@ def _use_default(cu: CurrentUser, pi: str, bills: set[str]) -> dict:
     if prev is None:
         raise biz(ErrorCode.RULE_PI_DEFAULT_NONE, pi=pi)
     res = _registered(pi, prev)
-    check_bills_locked(bills, prev["prefix"])
+    check_bills_locked(bills, prev["prefix"], res.spec() if res is not None and res.ready else None)
     xs = sorted(bills)
     gone = sorted(bill_rules(xs))
     if gone:
@@ -3580,7 +3919,7 @@ def select_for_lines(
             grow = None if grow is None else bool(grow)
             if res.fail is not None:
                 raise res.fail
-            check_bills_locked(bills, res.version["prefix"])
+            check_bills_locked(bills, res.version["prefix"], res.spec())
             start = res.seq_start
             if res.inc is not None:
                 # 带识别码：只预显示本 PI 的值（生成时才占用，见 realize）；前缀防重按前缀层文本
@@ -3612,10 +3951,14 @@ def select_for_lines(
         else:
             rule = get_rule(rule_id)
             check_visible(cu, rule)
-            pre = resolve(rule, pi, SRC_LINE)
+            pre = resolve(rule, pi, SRC_LINE, fmt=library_fmt(rule))
             if pre.fail is not None:
                 raise pre.fail
-            check_bills_locked(bills, pre.version["prefix"] if pre.version is not None else None)
+            check_bills_locked(
+                bills,
+                pre.version["prefix"] if pre.version is not None else None,
+                pre.spec() if pre.version is not None else None,
+            )
             res = _resolve_for_select(rule, pi, SRC_LINE)
             rid, cj, start = rule["id"], None, None
             label = f"{rule['rule_code']} v{res.version['version']}"
@@ -3632,7 +3975,14 @@ def select_for_lines(
             grow=res.seq_grow,
             head=None if res.inc is None else res.inc.head,
         )
-        return {"pi_no": pi, "rule": info(res), "lines": n, "layer": layer, "risks": risks}
+        return {
+            "pi_no": pi,
+            "rule": info(res),
+            "lines": n,
+            "layer": layer,
+            "risks": risks,
+            "capacity": capacity(res.spec(), res.seq_grow),
+        }
 
 
 def _resume_released(prefix: str) -> None:
@@ -3716,11 +4066,15 @@ def bind_pi(cu: CurrentUser, pi_in: str | None, rule_id: int | None) -> dict:
     with locks.with_pi_lock(pi), db.tx():
         rule = get_rule(rule_id)
         check_visible(cu, rule)
-        pre = resolve(rule, pi, SRC_PI)
+        pre = resolve(rule, pi, SRC_PI, fmt=library_fmt(rule))
         if pre.fail is not None:
             raise pre.fail
         bills = eligible_bills(pi)
-        check_bills_locked(bills, pre.version["prefix"] if pre.version is not None else None)
+        check_bills_locked(
+            bills,
+            pre.version["prefix"] if pre.version is not None else None,
+            pre.spec() if pre.version is not None else None,
+        )
         res = _resolve_for_select(rule, pi, SRC_PI)
         _register(cu, pi, bills, res, rule["id"], None, None, None, f"{rule['rule_code']} v{res.version['version']}")
         return {"pi_no": pi, "rule": info(replace(res, seq_grow=prefix_grow(res.version["prefix"])))}
@@ -3788,7 +4142,7 @@ def options(pi: str | None, customer: str | None, facs: tuple[str, ...] | None =
         ):
             continue
         vs = versions.get(r["id"], [])
-        res = _resolve_in(r, vs, pi, SRC_LINE) if pi else None
+        res = _resolve_in(r, vs, pi, SRC_LINE, fmt=library_fmt(r, vs)) if pi else None
         # 推荐：本 PI 已用过的规则（有版本归属本 PI），以及早先分类为本 PI / 本 PI 客户的规则
         recommended = (
             (pi and any(v["claimed_pi"] == pi for v in vs))
@@ -3908,9 +4262,10 @@ _REALIZE_LINES: contextvars.ContextVar[list[tuple[str, int]] | None] = contextva
 )
 
 
-def _bind_rule(pi: str, rule_id: int) -> None:
+def _bind_rule(pi: str, rule_id: int, spec: codec.Spec | None = None) -> None:
     """自定义规则存入规则库后：这次生成用的登记改记为这条规则（前缀、起始号不变）——所选单据的单据规则，没有单据规则的
-    单据用的 PI 默认规则；本 PI 别的单据登记了同一个自定义规则（参数完全相同）的也一起改，免得之后再存一次。"""
+    单据用的 PI 默认规则；本 PI 别的单据登记了同一个自定义规则（参数完全相同）的也一起改，免得之后再存一次。
+    spec（普通规则）：登记记住流水格式（reg_pin，2026-12-16 同一前缀下各单据可以用不同的格式）。"""
     lines = _REALIZE_LINES.get() or []
     bills = sorted({no for no, _ in lines})
     own = valid_bill_rules(pi, bills)
@@ -3923,18 +4278,20 @@ def _bind_rule(pi: str, rule_id: int) -> None:
         return
     cs = sorted(customs)
     db.exec(
-        f"UPDATE {reg_table()} SET rule_id = %s, custom_json = NULL WHERE pi_no = %s AND rule_id IS NULL "
+        f"UPDATE {reg_table()} SET rule_id = %s, custom_json = %s WHERE pi_no = %s AND rule_id IS NULL "
         f"AND custom_json IN ({marks(len(cs))})",
         rule_id,
+        pin_json(spec),
         pi,
         *cs,
     )
     db.exec(
-        f"UPDATE {bill_table()} SET rule_id = %s, custom_json = NULL WHERE rule_id IS NULL "
+        f"UPDATE {bill_table()} SET rule_id = %s, custom_json = %s WHERE rule_id IS NULL "
         f"AND custom_json IN ({marks(len(cs))}) AND (pi_no = %s"
         + ("" if not bills else f" OR bill_no IN ({marks(len(bills))})")
         + ")",
         rule_id,
+        pin_json(spec),
         *cs,
         pi,
         *bills,
@@ -3983,7 +4340,7 @@ def _realize(cu: CurrentUser, pi: str, res: Resolved, lines: list[tuple[str, int
         rid = _insert_rule(
             cu, code, name, spec, (PI, pi), " (自定义规则，生成成功后存入规则库)", claimed_pi=pi, factory=owner
         )
-        _bind_rule(pi, rid)
+        _bind_rule(pi, rid, spec)
         return db.one("SELECT * FROM sn_rule_version WHERE rule_id = %s AND version = 1", rid)
     if res.version is None:
         raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
@@ -4003,7 +4360,32 @@ def _realize(cu: CurrentUser, pi: str, res: Resolved, lines: list[tuple[str, int
         "SELECT EXISTS(SELECT 1 FROM sn_rule_version WHERE id = %s AND claimed_pi = %s)", res.version["id"], pi
     ):
         raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
+    _follow_released(cu, pi, res.version)
     return db.one("SELECT * FROM sn_rule_version WHERE id = %s", res.version["id"])
+
+
+def _follow_released(cu: CurrentUser, pi: str, v: dict) -> None:
+    """生成事务内：本 PI 沿用自己的某个流水格式的版本（2026-12-16 同一前缀下可以有几种），这种格式与规则的当前版本
+    不同、且前缀已腾空、只归本 PI（prefix_released）时，规则的当前版本改回这一版（与 _attach 的沿用相同：
+    前缀腾空后换格式、再删光改回原格式）。识别码版本、上限自动突破的版本不动。"""
+    b = base_of(v)
+    if b["id"] != v["id"] or inc_of(v) is not None:
+        return
+    rule = db.one("SELECT * FROM sn_rule WHERE id = %s FOR UPDATE", v["rule_id"])
+    if rule is None or rule["current_version"] == v["version"]:
+        return
+    t = db.one("SELECT * FROM sn_rule_version WHERE rule_id = %s AND version = %s", rule["id"], rule["current_version"])
+    if t is None or inc_of(t) is not None or version_serial(t) == version_serial(v):
+        return
+    if not prefix_released(v["prefix"], pi):
+        return
+    db.exec("UPDATE sn_rule SET current_version = %s WHERE id = %s", v["version"], rule["id"])
+    audit.record(
+        cu,
+        audit.entry(audit.RULE_PREFIX_VERSION)
+        .pi(pi)
+        .info(f"{rule['rule_code']} 沿用 v{v['version']}，前缀 {v['prefix']} 已腾空，当前版本改为 v{v['version']}"),
+    )
 
 
 def _rule_of_prefix_latest(prefix: str) -> dict | None:
@@ -4032,10 +4414,12 @@ def _attach(cu: CurrentUser, pi: str, rule_id: int, spec: codec.Spec, orgs: set[
         rule_id,
         rule["current_version"],
     )
-    # 换了流水格式（进制、流水位数、字符表、附件项次段）：只有前缀已腾空、只归本 PI 时才过得了 check_prefix
-    # （prefix_released）。规则的当前版本跟着换成本 PI 这次用的版本，之后别的 PI 选这条规则按新格式共用，
-    # 旧格式的版本只留作已删号的记录（_retired）
-    reformat = t is not None and not same_seq_format(spec_of(t), spec)
+    # 流水格式（进制、流水位数、字符表）与当前版本不同：2026-12-16 起同一前缀下可以有几种（不同 PI、不同单据），
+    # 为本 PI 另出这种格式的版本，规则的当前版本不变。前缀已腾空、只归本 PI 时与原来相同：规则的当前版本
+    # 跟着换成本 PI 这次用的版本，之后别的 PI 选这条规则按新格式共用，旧格式的版本只留作已删号的记录。
+    # 附件项次段不同只有前缀已腾空时才过得了 check_prefix（_retired）
+    other_fmt = t is not None and not same_seq_format(spec_of(t), spec)
+    reformat = other_fmt and prefix_released(spec.prefix, pi)
     # 规则当前是识别码规则：只有前缀层已腾空、只归本 PI（inc_head_released）或已废弃时才过得了 check_prefix，
     # 本 PI 删光号后同前缀改用普通规则。规则跟着改回普通规则：当前版本换成本 PI 这次用的，清掉适用客户
     from_inc = t is not None and inc_of(t) is not None
@@ -4084,7 +4468,7 @@ def _attach(cu: CurrentUser, pi: str, rule_id: int, spec: codec.Spec, orgs: set[
                 now,
                 used=True,
                 claimed_pi=pi,
-                derived_from=None if t is None or reformat or beside else t["id"],
+                derived_from=None if t is None or other_fmt or beside else t["id"],
             )
             note = f"v{n} {describe(spec)}" + ("，与同名的识别码规则共用这条规则，当前版本不变" if beside else "")
             if reformat:
@@ -4098,7 +4482,7 @@ def _attach(cu: CurrentUser, pi: str, rule_id: int, spec: codec.Spec, orgs: set[
         .pi(pi)
         .info(f"{rule['rule_code']} {note} (自定义规则前缀 {spec.prefix} 已有规则，归到它下面，归属 {pi})"),
     )
-    _bind_rule(pi, rule_id)
+    _bind_rule(pi, rule_id, spec)
     return db.one("SELECT * FROM sn_rule_version WHERE id = %s", vid)
 
 

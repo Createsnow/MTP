@@ -79,11 +79,12 @@ def test_grow_crosses_width_and_each_width_is_a_version(w, api, sql):
     w.generate(pi, lines=[(bill, 2)])
     assert sns(sql, pi)[-5:] == [f"{p}{i}" for i in range(121, 126)]
     assert sql.count("SELECT COUNT(*) FROM sn_rule_version WHERE rule_id = %s", rid) == 2
-    # 同一前缀下仍按原版本的流水格式锁定：2 位可沿用，改成 3 位须换前缀
+    # 2026-12-16 起同一前缀允许不同流水格式：别的 PI 用 3 位可以（同字符表只差位数，编不出相同的号，不提示）；
+    # 已出号的单据按原版本的格式（2 位）锁定
     _, pi2, bill2 = mk(w, ("M1", 1), org=org)
-    assert w.select(pi2, [(bill2, 1)], custom={**c, "seq_len": 3}).code == "RULE_PREFIX_FORMAT_LOCKED"
+    assert ok(w.select(pi2, [(bill2, 1)], custom={**c, "seq_len": 3}))["risks"] == []
     ok(w.select(pi2, [(bill2, 1)], custom=c))  # 别的 PI 同格式可共用这个前缀
-    assert w.select(pi, [(bill, 1)], custom={**c, "seq_len": 3}).code == "RULE_PREFIX_FORMAT_LOCKED"
+    assert w.select(pi, [(bill, 1)], custom={**c, "seq_len": 3}).code == "RULE_BILL_FORMAT_LOCKED"
     # 规则库：突破版本列在版本里，当前版本仍是原版本
     view = next(r for r in ok(api.get(f"/api/rules?q={pi}", w.admin)).body if r["rule"]["id"] == rid)
     assert view["current"]["seq_len"] == 2 and sorted(v["seq_len"] for v in view["versions"]) == [2, 3]

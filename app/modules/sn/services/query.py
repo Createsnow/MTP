@@ -92,19 +92,41 @@ def read_scope(cu: CurrentUser, factory: str | None, pi: str | None, pi_all: boo
 def _seq_of(text: str, specs: list[codec.Spec], pi: str = "") -> int | None:
     """流水号（可省略左侧补位）或完整 SN → 十进制流水；按 PI 用过的规则版本逐个试。
     完整 SN 能按本 PI 两个以上不同前缀的规则反解时（前缀互为开头，2026-12-15 起允许）不猜，报
-    QUERY_RANGE_AMBIGUOUS（号池里有这个号时按号池精确取，不走这里）。"""
+    QUERY_RANGE_AMBIGUOUS（号池里有这个号时按号池精确取，不走这里）。2026-12-16 起同一前缀下可以有几种流水格式：
+    只给流水号、或完整 SN 按同一前缀的几种格式解出的流水不同时（如 0010 按十进制为 10、按十六进制为 16）也报它，
+    请输入号池里存在的完整 SN。"""
     for s in specs:
-        if len(text) <= s.seq_len and all(c in s.charset for c in text):
+        if _serial_fits(text, s):
             n = codec.decode_seq(text, s)
             if n is not None:
+                other = [x for x in specs if _serial_fits(text, x) and codec.decode_seq(text, x) not in (None, n)]
+                if other:
+                    raise biz(ErrorCode.QUERY_RANGE_AMBIGUOUS, value=text, pi=pi, prefixes=_labels([s, *other]))
                 return n
         hit = codec.parse(text, s)
         if hit is not None:
             both = sorted({x.prefix for x in specs if x.prefix != s.prefix and codec.parse(text, x) is not None})
             if both:
                 raise biz(ErrorCode.QUERY_RANGE_AMBIGUOUS, value=text, pi=pi, prefixes="、".join([s.prefix, *both]))
+            other = [x for x in specs if x.prefix == s.prefix and codec.parse(text, x) not in (None, hit)]
+            if other:
+                raise biz(ErrorCode.QUERY_RANGE_AMBIGUOUS, value=text, pi=pi, prefixes=_labels([s, *other]))
             return hit
     return None
+
+
+def _serial_fits(text: str, s: codec.Spec) -> bool:
+    return len(text) <= s.seq_len and all(c in s.charset for c in text)
+
+
+def _labels(specs: list[codec.Spec]) -> str:
+    """歧义提示里的前缀及流水格式（同一前缀几种格式时按格式区分），去重、按先后。"""
+    out: list[str] = []
+    for x in specs:
+        t = f"{x.prefix}（{rules.serial_text(rules.serial_key(x))}）"
+        if t not in out:
+            out.append(t)
+    return "、".join(out)
 
 
 def seq_range(f: Filter) -> tuple[str, int | None, int | None, str | None] | None:

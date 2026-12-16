@@ -386,6 +386,7 @@ def _rule2_context(pi: str, customer: str, facs: tuple[str, ...] | None, prefix2
             "rule_options": rules.options(pi, customer, facs),
             "rule_prefix": rules.pi_prefix(pi),
             "prefix_locked": rules.pi_prefix_locked(pi),
+            "bill_formats": rules.pi_bill_formats(pi),
             "rule": rules.info(rules.pi_default(pi)),
             "counter": {"prefix": prefix2, "last_seq_dec": last2, "next_seq": last2 + 1},
         }
@@ -601,9 +602,11 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
         "pi_rule": rules.info(rules.pi_default(pi)),
         # 「选规则」的默认前缀：本 PI 已生成的号还在时为已用的前缀及其格式（见 rules.pi_prefix）
         "rule_prefix": rules.pi_prefix(pi),
-        # 本 PI 已占用的前缀 → 锁定的格式（进制、流水位数不能改；号全部删掉后仍锁定，
-        # 前缀已腾空、只归本 PI 时不锁定，见 rules.pi_prefix_locked）
+        # 本 PI 已占用的前缀 → 用过的格式（2026-12-16 起只作「选规则」的默认格式与附件项次段锁定；前缀已腾空、
+        # 只归本 PI 时不列出，见 rules.pi_prefix_locked）
         "prefix_locked": rules.pi_prefix_locked(pi),
+        # 有号的单据 → 号上的前缀与流水格式（流水格式按单据锁定，见 rules.pi_bill_formats）
+        "bill_formats": rules.pi_bill_formats(pi),
         "limits": generate.limits(),
         "running_job": None if running is None else generate.progress(running["gen_batch"]),
         "jobs": generate.jobs(pi, 20, facs),

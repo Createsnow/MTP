@@ -95,6 +95,7 @@
   "RULE_USED_FORMAT_LOCKED": "Quy tắc {rule_code} đã dùng để tạo số, không thể đổi tiền tố, hệ cơ số, số chữ số và bộ ký tự; mỗi tiền tố một quy tắc, vui lòng tạo quy tắc mới (tiền tố mới)",
   "RULE_PI_PREFIX_LOCKED": "PI {pi} đã tạo số với tiền tố {prefix}; mỗi PI chỉ dùng một tiền tố quy tắc, không thể đổi sang {new}. Muốn đổi chiều dài, đơn vị, hậu tố hãy sửa trong \"Chọn quy tắc → Tùy chỉnh\"",
   "RULE_BILL_PREFIX_LOCKED": "Phiếu {bill_no} đã tạo số với tiền tố {prefix}, không thể đổi sang {new} (chỉ chọn lại được sau khi xóa hết số). Muốn đổi chiều dài, đơn vị, hậu tố hãy sửa trong \"Chọn quy tắc → Tùy chỉnh\"",
+  "RULE_BILL_FORMAT_LOCKED": "Phiếu {bill_no} đã tạo số với tiền tố {prefix} theo {format}, không thể đổi sang {new} (chỉ đổi định dạng dãy số sau khi xóa hết số)",
   "RULE_PI_DEFAULT_NONE": "PI {pi} chưa có quy tắc mặc định, vui lòng chọn quy tắc",
   "RULE_PREFIX_GROW_LOCKED": "Dãy số của tiền tố {prefix} đã vượt số chữ số của quy tắc (đã tự mở rộng); không thể tắt tự mở rộng",
   "RULE_LINE_REQUIRED": "Vui lòng chọn dòng vật tư",

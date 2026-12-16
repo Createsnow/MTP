@@ -117,7 +117,7 @@ def test_custom_rule_reuses_same_format_rule_and_continues_serials(w, api, sql):
     rid = sql.scalar("SELECT id FROM sn_rule WHERE category_scope = 'PI' AND category_value = %s", p1)
     r = ok(w.select(p2, [(b2, 1)], custom={**c, "seq_grow": True}))["rule"]
     assert (r["rule_id"], r["plan"], r["seq_grow"]) == (rid, "SHARE", True)
-    assert (reg(sql, p2)["rule_id"], reg(sql, p2)["custom_json"]) == (rid, None)
+    assert (reg(sql, p2)["rule_id"], reg(sql, p2)["custom_json"]) == (rid, '{"fmt": [10, 4, "0123456789"]}')
     w.generate(p2)
     assert [x["sn"] for x in sql.all("SELECT sn FROM sn_item WHERE pi_no = %s ORDER BY seq_dec", p2)] == [
         f"{pre}{i:04d}" for i in (6, 7, 8)

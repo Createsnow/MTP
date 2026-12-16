@@ -158,16 +158,18 @@ def test_released_prefix_allows_format_change_after_delete(w, api, sql):
         rid,
     )
     assert (cur["seq_len"], cur["claimed_pi"], cur["derived_from"]) == (6, pi, None), "当前版本换成新格式"
-    # 有号后又锁定：改回 4 位须换新前缀
-    assert w.select(pi, [(b, 1)], custom=custom(pre)).code == "RULE_PREFIX_FORMAT_LOCKED"
+    # 有号后这张单据又锁定格式（2026-12-16 按单据锁定）
+    assert w.select(pi, [(b, 1)], custom=custom(pre)).code == "RULE_BILL_FORMAT_LOCKED"
     # 别的 PI 选这条规则：按新格式共用，流水接续
     _, p2, b2 = mk(w, ("M1", 1), org=org)
     ok(w.select(p2, [(b2, 1)], rule_id=rid))
     w.generate(p2)
     assert sns(sql, p2) == [f"{pre}000003"]
-    # 别的 PI 用旧格式：锁定
+    # 别的 PI 用旧格式：可以（2026-12-16），共用计数器，位数不同不提示重号风险
     _, p3, b3 = mk(w, ("M1", 1), org=org)
-    assert w.select(p3, [(b3, 1)], custom=custom(pre)).code == "RULE_PREFIX_FORMAT_LOCKED"
+    assert ok(w.select(p3, [(b3, 1)], custom=custom(pre)))["risks"] == []
+    w.generate(p3)
+    assert sns(sql, p3) == [f"{pre}0004"]
 
 
 def test_released_prefix_revert_format(w, api, sql):
@@ -189,8 +191,8 @@ def test_released_prefix_revert_format(w, api, sql):
 
 
 def test_prefix_not_released_when_other_pi_used_or_registered(w, api, sql):
-    """别的 PI 用过（号还在）或登记过这个前缀：本 PI 号全删掉后格式仍锁定；改用与它互为开头的前缀不拦（2026-12-15），
-    提示重号风险。"""
+    """别的 PI 用过（号还在）或登记过这个前缀：本 PI 号全删掉后前缀仍不算腾空；2026-12-16 起换流水格式照样可以
+    （共用计数器，规则的当前版本不变）；改用与它互为开头的前缀不拦（2026-12-15），提示重号风险。"""
     org = w.org(uid("O")[:10])
     pre = P()
     _, p1, b1 = mk(w, ("M1", 2), org=org)
@@ -201,13 +203,17 @@ def test_prefix_not_released_when_other_pi_used_or_registered(w, api, sql):
     ok(w.select(p2, [(b2, 1)], custom=custom(pre)))
     ok(w.delete(p1, bills=[b1]))
     assert _ctx(api, w, p1)["prefix_locked"].get(pre), "别的 PI 登记过：仍锁定"
-    assert w.select(p1, [(b1, 1)], custom=custom(pre, seq_len=6)).code == "RULE_PREFIX_FORMAT_LOCKED"
+    assert ok(w.select(p1, [(b1, 1)], custom=custom(pre, seq_len=6)))["risks"] == []
     assert pre in [x["other"] for x in ok(w.select(p1, [(b1, 1)], custom=custom(pre + "9")))["risks"]]
     # 别的 PI 生成了（号还在）
     w.generate(p2)
-    assert w.select(p1, [(b1, 1)], custom=custom(pre, seq_len=6)).code == "RULE_PREFIX_FORMAT_LOCKED"
     risk = ok(w.select(p1, [(b1, 1)], custom=custom(pre + "9")))["risks"]
     assert [(x["other"], x["generated"]) for x in risk] == [(pre, True)]
+    ok(w.select(p1, [(b1, 1)], custom=custom(pre, seq_len=6)))
+    w.generate(p1)
+    assert sns(sql, p1) == [f"{pre}000003", f"{pre}000004"], "共用计数器（p1 删号回退了计数器），接在 p2 的 1-2 之后"
+    rid = sql.scalar("SELECT id FROM sn_rule WHERE prefix = %s", pre)
+    assert sql.scalar("SELECT current_version FROM sn_rule WHERE id = %s", rid) == 1, "前缀没腾空：当前版本不变"
 
 
 def test_released_prefix_allows_overlapping_prefix(w, api, sql):

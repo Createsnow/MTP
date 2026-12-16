@@ -142,7 +142,8 @@ def test_inc_heads_overlap_not_blocked(w, sql):
 
 
 def test_segment_equals_plain_prefix(w, sql):
-    """号段的完整前缀正好等于普通前缀：格式相同时共用这个前缀、流水一起排（不会重号）；格式不同报格式锁定。"""
+    """号段的完整前缀正好等于普通前缀：共用这个前缀、流水一起排（不会重号）；2026-12-16 起格式不同（位数不同）
+    也可以，按各自位数写号。"""
     org = w.org(uid("O")[:10])
     pre = P()
     _, a, ba = mk(w, ("M1", 2), org=org)
@@ -157,7 +158,11 @@ def test_segment_equals_plain_prefix(w, sql):
     ok(w.select(a2, [(ba2, 1)], custom=plain(pre2 + "0", seq_len=5)))
     w.generate(a2)
     _, b2, bb2 = mk(w, ("M1", 1), org=org, customer=C())
-    assert w.select(b2, [(bb2, 1)], custom=inc(pre2)).code == "RULE_PREFIX_FORMAT_LOCKED"
+    ok(w.select(b2, [(bb2, 1)], custom=inc(pre2)))
+    w.generate(b2)
+    assert sns(sql, b2) == [f"{pre2}00002"], "位数不同也共用计数器"
     # 反方向：号段在先，普通前缀等于它、格式不同
     _, a3, ba3 = mk(w, ("M1", 1), org=org)
-    assert w.select(a3, [(ba3, 1)], custom=plain(pre + "0", seq_len=5)).code == "RULE_PREFIX_FORMAT_LOCKED"
+    ok(w.select(a3, [(ba3, 1)], custom=plain(pre + "0", seq_len=5)))
+    w.generate(a3)
+    assert sns(sql, a3) == [f"{pre}000005"]

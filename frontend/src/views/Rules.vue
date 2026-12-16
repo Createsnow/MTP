@@ -41,6 +41,10 @@
               <!-- 字符表不是该进制默认字符表：标「自定义字符表」，悬停显示完整字符表 -->
               <el-tag v-if="normCharset(cur.base, cur.charset)" type="warning" effect="plain" class="sn-mono" :title="cur.charset">
                 {{ t("generate.rule.charsetTag") }}</el-tag>
+              <!-- 同一前缀下在用的流水格式有几种（2026-12-16，共用流水计数器）：标「N 种流水格式」，悬停列出各格式及其 PI -->
+              <el-tooltip v-if="(cur.formats?.length ?? 0) > 1" placement="bottom" :content="formatsTip(cur)">
+                <el-tag type="warning" effect="plain">{{ t("rules.formatsTag", { n: cur.formats.length }) }}</el-tag>
+              </el-tooltip>
               <el-tag :type="cur.used ? 'success' : 'info'" effect="light">{{ cur.used ? t("rules.used") : t("rules.unused") }}</el-tag>
               <el-tag v-if="cur.role === 2" type="warning" effect="plain">{{ t("rules.roleSecond") }}</el-tag>
               <!-- 重号风险（2026-12-15）：与这些前缀互为开头、可能编出相同号（不拦，生成时逐号查重） -->
@@ -289,17 +293,23 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { api } from "@/api";
-import { type DupRisk, riskLines } from "@/views/generate/dupRisk";
+import { type DupRisk, fmtText, riskLines } from "@/views/generate/dupRisk";
 import FactorySelect from "@/components/FactorySelect.vue";
 import HelpTip from "@/components/HelpTip.vue";
 import PageHead from "@/components/PageHead.vue";
 import { usePageRefresh } from "@/composables/usePageRefresh";
+/** 同一前缀下各流水格式的说明（2026-12-16）：10进制4位（PI：…）；16进制4位（PI：…） */
+type PrefixFormat = { base: number; seq_len: number; charset: string; pis: string[]; used: boolean };
 import { BASES, CHARSETS } from "@/constants";
 import { charsetError, growWarn, normCharset } from "@/snParts";
 import { useFactories } from "@/composables/useFactories";
 import { useAuthStore } from "@/stores/auth";
 
 const { t } = useI18n();
+const formatsTip = (g: { formats?: PrefixFormat[] }) =>
+  t("rules.formatsTip", {
+    list: (g.formats ?? []).map((f) => fmtText(f, t) + (f.pis.length ? t("dupSn.riskPis", { pis: f.pis.join("、") }) : "")).join("；"),
+  });
 const store = useAuthStore();
 const { factories } = useFactories();
 const factoryName = (code: string) => {

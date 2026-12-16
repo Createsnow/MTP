@@ -125,19 +125,17 @@ def test_custom_charset_rejected(w, api, sql, charset, code):
 
 
 def test_charset_locked_under_prefix(w, api, sql):
-    """同一前缀下字符表锁定：别的 PI 用这个前缀时字符表不同（含不传 = 默认）报 RULE_PREFIX_FORMAT_LOCKED
-    （带已用字符表），相同时共用前缀、流水接在共同的最大号之后。"""
+    """同一前缀下字符表不同（2026-12-16 起允许，共用流水计数器）：别的 PI 用这个前缀时字符表不同（含不传 = 默认）
+    提示重号风险（同位数、字符表有相同字符），相同时共用前缀、流水接在共同的最大号之后。"""
     org = w.org(uid("O")[:10])
     _, pi, bill = mk(w, ("M1", 1), org=org)
     p = P()
     ok(w.select(pi, [(bill, 1)], custom=custom(p, charset=REV10)))
     w.generate(pi)
     _, p2, b2 = mk(w, ("M1", 1), org=org)
-    for bad in (custom(p), custom(p, charset="0987654321")):
-        r = w.select(p2, [(b2, 1)], custom=bad)
-        assert r.code == "RULE_PREFIX_FORMAT_LOCKED", str(bad)
-        assert r.body["params"]["charset"] == REV10
-        assert REV10 in r.body["message"]
+    for other in (custom(p), custom(p, charset="0987654321")):
+        risk = ok(w.select(p2, [(b2, 1)], custom=other))["risks"]
+        assert [(x["kind"], x["fmt"]["charset"]) for x in risk] == [("FORMAT", REV10)], str(other)
     ok(w.select(p2, [(b2, 1)], custom=custom(p, charset=REV10)))
     w.generate(p2)
     assert sns(sql, p2) == [f"{p}997"]

@@ -147,6 +147,10 @@ class ErrorCode(Enum):
         "单据 {bill_no} 已用前缀 {prefix} 生成过号，不能改用 {new}（号全部删掉后才能改选）；"
         "要改米数、单位、后缀请在「选规则 → 自定义」中修改",
     )
+    RULE_BILL_FORMAT_LOCKED = (
+        409,
+        "单据 {bill_no} 已按前缀 {prefix}、{format} 生成过号，不能改用 {new}（号全部删掉后才能换流水格式）",
+    )
     RULE_PI_DEFAULT_NONE = (400, "PI {pi} 还没有默认规则，请选规则")
     RULE_PREFIX_GROW_LOCKED = (409, "前缀 {prefix} 的流水已超出规则位数（已自动突破），不能关闭流水上限自动突破")
     RULE_LINE_REQUIRED = (400, "请选择物料行")

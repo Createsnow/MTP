@@ -78,15 +78,17 @@ def test_shared_prefix_library_rule_continues_after_other_pi(w, api, sql):
 
 def test_shared_prefix_custom_rule_and_format_lock(w, api, sql):
     """自定义规则用别的 PI 已用的前缀：共用前缀，归到这个前缀的规则下（后缀不同时为本 PI 另出版本，不另建规则），
-    流水接在后面；进制或位数不同报格式锁定；规则库新建同前缀的规则照旧报前缀冲突。"""
+    流水接在后面；进制或位数不同也可以（2026-12-16，共用计数器；位数不同不提示，同位数换进制提示重号风险）；
+    规则库新建同前缀的规则照旧报前缀冲突。"""
     _, p1, b1 = mk(w, ("M1", 4))
     _, p2, b2 = mk(w, ("M1", 3))
     pre = P()
     c = m(prefix=pre, base=10, seq_len=5, with_length=False)
     ok(w.select(p1, [(b1, 1)], custom=c))
     w.generate(p1)
-    assert w.select(p2, [(b2, 1)], custom={**c, "seq_len": 6}).code == "RULE_PREFIX_FORMAT_LOCKED"
-    assert w.select(p2, [(b2, 1)], custom={**c, "base": 16}).code == "RULE_PREFIX_FORMAT_LOCKED"
+    assert ok(w.select(p2, [(b2, 1)], custom={**c, "seq_len": 6}))["risks"] == []
+    risks = ok(w.select(p2, [(b2, 1)], custom={**c, "base": 16}))["risks"]
+    assert [(x["other"], x["kind"]) for x in risks] == [(pre, "FORMAT")]
     ok(w.select(p2, [(b2, 1)], custom={**c, "suffix": "Z"}))
     w.generate(p2)
     assert [r["sn"] for r in sql.all("SELECT sn FROM sn_item WHERE pi_no = %s ORDER BY seq_dec", p2)] == [

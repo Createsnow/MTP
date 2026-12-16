@@ -679,7 +679,8 @@ def _seq_set(ranges) -> list[int]:
 
 def _dup_needed(todo: list[Line], dual: bool) -> bool:
     """要不要逐号查重：本次的前缀（双 SN 含第二前缀）与别的前缀互为开头（rules.overlap_exists），或规则带附件项次且
-    后连接符拼不开（项次 1 + 流水 10001 与项次 11 + 流水 0001 相同）。都不是时编不出与别人相同的号，不查。"""
+    后连接符拼不开（项次 1 + 流水 10001 与项次 11 + 流水 0001 相同），或同一前缀下有可能重号的别的流水格式
+    （2026-12-16，见 _dup_needed_specs）。都不是时编不出与别人相同的号，不查。"""
     specs = {x.res.spec() for x in todo if x.res is not None and x.res.ready}
     if dual:
         specs |= {x.res2.spec() for x in todo if x.res2 is not None and x.res2.ready}
@@ -687,6 +688,9 @@ def _dup_needed(todo: list[Line], dual: bool) -> bool:
 
 
 def _dup_needed_specs(specs) -> bool:
+    """2026-12-16 起同一前缀下可以有几种流水格式：本次的格式与前缀下在用的别的格式（rules.format_risk_exists）、
+    或本次里同一前缀的几种格式之间（rules.specs_format_risk）可能编出相同的号时也要查。"""
+    specs = list(specs)
     memo: dict[str, bool] = {}
     for sp in specs:
         if sp.with_attach and not sp.attach_safe:
@@ -695,7 +699,9 @@ def _dup_needed_specs(specs) -> bool:
             memo[sp.prefix] = rules.overlap_exists(sp.prefix)
         if memo[sp.prefix]:
             return True
-    return False
+    if rules.specs_format_risk(specs):
+        return True
+    return any(rules.format_risk_exists(sp) for sp in specs)
 
 
 def _line_sns(src: tuple):
@@ -920,6 +926,9 @@ class Line:
     #: 所在单据自己生成、还没删的号的前缀（单据前缀锁定；没号为 None）
     locked: str | None = None
     locked2: str | None = None
+    #: 所在单据自己生成、还没删的号的流水格式（单据流水格式锁定，2026-12-16；没号为 None）
+    locked_fmt: tuple | None = None
+    locked_fmt2: tuple | None = None
     #: 导入到这一行的号的枚数（见 import_own；已计入 own）：导入的号与生成的号一样占本行额度
     imported: int = 0
 
@@ -968,10 +977,14 @@ def load_lines_of(groups: dict[str, list[tuple[str, int]]]) -> dict[str, list[Li
         eff2: dict[str, dict | None] = {}
         used = rules.bills_used_prefixes(pbills)
         used2: dict[str, str] = {}
+        # 有号的单据的流水格式（单据流水格式锁定）：只在同一前缀下有几种流水格式时才会不同，按单据取一枚号即可
+        fmts = rules.bills_used_formats(sorted(used))
+        fmts2: dict = {}
         if dual:
             with rules.second():
                 eff2 = rules.effective_regs(pi, pbills, regs2.get(pi))
                 used2 = rules.bills_used_prefixes(pbills)
+                fmts2 = rules.bills_used_formats(sorted(used2))
         memo_res: dict[tuple, rules.Resolved | None] = {}
 
         def res_of(row: dict | None, second: bool, pi: str = pi, memo_res: dict = memo_res):
@@ -1029,6 +1042,8 @@ def load_lines_of(groups: dict[str, list[tuple[str, int]]]) -> dict[str, list[Li
                 reg_prefix2=None if reg2 is None else reg2["prefix"],
                 locked=used.get(k[0]),
                 locked2=used2.get(k[0]),
+                locked_fmt=(fmts.get(k[0]) or (None, None))[1],
+                locked_fmt2=(fmts2.get(k[0]) or (None, None))[1],
                 imported=imported.get(k, 0),
             )
             _check(line, reg, taken, reg2)
@@ -1089,11 +1104,16 @@ def import_own(bills) -> dict[tuple[str, int], int]:
 
 
 def _rule_issue(
-    line: Line, res: rules.Resolved | None, reg: dict | None, taken: dict, locked: str | None = None
+    line: Line,
+    res: rules.Resolved | None,
+    reg: dict | None,
+    taken: dict,
+    locked: str | None = None,
+    locked_fmt: tuple | None = None,
 ) -> str | None:
     """规则这一项的生成条件：NO_RULE 没选规则 / RULE_PREFIX 前缀不能用 / RULE_PI_PREFIX 与登记的前缀不同 /
-    RULE_BILL_LOCKED 单据已用别的前缀出号（如单据在金蝶改了 PI 后沿用的新 PI 默认规则是别的前缀），
-    须选这个前缀的规则。"""
+    RULE_BILL_LOCKED 单据已用别的前缀或别的流水格式出号（如单据在金蝶改了 PI 后沿用的新 PI 默认规则是别的前缀，
+    或同一前缀的别的流水格式，2026-12-16），须选与它相同的规则。"""
     if res is None:
         return "NO_RULE"
     if not res.ready:
@@ -1109,6 +1129,12 @@ def _rule_issue(
         return "RULE_PI_PREFIX"
     if locked is not None and res.spec().prefix != locked:
         return "RULE_BILL_LOCKED"
+    if locked_fmt is not None:
+        mk = ("fmt", res.version.get("id"), res.spec())
+        if mk not in taken:
+            taken[mk] = rules.version_serial(res.version)
+        if taken[mk] != tuple(locked_fmt):
+            return "RULE_BILL_LOCKED"
     return None
 
 
@@ -1128,13 +1154,13 @@ def _check(line: Line, reg: dict | None, taken: dict, reg2: dict | None = None) 
         return
     if line.block:
         line.issues.append(line.block)
-    code = _rule_issue(line, line.res, reg, taken, line.locked)
+    code = _rule_issue(line, line.res, reg, taken, line.locked, line.locked_fmt)
     if code is not None:
         line.issues.append(code)
     spec = line.res.spec() if line.res is not None and line.res.ready else None
     specs = [spec]
     if line.dual:
-        code = _rule_issue(line, line.res2, reg2, taken, line.locked2)
+        code = _rule_issue(line, line.res2, reg2, taken, line.locked2, line.locked_fmt2)
         if code is not None:
             line.issues.append(ISSUE2[code])
         specs.append(line.res2.spec() if line.res2 is not None and line.res2.ready else None)
@@ -2420,8 +2446,14 @@ def _resolved_of(pi: str, x: dict) -> rules.Resolved:
     rule = db.one("SELECT * FROM sn_rule WHERE id = %s FOR UPDATE", x["rule_id"])
     if rule is None:
         raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
-    # 按预演时用的那一种（同名的普通规则与识别码规则挂在同一条规则下时，见 rules.resolve 的 kind）
-    res = rules.resolve(rule, pi, rules.SRC_LINE, rules.version_kind(x["version_id"], x["rule_plan"]))
+    # 按预演时用的那一种（同名的普通规则与识别码规则挂在同一条规则下时，见 rules.resolve 的 kind）与那一种流水格式
+    # （同一前缀下各单据可以用不同的流水格式，2026-12-16）
+    kind = rules.version_kind(x["version_id"], x["rule_plan"])
+    fmt = None
+    if kind != rules.KIND_INC and x["version_id"] is not None:
+        v = db.one("SELECT * FROM sn_rule_version WHERE id = %s", x["version_id"])
+        fmt = None if v is None else rules.version_serial(v)
+    res = rules.resolve(rule, pi, rules.SRC_LINE, kind, fmt)
     if res.version is None or res.version["id"] != x["version_id"]:
         raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
     return res

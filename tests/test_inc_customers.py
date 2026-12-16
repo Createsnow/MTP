@@ -157,7 +157,8 @@ def test_released_segment_can_be_picked_and_readd_takes_new_value(w, api, sql):
     pa2, ba2 = mk(w, org, a)
     pv = ok(api.post("/api/rules/preview", inc(head, 0, 9, pi_no=pa2), w.admin))
     assert pv["inc"]["value"] == 2 and [f["value"] for f in pv["inc"]["free"]] == [1]
-    assert w.select(pa2, [(ba2, 1)], custom=inc(head, 0, 9, seq_len=5, inc_pick=1)).code == "RULE_PREFIX_FORMAT_LOCKED"
+    # 2026-12-16 起同一前缀（号段完整前缀）允许不同流水格式：位数不同也可以改选
+    ok(w.select(pa2, [(ba2, 1)], custom=inc(head, 0, 9, seq_len=5, inc_pick=1)))
     assert w.select(pa2, [(ba2, 1)], custom=inc(head, 0, 9, inc_pick=3)).code == "RULE_INC_PICK_INVALID"
     r = ok(w.select(pa2, [(ba2, 1)], custom=inc(head, 0, 9, inc_pick=1)))["rule"]
     assert r["inc"]["prefix"] == f"{head}1"

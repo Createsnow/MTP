@@ -3,19 +3,57 @@
 type T = (key: string, params?: Record<string, unknown>) => string;
 
 /** 后台 risks 的一条：prefix 本次前缀，other 与之互为开头的前缀，pis 用 other 的 PI（最多 5 个），pi_count 合计，
- *  generated other 上现在有号，range 可能重号的流水范围（短前缀的流水，给不出为 null）。 */
+ *  generated other 上现在有号，range 可能重号的流水范围（短前缀的流水，给不出为 null）。
+ *  kind = FORMAT（2026-12-16）：同一前缀下别的流水格式（other 即本前缀，fmt 为那种格式，generated 为那种格式生成过号）。 */
 export interface DupRisk {
   prefix: string;
   other: string;
+  kind?: "PREFIX" | "FORMAT";
+  fmt?: { base: number; seq_len: number; charset: string } | null;
   pis: string[];
   pi_count: number;
   generated: boolean;
   range: { prefix: string; start: number; end: number } | null;
 }
 
+/** 默认字符表（同后台 DEFAULT_CHARSETS）：前 base 个 0-9A-Z */
+const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/** 流水格式文字：10进制4位，自定义字符表时带上字符表 */
+export function fmtText(f: { base: number; seq_len: number; charset?: string | null }, t: T): string {
+  const own = f.charset && f.charset !== DIGITS.slice(0, f.base) ? t("dupSn.fmtCharset", { charset: f.charset }) : "";
+  return t("dupSn.fmt", { base: f.base, len: f.seq_len }) + own;
+}
+
+/** 后台 capacity（rules.capacity，2026-12-16）：前缀最大号已到本格式的上限；grow 开着时 width 为下一个号的位数 */
+export interface Capacity {
+  prefix: string;
+  seq_len: number;
+  max_seq: number;
+  last: number;
+  grow: boolean;
+  width: number | null;
+  base: number;
+  charset: string;
+}
+
+export function capacityLine(c: Capacity | null | undefined, t: T): string {
+  if (!c) return "";
+  const format = fmtText({ base: c.base ?? 10, seq_len: c.seq_len, charset: c.charset }, t);
+  const p = { prefix: c.prefix, last: c.last, format, width: c.width ?? "" };
+  return c.grow && c.width ? t("dupSn.capGrow", p) : t("dupSn.capFull", p);
+}
+
 export function riskLines(risks: DupRisk[] | undefined | null, t: T): string[] {
   return (risks || []).map((r) => {
     const more = r.pi_count > r.pis.length ? t("dupSn.riskMore", { n: r.pi_count }) : "";
+    if (r.kind === "FORMAT")
+      return t("dupSn.riskFormat", {
+        prefix: r.prefix,
+        format: r.fmt ? fmtText(r.fmt, t) : "",
+        state: r.generated ? t("dupSn.riskFormatHas") : t("dupSn.riskFormatNone"),
+        pis: r.pis.length ? t("dupSn.riskPis", { pis: r.pis.join("、") + more }) : "",
+      });
     return t("dupSn.riskLine", {
       prefix: r.prefix,
       other: r.other,
