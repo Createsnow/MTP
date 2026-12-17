@@ -423,7 +423,9 @@ def test_locale_json_matches_sources(tmp_path, capsys):
 #: 改了的脚本不会在已建好的库上再执行（只报 migration_checksum_mismatch），正式库从此与代码对不上。
 #: 表结构变化一律新增 V{n}__说明.sql（增量：加表、加字段、加索引；规范见《模块化单体改造方案》9.2），发布后登记到这里。
 RELEASED_MIGRATIONS = {
-    "V1__init.sql": 314058495,
+    # 2026-12-17 托号登记的三张 rpt_plt_ 表写进 V1（同 2026-12-15 的 0832箱号登记）：
+    # 校验和随之变化，开发 / 测试库按运维手册 6.3 重建
+    "V1__init.sql": 381585519,
     # 前缀历史水位 + 前缀历史用量（2026-12-14）：正式库只从测试库带规则、不带号时防重，规则库显示测试库的用量
     # （运维手册 4.4）
     "V2__prefix_floor.sql": 1492095834,
@@ -446,12 +448,12 @@ def test_migration_flyway_checksum():
     ours = {m.script: m for m in migrations()}
     assert ours["V1__init.sql"].checksum() == RELEASED_MIGRATIONS["V1__init.sql"]
     statements = ours["V1__init.sql"].statements()
-    assert len(statements) == 54
+    assert len(statements) == 57
     text = "\n".join(statements)
-    # 脚本独立完整：53 张表（46 张 sn_ 表 + 登记管理 7 张 rpt_ 表）各一条 CREATE TABLE
+    # 脚本独立完整：56 张表（46 张 sn_ 表 + 登记管理 10 张 rpt_ 表）各一条 CREATE TABLE
     # 加 sn_sync_state 初始行，不用 ALTER 等语句事后补字段、补索引
     kinds = [" ".join(s.split()[:2]).upper() for s in statements]
-    assert kinds.count("CREATE TABLE") == 53 and kinds.count("INSERT INTO") == 1, kinds
+    assert kinds.count("CREATE TABLE") == 56 and kinds.count("INSERT INTO") == 1, kinds
     for table in (
         "sn_line_count",
         # 物料行补填（2026-11-30 由 sn_line_attach / sn_line_length / sn_line_unit 合并）
@@ -488,10 +490,14 @@ def test_migration_flyway_checksum():
         # 0832箱号登记（2026-12-15，开发阶段清库重建，直接放 V1）
         "rpt_box_pi",
         "rpt_box_batch",
+        # 托号登记（2026-12-17，同样直接放 V1）
+        "rpt_plt_group",
+        "rpt_plt_pallet",
+        "rpt_plt_line",
     ):
         assert f"CREATE TABLE {table}" in text, table
     # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：
-    # V1 的 53 张 + V2 的 2 张 + V3 托号登记的 3 张（rpt_plt_group / rpt_plt_pallet / rpt_plt_line）
+    # V1 的 56 张 + V2 的 2 张
     tables = schema_tables()
     assert len(tables) == len(set(tables)) == 58, tables
     for table in tables:

@@ -100,7 +100,7 @@ TABLE_OWNER: dict[str, str] = {
     # 登记管理 · 0832箱号登记（V1，2026-12-15）：订单 PI、批次
     "rpt_box_pi": "report",
     "rpt_box_batch": "report",
-    # 登记管理 · 托号登记（V3，2026-12-17）：装托单、托、托上的箱号段
+    # 登记管理 · 托号登记（V1，2026-12-17）：装托单、托、托上的箱号段
     "rpt_plt_group": "report",
     "rpt_plt_pallet": "report",
     "rpt_plt_line": "report",
