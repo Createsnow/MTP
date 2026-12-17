@@ -18,8 +18,6 @@ M = {
 "dupSn.riskNone": ("还没有号", "has no SNs yet", "chưa có số"),
 "dupSn.riskPis": ("，用于 PI：{pis}", ", used by PI: {pis}", ", dùng cho PI: {pis}"),
 "dupSn.riskMore": (" 等 {n} 个", " and {n} in total", " v.v., tổng {n}"),
-"dupSn.riskTag": ("重号风险", "Duplicate risk", "Nguy cơ trùng số"),
-"dupSn.riskTagTip": ("与这些前缀一个是另一个的开头，可能编出相同的号：{list}", "One of this prefix and these prefixes starts with the other, so the same SN may be produced: {list}", "Tiền tố này và các tiền tố sau, một cái là phần đầu của cái kia, có thể tạo ra cùng một số: {list}"),
 "dupSn.title": ("本批有 {n} 枚号与已有号重号（占本次排到的号的 {percent}%）", "{n} SNs in this batch duplicate existing SNs ({percent}% of the SNs drawn)", "Lô này có {n} số trùng với số đã có ({percent}% số đã xếp)"),
 "dupSn.hint": ("可跳过这些号继续生成（跳过的号不用，后面的号补足数量，谁先生成谁用）；或取消，回去改规则或改前缀。", "Skip these SNs and continue (skipped SNs are not used; later SNs make up the quantity; first generated wins), or cancel and change the rule or prefix.", "Có thể bỏ qua các số này và tiếp tục tạo (số bị bỏ qua không dùng, các số sau bù đủ số lượng; ai tạo trước người đó dùng), hoặc hủy để sửa quy tắc hoặc tiền tố."),
 "dupSn.warn": ("重号占本次排到的号的 {percent}%，超过 {limit}%，建议更换前缀", "Duplicates are {percent}% of the SNs drawn, over {limit}%; consider changing the prefix", "Số trùng chiếm {percent}% số đã xếp, vượt {limit}%, nên đổi tiền tố"),

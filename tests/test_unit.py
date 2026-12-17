@@ -860,3 +860,30 @@ def test_seq_grow_width_and_split():
     b36 = Spec("P", "", 36, 2, DEFAULT_CHARSETS[36], with_length=False)
     assert codec.seq_width(36**2 - 1, b36) == 2 and codec.seq_width(36**2, b36) == 3
     assert codec.encode_seq(36**2, codec.widen(b36, 3)) == "100"
+
+
+def test_import_prefix():
+    """重号前缀（2026-12-17）：导入的号的前缀为 SN 里最后一次出现流水号之前的部分（之后为后缀）；取不到为 None。"""
+    from app.modules.sn.services.rules import import_prefix
+
+    assert import_prefix("P100023", "00023") == "P1"
+    assert import_prefix("P100023", "0023") == "P10"
+    assert import_prefix("AB0001-X", "0001") == "AB"
+    assert import_prefix("0001", "0001") is None
+    assert import_prefix("P100023", "99") is None
+    assert import_prefix("P100023", "") is None
+
+
+def test_dup_segments_of_prefix():
+    """前缀详情的重号记录（2026-12-17）：按 SN 位取计划里落在这个前缀上的重号号段（第一 SN 按 prefix，第二 SN 按
+    sub.prefix）；没有重号、别的前缀上的号段不列。"""
+    from app.modules.sn.services.rules import dup_segments_of
+
+    seg1 = {"slot": 1, "start_sn": "P10001", "end_sn": "P10003", "qty": 3}
+    seg2 = {"slot": 2, "start_sn": "Q0005", "end_sn": "Q0005", "qty": 1}
+    plan = {"prefix": "P1", "sub": {"prefix": "Q"}, "dup": {"qty": 4, "segments": [seg1, seg2], "truncated": True}}
+    assert dup_segments_of(plan, {"P1"}) == ([seg1], True)
+    assert dup_segments_of(plan, {"Q"}) == ([seg2], True)
+    assert dup_segments_of(plan, {"P10"}) == ([], False)
+    assert dup_segments_of({"prefix": "P1", "dup": None}, {"P1"}) == ([], False)
+    assert dup_segments_of({"prefix": "P1", "dup": {"qty": 0, "segments": []}}, {"P1"}) == ([], False)

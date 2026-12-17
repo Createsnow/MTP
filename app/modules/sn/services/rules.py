@@ -2166,6 +2166,8 @@ def prefix_archive(q: str | None = None, pi: str | None = None, facs: tuple[str,
                     "pis": sorted(claimed),
                     "selected_pis": sorted(will.get(prefix, set()) - claimed),
                     "bindings": {"pi": sorted({p for p, _ in picked.get(r["id"], set())})},
+                    # 规则在这个前缀上的版本（内部用：算模板序号后去掉，见下面 tpl）
+                    "_shown": shown,
                 }
             )
             g["pis"] |= claimed
@@ -2211,6 +2213,12 @@ def prefix_archive(q: str | None = None, pi: str | None = None, facs: tuple[str,
         spec = g["spec"]
         fm = fmts.get(g["prefix"], {}) if g["inc"] is None else {}
         grow_on = True if c is None else bool(c["seq_grow"])
+        # 模板（2026-12-17）：同一前缀下有几种流水格式时，各规则属于第几种（与 formats 的先后相同，从 1 起；
+        # 按最早的版本排，见 formats_of）；只有一种格式时为 None
+        keys = list(fm)
+        for x in g["rules"]:
+            sv = x.pop("_shown", None)
+            x["tpl"] = _tpl_of(keys, version_serial(sv)) if len(keys) > 1 and sv is not None else None
         res.append(
             {
                 "prefix": g["prefix"],
@@ -2370,8 +2378,8 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
         used = {
             row["seq_pi_no"]: row
             for row in db.all(
-                f"SELECT seq_pi_no, MIN(seq_dec) lo, MAX(seq_dec) hi, COUNT(*) n FROM {items} "
-                f"WHERE seq_pi_no IN ({m}) AND rule_version_id IN ({marks(len(vids))}) GROUP BY seq_pi_no",
+                "SELECT seq_pi_no, MIN(seq_dec) lo, MAX(seq_dec) hi, COUNT(*) n, MIN(created_at) first_at "
+                f"FROM {items} WHERE seq_pi_no IN ({m}) AND rule_version_id IN ({marks(len(vids))}) GROUP BY seq_pi_no",
                 *pis,
                 *vids,
             )
@@ -2421,6 +2429,9 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
                     "top_seq": top,
                     # 其中测试库带过来的枚数（运维手册 4.4：号在测试库，本库号池没有）
                     "carried_qty": cn,
+                    # 使用日期（2026-12-17）：本 PI 在这个前缀下首次生成号的时间（本库号池里最早的号；测试库带过来的号
+                    # 没有时间、还没生成过号的为空）
+                    "first_at": util.fmt(u["first_at"]) if u else None,
                 }
             )
         out.sort(key=lambda x: (x["min_seq"] == 0, x["min_seq"], x["pi_no"]))
@@ -2440,7 +2451,137 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
         # 同名的普通前缀与识别码前缀层挂在同一条规则下（2026-12-16）
         "mixed": mixed,
         "role": role,
+        # 重号记录（2026-12-17）：这个前缀生成时遇到并跳过的重号号段（见 _dup_records），新的在前
+        **_dup_records({v["prefix"] for v in every}, pis, [] if is_inc else list(formats_of([prefix]).get(prefix, {}))),
     }
+
+
+#: 前缀详情最多列出几段重号记录
+DUP_RECORD_MAX = 200
+#: 生成任务计划（plan_json）里重号汇总的开头（json.dumps 用紧凑分隔符，见 generate.generate）：先在库里按它粗筛，
+#: 跳过没有重号（qty 为 0）的任务，余下的再逐个解析
+_DUP_MARK = '"dup":{"qty":'
+
+
+def _tpl_of(keys: list, key: tuple) -> int | None:
+    """模板序号：流水格式在前缀各格式（formats_of 的先后）里排第几，从 1 起；不在其中为 None。"""
+    return keys.index(key) + 1 if key in keys else None
+
+
+def _dup_records(prefixes: set[str], pis: list[str], tpl_keys: list | None = None) -> dict:
+    """前缀详情的重号记录（2026-12-17）：用这个前缀的 PI 生成成功的任务里，计划带的重号汇总（预演逐号查重、用户确认
+    跳过的号段，见 generate._dup_summary）中落在这个前缀上的号段（第一 SN 段按计划的 prefix，第二 SN 段按 sub.prefix；
+    识别码前缀层按组内各号段前缀）。只读已有的生成任务，不另建表、不改生成；每次生成的号段本来最多记 100 段
+    （generate.DUP_LIST_MAX），超出的那次生成标 truncated。返回 dup_records（最多 DUP_RECORD_MAX 段，新的在前）、
+    dup_record_total（合计段数，含没列出的）与 dup_record_qty（合计跳过的件数）。
+    各段另带 hit_prefix：对方那个号的前缀（见 _hit_prefixes）。
+    tpl_keys：前缀有几种流水格式时各格式（formats_of 的先后），各段另带 own_tpl（本方的号是第几个模板，按计划里该物料行
+    的规则版本）；只有一种格式时为 None。"""
+    out: list[dict] = []
+    total = qty = 0
+    if prefixes and pis:
+        rows = db.all(
+            "SELECT id, gen_batch, pi_no, created_by, created_at, finished_at, plan_json FROM sn_gen_job "
+            f"WHERE pi_no IN ({marks(len(pis))}) AND status = 'SUCCESS' AND LOCATE(%s, plan_json) > 0 "
+            "AND LOCATE(%s, plan_json) = 0 ORDER BY id DESC",
+            *pis,
+            _DUP_MARK,
+            _DUP_MARK + "0,",
+        )
+        for j in rows:
+            plan = json.loads(j["plan_json"])
+            segs, truncated = dup_segments_of(plan, prefixes)
+            # 本方的号挂的规则版本：计划里该物料行（第二 SN 按 sub）的 version_id
+            vid_of = {
+                (x["bill_no"], x["seq"]): (x.get("version_id"), (x.get("sub") or {}).get("version_id"))
+                for x in plan.get("items") or []
+            }
+            total += len(segs)
+            qty += sum(int(g["qty"]) for g in segs)
+            for g in segs:
+                if len(out) < DUP_RECORD_MAX:
+                    vids = vid_of.get((g.get("bill_no"), g.get("line_seq"))) or (None, None)
+                    out.append(
+                        {
+                            **g,
+                            "_own_vid": vids[1] if int(g.get("slot") or 1) == 2 else vids[0],
+                            "job_id": j["id"],
+                            "gen_batch": j["gen_batch"],
+                            "pi_no": j["pi_no"],
+                            "created_by": j["created_by"],
+                            "at": util.fmt(j["finished_at"] or j["created_at"]),
+                            "truncated": truncated,
+                        }
+                    )
+    prefix_of = _hit_prefixes(out)
+    for g in out:
+        g["hit_prefix"] = prefix_of.get((int(g.get("hit_slot") or 1), g["start_sn"]))
+    keys = tpl_keys or []
+    serial: dict[int, tuple] = {}
+    if len(keys) > 1:
+        ids = sorted({g["_own_vid"] for g in out if g["_own_vid"]})
+        if ids:
+            for v in db.all(f"SELECT * FROM sn_rule_version WHERE id IN ({marks(len(ids))})", *ids):
+                serial[v["id"]] = version_serial(v)
+    for g in out:
+        own = g.pop("_own_vid")
+        g["own_tpl"] = _tpl_of(keys, serial[own]) if own in serial else None
+    return {"dup_records": out, "dup_record_total": total, "dup_record_qty": qty}
+
+
+def _hit_prefixes(segs: list[dict]) -> dict[tuple[int, str], str]:
+    """重号号段对方那个号的前缀：重号即对方有同一个号，按号段的第一个号（start_sn）到号池里对方那个 SN 位
+    （hit_slot：1 = sn_item.sn，2 = sn_item_sub.sn2，都有唯一索引）取。
+    生成的号：规则前缀（seq_prefix，带识别码的为完整号段前缀）。
+    导入的号（第一 SN）：号池 seq_dec 为导入记录 id，取导入记录的流水号（serial_text），SN 里流水号之前的部分即前缀。
+    导入的第二 SN 没有流水号、对方的号后来删了的，取不到（不在返回里）。"""
+    want: dict[int, set[str]] = {1: set(), 2: set()}
+    imp: set[str] = set()
+    for g in segs:
+        slot2 = int(g.get("hit_slot") or 1) == 2
+        if g.get("hit_origin") != util.ORIGIN_IMPORT:
+            want[2 if slot2 else 1].add(g["start_sn"])
+        elif not slot2:
+            imp.add(g["start_sn"])
+    out: dict[tuple[int, str], str] = {}
+    for slot, table, col in ((1, "sn_item", "sn"), (2, "sn_item_sub", "sn2")):
+        sns = sorted(want[slot])
+        if not sns:
+            continue
+        for row in db.all(
+            f"SELECT {col} sn, seq_prefix FROM {table} WHERE {col} IN ({marks(len(sns))}) AND seq_prefix IS NOT NULL",
+            *sns,
+        ):
+            if row["seq_prefix"]:
+                out[(slot, row["sn"])] = row["seq_prefix"]
+    if imp:
+        sns = sorted(imp)
+        for row in db.all(
+            "SELECT i.sn, m.serial_text FROM sn_item i JOIN sn_import_item m ON m.id = i.seq_dec "
+            f"WHERE i.sn IN ({marks(len(sns))}) AND i.origin = 'IMPORT'",
+            *sns,
+        ):
+            p = import_prefix(row["sn"], row["serial_text"])
+            if p:
+                out[(1, row["sn"])] = p
+    return out
+
+
+def import_prefix(sn: str, serial: str) -> str | None:
+    """导入的号的前缀：SN 里最后一次出现流水号之前的部分（之后为后缀）；SN 里没有流水号或流水号在最前时为 None。"""
+    k = sn.rfind(serial) if serial else -1
+    return sn[:k] if k > 0 else None
+
+
+def dup_segments_of(plan: dict, prefixes: set[str]) -> tuple[list[dict], bool]:
+    """一次生成的计划里落在 prefixes 上的重号号段（slot 1 按计划的 prefix，slot 2 按 sub.prefix）与这次是否只记了前
+    100 段（truncated）。没有重号时为空。"""
+    dup = plan.get("dup") or {}
+    if not dup.get("qty"):
+        return [], False
+    own = {1: plan.get("prefix"), 2: (plan.get("sub") or {}).get("prefix")}
+    segs = [g for g in dup.get("segments") or [] if own.get(int(g.get("slot") or 1)) in prefixes]
+    return segs, bool(dup.get("truncated")) and bool(segs)
 
 
 def _rule_sn_range(every: list[dict], items: str, col: str, role: int = SLOT1) -> list[dict]:

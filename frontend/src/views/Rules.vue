@@ -15,15 +15,15 @@
           <el-segmented v-model="usedFilter" :options="usedOptions" size="default" />
         </div>
         <div v-loading="loading" class="plist">
-          <!-- 一个前缀一行：前缀（粗体）+ 灰色「规则编码 · 被 N 个 PI 使用」+ 绿色「第一 SN / 第二 SN」 -->
+          <!-- 一个前缀一行：前缀（粗体）+ 灰色「规则编码 · 被 N 个 PI 使用」+ 绿色「第一 SN / 第二 SN」
+               （重号风险不在清单上标，选中后在右侧「重号范围」里列出） -->
           <div v-for="g in paged" :key="g.prefix" class="pitem" :class="{ on: cur?.prefix === g.prefix }" tabindex="0"
             @click="pick(g)" @keyup.enter="pick(g)">
             <b class="sn-mono pfx" :title="g.prefix">{{ g.prefix }}</b>
             <span class="meta" :title="ruleCodes(g)">
               <span class="sn-mono">{{ ruleCodes(g) }}</span> · {{ t("rules.usedByPis", { n: groupPis(g).length }) }}
             </span>
-            <span class="slot">{{ g.role === 2 ? t("rules.slotSecond") : t("rules.slotFirst") }}<el-tag v-if="g.dup_risk?.length" size="small"
-              type="danger" effect="plain" class="ml" :title="t('dupSn.riskTagTip', { list: g.dup_risk.join('、') })">{{ t("dupSn.riskTag") }}</el-tag></span>
+            <span class="slot">{{ g.role === 2 ? t("rules.slotSecond") : t("rules.slotFirst") }}</span>
           </div>
           <el-empty v-if="!loading && !shown.length" :image-size="72" :description="t('common.empty')" />
         </div>
@@ -47,10 +47,6 @@
               </el-tooltip>
               <el-tag :type="cur.used ? 'success' : 'info'" effect="light">{{ cur.used ? t("rules.used") : t("rules.unused") }}</el-tag>
               <el-tag v-if="cur.role === 2" type="warning" effect="plain">{{ t("rules.roleSecond") }}</el-tag>
-              <!-- 重号风险（2026-12-15）：与这些前缀互为开头、可能编出相同号（不拦，生成时逐号查重） -->
-              <el-tooltip v-if="cur.dup_risk?.length" placement="bottom" :content="t('dupSn.riskTagTip', { list: cur.dup_risk.join('、') })">
-                <el-tag type="danger" effect="plain">{{ t("dupSn.riskTag") }}</el-tag>
-              </el-tooltip>
               <el-tooltip v-if="cur.inc" placement="bottom" :content="t('generate.rule.incTip')">
                 <el-tag type="success" effect="plain">{{ incTagText(cur.inc) }}</el-tag>
               </el-tooltip>
@@ -103,37 +99,45 @@
             <!-- 编码 ｜ 前缀 ｜ 进制 ｜ 后缀 ｜ 开始 SN ｜ 当前最大 SN ｜ 操作（规则在这个前缀上的版本；开始 SN、当前最大 SN
                  为号池里挂在这条规则上的号，还没生成过号时开始 SN 为从流水 1 起的示例、置灰）。
                  规则的当前版本已换到别的前缀时编码后标出 -->
-            <el-table-column :label="t('generate.rule.listCol.code')" min-width="140">
+            <!-- 日期（2026-12-17，放第一列）：规则的创建日期（GET /rules/prefixes 已带 rule.created_at），只显示日期 -->
+            <el-table-column :label="t('rules.ruleCreatedAt')" width="95">
+              <template #default="{ row }">{{ (row.rule.created_at || "").slice(0, 10) || "—" }}</template>
+            </el-table-column>
+            <!-- 模板（2026-12-17）：前缀下有几种流水格式时，规则属于哪个模板（后端 rules[].tpl） -->
+            <el-table-column v-if="multiTpl" :label="t('rules.tplCol')" width="70">
+              <template #default="{ row }"><el-tag size="small" type="warning" effect="plain">{{ tplText(row.tpl) }}</el-tag></template>
+            </el-table-column>
+            <el-table-column :label="t('generate.rule.listCol.code')" min-width="100">
               <template #default="{ row }">
                 <span class="sn-mono">{{ row.rule.rule_code }}</span>
                 <el-tag v-if="!row.is_current_prefix && row.current" size="small" type="warning" effect="plain" class="ml">
                   {{ t("rules.otherPrefix", { prefix: row.current.prefix }) }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column :label="t('rules.prefix')" min-width="90">
+            <el-table-column :label="t('rules.prefix')" min-width="60">
               <template #default="{ row }"><span class="sn-mono">{{ cur.inc ? cur.prefix : row.version?.prefix }}</span></template>
             </el-table-column>
-            <el-table-column :label="t('rules.base')" min-width="80">
+            <el-table-column :label="t('rules.base')" min-width="70">
               <template #default="{ row }">
                 {{ row.version?.base ? t("generate.rule.baseN", { n: row.version.base }) : "—" }}
                 <el-tag v-if="row.version && normCharset(row.version.base, row.version.charset)" size="small" type="warning" effect="plain"
                   class="ml" :title="row.version.charset">{{ t("generate.rule.charsetTag") }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column :label="t('rules.suffixCol')" min-width="80">
+            <el-table-column :label="t('rules.suffixCol')" min-width="50">
               <template #default="{ row }"><span class="sn-mono">{{ row.version?.suffix || "—" }}</span></template>
             </el-table-column>
-            <el-table-column :label="t('generate.rule.listCol.start')" min-width="150" show-overflow-tooltip>
+            <el-table-column :label="t('generate.rule.listCol.start')" min-width="100" show-overflow-tooltip>
               <template #default="{ row }">
                 <span class="sn-mono" :class="{ muted: detail.ruleSns[row.rule.id]?.start_sample }"
                   :title="detail.ruleSns[row.rule.id]?.start_sample ? t('generate.rule.listCol.startSample') : undefined">
                   {{ detail.ruleSns[row.rule.id]?.start_sn || "—" }}</span>
               </template>
             </el-table-column>
-            <el-table-column :label="t('generate.rule.listCol.max')" min-width="150" show-overflow-tooltip>
+            <el-table-column :label="t('generate.rule.listCol.max')" min-width="100" show-overflow-tooltip>
               <template #default="{ row }"><span class="sn-mono">{{ detail.ruleSns[row.rule.id]?.max_sn || "—" }}</span></template>
             </el-table-column>
-            <el-table-column :label="t('common.actions')" width="110" fixed="right">
+            <el-table-column :label="t('common.actions')" width="100" fixed="right">
               <template #default="{ row }">
                 <el-tooltip :disabled="editable(row)" :content="t('rules.globalReadonly')">
                   <span><el-button link type="primary" :disabled="!editable(row)" @click="openEdit(row)">{{ t("common.edit") }}</el-button></span>
@@ -145,13 +149,71 @@
             </el-table-column>
           </el-table>
 
+          <!-- 重号范围（2026-12-17）：原来在左侧清单和右侧标题上标「重号风险」，改为在这里集中显示，只留两行要点：
+               可能重号（GET /rules/prefixes 的 dup_risk：与本前缀互为开头的前缀，或本前缀自己），原因、对方状态与 PI 悬停显示；
+               重号记录（GET /rules/prefixes/usage 的 dup_records：生成时跳过的重号号段，新的在前），PI、物料行、生成人悬停显示 -->
+          <div class="sec">
+            <span>{{ t("rules.dupTitle") }}<HelpTip :content="t('rules.dupHint')" /></span>
+          </div>
+          <div class="dup-line">
+            <span class="dup-k">{{ t("rules.dupMay") }}</span>
+            <template v-if="dupRows.length">
+              <el-tooltip v-for="r in dupRows" :key="r.prefix" placement="top" :content="r.tip">
+                <el-tag type="danger" effect="plain" :class="{ link: r.jump }" @click="r.jump && pick(r.group)">
+                  <span class="sn-mono">{{ r.label }}</span> · {{ r.short }}</el-tag>
+              </el-tooltip>
+            </template>
+            <span v-else class="muted">{{ t("rules.dupNo") }}</span>
+          </div>
+          <!-- 按模板分组（2026-12-17）：前缀有几种流水格式时，重号记录按本方的模板（后端 own_tpl）分到「模板1、模板2…」小标题下；
+               只有一种格式时不分组，和原来一样 -->
+          <template v-for="g in dupGroups" :key="g.key">
+            <div v-if="g.title" class="dup-sub">
+              <el-tag size="small" type="warning" effect="plain">{{ g.title }}</el-tag>
+              <span v-if="g.fmt" class="muted">{{ g.fmt }}</span>
+            </div>
+            <div class="dup-line" :class="{ 'dup-in': g.title }">
+              <span class="dup-k">{{ t("rules.dupRec") }}</span>
+              <span v-if="g.n" class="muted">{{ t("rules.dupRecSum", { n: g.n, qty: g.qty.toLocaleString() }) }}</span>
+              <span v-else class="muted">{{ detail.usageError || t("rules.dupNo") }}</span>
+            </div>
+            <el-table v-if="g.rows.length" :data="g.rows" size="small" max-height="280" :class="{ 'dup-in': g.title }">
+              <el-table-column :label="t('rules.dupRecDate')" width="110"><template #default="{ row }">{{ (row.at || "").slice(0, 10) }}</template></el-table-column>
+              <el-table-column :label="t('rules.dupRecPrefix')" min-width="110">
+                <template #default="{ row }">
+                  <!-- 重号前缀：对方那个号的前缀（后端 hit_prefix；导入的号按导入记录的流水号推出），只显示前缀本身 -->
+                  <span class="sn-mono">{{ row.hit_prefix || "—" }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column :label="t('rules.dupRecPi')" min-width="140">
+                <template #default="{ row }"><span class="sn-mono">{{ row.hit_pi }}</span><span v-if="row.hit_origin === 'BATCH'" class="muted">{{ t("rules.dupPiBatch") }}</span></template>
+              </el-table-column>
+              <!-- 重号流水：重了的号（两边是同一个 SN），悬停看本方 PI、物料行、生成人 -->
+              <el-table-column :label="t('rules.dupRecRange')" min-width="200">
+                <template #default="{ row }">
+                  <el-tooltip placement="top" :content="recTip(row)">
+                    <span class="sn-mono">{{ row.start_sn === row.end_sn ? row.start_sn : `${row.start_sn} ～ ${row.end_sn}` }}</span>
+                  </el-tooltip>
+                </template>
+              </el-table-column>
+              <el-table-column :label="t('rules.usageQty')" width="70" align="right">
+                <template #default="{ row }"><span class="num">{{ Number(row.qty).toLocaleString() }}</span></template>
+              </el-table-column>
+            </el-table>
+          </template>
+          <div v-if="dupMore" class="muted hint">{{ dupMore }}</div>
+
           <div class="sec">
             <span>{{ t("rules.usageTitle") }}</span>
             <span v-if="cur.selected_pis.length" class="muted">{{ t("rules.pisSelected") }}：
               <el-tag v-for="p in cur.selected_pis" :key="p" size="small" type="info" effect="plain" class="sn-mono ml">{{ p }}</el-tag></span>
           </div>
           <el-table v-loading="detail.usageLoading" :data="detail.usage" size="small" :empty-text="detail.usageError || t('common.empty')">
-            <el-table-column label="PI" min-width="130"><template #default="{ row }"><span class="sn-mono">{{ row.pi_no }}</span></template></el-table-column>
+            <!-- 日期（2026-12-17，放第一列）：本 PI 在这个前缀下首次生成号的日期（GET /rules/prefixes/usage 的 first_at）；还没生成过号为「—」 -->
+            <el-table-column :label="t('rules.usageFirstAt')" width="100">
+              <template #default="{ row }">{{ (row.first_at || "").slice(0, 10) || "—" }}</template>
+            </el-table-column>
+            <el-table-column label="PI" min-width="110"><template #default="{ row }"><span class="sn-mono">{{ row.pi_no }}</span></template></el-table-column>
             <!-- 自增前缀：本 PI 的号段（前缀 + 自增值） -->
             <el-table-column v-if="cur.inc" :label="t('rules.incSegment')" min-width="110">
               <template #default="{ row }"><span class="sn-mono">{{ row.seq_prefix || "—" }}</span></template>
@@ -163,8 +225,8 @@
                   {{ t(`rules.incStatusOf.${incStatus(row)}`) }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column :label="t('rules.usageRules')" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.rules.join("、") }}</template></el-table-column>
-            <el-table-column :label="t('rules.usageRange')" min-width="220">
+            <el-table-column :label="t('rules.usageRules')" min-width="100" show-overflow-tooltip><template #default="{ row }">{{ row.rules.join("、") }}</template></el-table-column>
+            <el-table-column :label="t('rules.usageRange')" min-width="180">
               <template #default="{ row }">
                 <template v-if="row.qty"><span class="sn-mono">{{ row.min_text }} ～ {{ row.max_text }}</span>
                   <el-tag v-if="row.has_gap" size="small" type="warning" effect="plain" class="ml">{{ t("rules.usageGap") }}</el-tag></template>
@@ -172,10 +234,10 @@
               </template>
             </el-table-column>
             <!-- 枚数：只显示合计（上线时带过来的测试环境用量已并入，不单独标出） -->
-            <el-table-column :label="t('rules.usageQty')" min-width="100" align="right">
+            <el-table-column :label="t('rules.usageQty')" min-width="70" align="right">
               <template #default="{ row }"><span class="num">{{ Number(row.qty).toLocaleString() }}</span></template>
             </el-table-column>
-            <el-table-column :label="t('rules.usageTop')" width="120" align="right"><template #default="{ row }"><span class="num">{{ row.top_seq ? Number(row.top_seq).toLocaleString() : "—" }}</span></template></el-table-column>
+            <el-table-column :label="t('rules.usageTop')" width="95" align="right"><template #default="{ row }"><span class="num">{{ row.top_seq ? Number(row.top_seq).toLocaleString() : "—" }}</span></template></el-table-column>
           </el-table>
         </template>
       </div>
@@ -306,9 +368,12 @@ import { useFactories } from "@/composables/useFactories";
 import { useAuthStore } from "@/stores/auth";
 
 const { t } = useI18n();
+/** 模板（2026-12-17）：同一前缀下有几种流水格式时按先后叫「模板1、模板2…」（后端 formats 的先后、rules[].tpl） */
+const tplText = (n: number | null | undefined) => (n ? t("rules.tpl", { n }) : "—");
+const multiTpl = computed(() => (cur.value?.formats?.length ?? 0) > 1);
 const formatsTip = (g: { formats?: PrefixFormat[] }) =>
   t("rules.formatsTip", {
-    list: (g.formats ?? []).map((f) => fmtText(f, t) + (f.pis.length ? t("dupSn.riskPis", { pis: f.pis.join("、") }) : "")).join("；"),
+    list: (g.formats ?? []).map((f, i) => `${tplText(i + 1)}：` + fmtText(f, t) + (f.pis.length ? t("dupSn.riskPis", { pis: f.pis.join("、") }) : "")).join("；"),
   });
 const store = useAuthStore();
 const { factories } = useFactories();
@@ -362,6 +427,30 @@ const usedOptions = computed(() => [
 ]);
 /** 左侧清单的规则编码（一个前缀通常一条；换过前缀的规则也列在旧前缀下） */
 const ruleCodes = (g: any) => g.rules.map((x: any) => x.rule.rule_code).join("、");
+/** 右侧「重号范围」的可能重号（2026-12-17）：所选前缀 dup_risk 里的各前缀，标签只写前缀与一句原因，详细原因、对方状态与
+ * PI 悬停显示（对方取自左侧同一份清单，按搜索词取不到时不写）；对方在当前清单里时点击跳过去。 */
+const dupRows = computed(() => {
+  const g = cur.value;
+  if (!g) return [];
+  return ((g.dup_risk ?? []) as string[]).map((p) => {
+    if (p === g.prefix) {
+      const n = g.formats?.length ?? 0;
+      const tpls = Array.from({ length: n }, (_, i) => tplText(i + 1)).join("、");
+      const [short, long] = n > 1 ? [t("rules.dupSelfFormatsShort", { list: tpls }), t("rules.dupSelfFormats", { n })]
+        : g.mixed ? [t("rules.dupSelfMixedShort"), t("rules.dupSelfMixed")] : [t("rules.dupSelfTailShort"), t("rules.dupSelfTail")];
+      return { prefix: p, label: t("rules.dupSelf"), short, tip: n > 1 ? `${long}。${formatsTip(g)}` : long, group: g, jump: false };
+    }
+    const o = rows.value.find((x) => x.prefix === p) ?? null;
+    const state = o ? `；${p} ${o.used ? t("dupSn.riskHas") : t("dupSn.riskNone")}${groupPis(o).length ? t("dupSn.riskPis", { pis: groupPis(o).join("、") }) : ""}` : "";
+    return { prefix: p, label: p, short: t("rules.dupOverlapShort"), tip: t("rules.dupOverlap") + state, group: o, jump: !!o && shown.value.includes(o) };
+  });
+});
+/** 重号记录的重号前缀：对方那个号的前缀（后端 hit_prefix）；导入的号没有前缀；对方的号已删时取不到；对方是第二 SN 时注明 */
+/** 重号记录悬停：PI、物料行、第一 / 第二 SN、生成时间、生成人；对方是导入的号、是第二 SN 时注明 */
+const recTip = (r: any) =>
+  t("rules.dupRecTip", { pi: r.pi_no, bill: r.bill_no, line: r.line_seq, slot: t(r.slot === 2 ? "dupSn.slot2" : "dupSn.slot1"), at: r.at, by: r.created_by }) +
+  (r.hit_origin === "IMPORT" ? ` · ${t("rules.dupHitImport")}` : "") +
+  (r.hit_slot === 2 ? t("rules.dupWithSlot2") : "");
 const shown = computed(() => (usedFilter.value === "ALL" ? byPi.value : byPi.value.filter((g) => g.used === (usedFilter.value === "USED"))));
 /** 左侧清单前端分页；改筛选回第一页，条数变少时页码不越界。 */
 const paged = computed(() => shown.value.slice((page.value - 1) * pageSize, page.value * pageSize));
@@ -491,6 +580,30 @@ const specOf = (c: any) => ({
 const detail = reactive({
   ruleId: 0, loading: false, items: [] as any[], error: "", parts: [] as any[],
   usage: [] as any[], usageLoading: false, usageError: "", ruleSns: {} as Record<number, any>,
+  /** 重号记录（2026-12-17）：列出的号段、合计段数、合计跳过的件数 */
+  dups: [] as any[], dupTotal: 0, dupQty: 0,
+});
+/** 重号记录没列全时的说明：只列最近若干段 / 有的生成重号超过 100 段、只记了前 100 段 */
+const dupMore = computed(() => {
+  const parts = [];
+  if (detail.dupTotal > detail.dups.length) parts.push(t("rules.dupRecMore", { n: detail.dups.length }));
+  if (detail.dups.some((x: any) => x.truncated)) parts.push(t("rules.dupRecTruncated"));
+  return parts.join("；");
+});
+/** 重号记录分组：多模板时按本方模板（own_tpl）分到模板1、模板2…，每组的段数、枚数按已列出的记录算；
+ *  模板认不出的记录（own_tpl 为空）放最后一组；单模板时只有一组，段数、枚数用后端的合计 */
+const dupGroups = computed(() => {
+  const all: any[] = detail.dups;
+  if (!multiTpl.value) return [{ key: "all", title: "", fmt: "", rows: all, n: detail.dupTotal, qty: detail.dupQty }];
+  const sum = (rows: any[]) => rows.reduce((a, x) => a + Number(x.qty || 0), 0);
+  const fs: PrefixFormat[] = cur.value?.formats ?? [];
+  const out = fs.map((f, i) => {
+    const rows = all.filter((x) => x.own_tpl === i + 1);
+    return { key: `t${i + 1}`, title: tplText(i + 1), fmt: fmtText(f, t), rows, n: rows.length, qty: sum(rows) };
+  });
+  const rest = all.filter((x) => !x.own_tpl || x.own_tpl > fs.length);
+  if (rest.length) out.push({ key: "other", title: t("rules.tplOther"), fmt: "", rows: rest, n: rest.length, qty: sum(rest) });
+  return out;
 });
 const detailRule = computed(() => cur.value?.rules.find((x: any) => x.rule.id === detail.ruleId) ?? null);
 /** 已生成枚数：各 PI 占的流水枚数之和。 */
@@ -522,7 +635,7 @@ async function setGrow(v: boolean) {
 }
 /** 切换前缀时取使用情况与示例号（同一前缀重新加载列表时规则有变也重取示例号）。 */
 watch(curPrefix, async (prefix) => {
-  Object.assign(detail, { ruleId: cur.value?.rules[0]?.rule.id ?? 0, usage: [], usageError: "", ruleSns: {} });
+  Object.assign(detail, { ruleId: cur.value?.rules[0]?.rule.id ?? 0, usage: [], usageError: "", ruleSns: {}, dups: [], dupTotal: 0, dupQty: 0 });
   loadSample();
   if (!prefix) return;
   detail.usageLoading = true;
@@ -531,6 +644,7 @@ watch(curPrefix, async (prefix) => {
     if (curPrefix.value === prefix) {
       detail.usage = r.pis;
       detail.ruleSns = Object.fromEntries((r.rule_sns ?? []).map((x: any) => [x.rule_id, x]));
+      Object.assign(detail, { dups: r.dup_records ?? [], dupTotal: r.dup_record_total ?? 0, dupQty: r.dup_record_qty ?? 0 });
     }
   } catch (e: any) {
     if (curPrefix.value === prefix) detail.usageError = e?.message || "";
@@ -678,6 +792,8 @@ usePageRefresh(load);
 .pitem .slot { flex: none; font-size: 12px; color: var(--el-color-success); }
 .side-pager { justify-content: center; margin-top: 0; }
 .main { flex: 1; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; }
+/* 内容超过一屏时整栏滚动，各块（表格）不被压扁 */
+.main > * { flex-shrink: 0; }
 .mhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 14px; border-bottom: 1px solid var(--app-line); }
 .mtitle { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .big { font-size: 22px; font-weight: 700; }
@@ -686,6 +802,12 @@ usePageRefresh(load);
 .stat { border: 1px solid var(--app-line); border-radius: 8px; padding: 10px 14px; }
 .stat .l { font-size: 12px; color: var(--app-muted); }
 .stat .v { font-size: 20px; font-weight: 600; margin-top: 2px; }
+.dup-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; font-size: 13px; }
+.dup-k { color: var(--el-text-color-secondary); width: 64px; flex: none; }
+.dup-line .link { cursor: pointer; }
+.dup-sub { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 13px; }
+.dup-in { margin-left: 12px; }
+.el-table.dup-in { width: calc(100% - 12px); }
 .sec { font-weight: 600; font-size: 14px; margin: 22px 0 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .compose { display: flex; flex-direction: column; gap: 12px; min-height: 60px; }
 .parts { display: flex; flex-wrap: wrap; gap: 3px; }
