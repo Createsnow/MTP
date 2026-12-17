@@ -101,15 +101,13 @@ REPORT_BOX_PI_CLOSE = "REPORT_BOX_PI_CLOSE"
 REPORT_BOX_PI_REOPEN = "REPORT_BOX_PI_REOPEN"
 REPORT_BOX_GENERATE = "REPORT_BOX_GENERATE"
 REPORT_BOX_VOID = "REPORT_BOX_VOID"
-# 登记管理 · 托号登记（2026-12-17）
-REPORT_PLT_GROUP_CREATE = "REPORT_PLT_GROUP_CREATE"
-REPORT_PLT_GROUP_UPDATE = "REPORT_PLT_GROUP_UPDATE"
-REPORT_PLT_GROUP_DELETE = "REPORT_PLT_GROUP_DELETE"
-REPORT_PLT_GROUP_CLOSE = "REPORT_PLT_GROUP_CLOSE"
-REPORT_PLT_GROUP_REOPEN = "REPORT_PLT_GROUP_REOPEN"
-REPORT_PLT_CREATE = "REPORT_PLT_CREATE"
-REPORT_PLT_UPDATE = "REPORT_PLT_UPDATE"
-REPORT_PLT_DELETE = "REPORT_PLT_DELETE"
+# 登记管理 · 0832托号登记（2026-12-17，复制自 0832箱号登记）
+REPORT_PLT_PI_CREATE = "REPORT_PLT_PI_CREATE"
+REPORT_PLT_PI_DELETE = "REPORT_PLT_PI_DELETE"
+REPORT_PLT_PI_CLOSE = "REPORT_PLT_PI_CLOSE"
+REPORT_PLT_PI_REOPEN = "REPORT_PLT_PI_REOPEN"
+REPORT_PLT_GENERATE = "REPORT_PLT_GENERATE"
+REPORT_PLT_VOID = "REPORT_PLT_VOID"
 OTHER = "OTHER"
 
 
@@ -314,15 +312,12 @@ _PATH_ACTIONS = (
     (r"/api/report/box0832/[^/]+/delete", REPORT_BOX_PI_DELETE),
     (r"/api/report/box0832/demo", REPORT_BOX_PI_CREATE),
     (r"/api/report/box0832", REPORT_BOX_PI_CREATE),
-    (r"/api/report/pallet/\d+/pallets/(split|batch-create|\d+/copy)", REPORT_PLT_CREATE),
-    (r"/api/report/pallet/\d+/pallets/(batch-delete)", REPORT_PLT_DELETE),
-    (r"/api/report/pallet/\d+/pallets/(batch-update|\d+|\d+/move)", REPORT_PLT_UPDATE),
-    (r"/api/report/pallet/\d+/renumber", REPORT_PLT_UPDATE),
-    (r"/api/report/pallet/\d+/close", REPORT_PLT_GROUP_CLOSE),
-    (r"/api/report/pallet/\d+/reopen", REPORT_PLT_GROUP_REOPEN),
-    (r"/api/report/pallet/\d+/delete", REPORT_PLT_GROUP_DELETE),
-    (r"/api/report/pallet/\d+", REPORT_PLT_GROUP_UPDATE),
-    (r"/api/report/pallet", REPORT_PLT_GROUP_CREATE),
+    (r"/api/report/pallet/[^/]+/batches/\d+/void", REPORT_PLT_VOID),
+    (r"/api/report/pallet/[^/]+/batches", REPORT_PLT_GENERATE),
+    (r"/api/report/pallet/[^/]+/close", REPORT_PLT_PI_CLOSE),
+    (r"/api/report/pallet/[^/]+/reopen", REPORT_PLT_PI_REOPEN),
+    (r"/api/report/pallet/[^/]+/delete", REPORT_PLT_PI_DELETE),
+    (r"/api/report/pallet", REPORT_PLT_PI_CREATE),
     (r"/api/mes/v1/batches/next", SN_PULL),
     (r"/api/mes/v1/receipts", SN_RECEIPT),
     (r"/api/mes/v1/.*", SN_READ),

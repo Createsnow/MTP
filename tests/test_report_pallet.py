@@ -1,426 +1,558 @@
-"""登记管理 · 托号登记（模块 report，2026-12-17）：按装托单登记托号、托上的箱号段、托盘尺寸 / 材质 / 重量。
+"""登记管理 · 0832托号登记（模块 report，2026-12-17 复制 0832箱号登记）：客户 0832 的多订单 PI 托号台账。
 
-计算（pallet_calc，按《生产线装箱资料汇总》核对）：箱数由号段算、按每托箱数拆托（最后一托装余数）、
-数量按每箱数量 / 总数量、托盘总重 = Σ（单箱毛重 × 箱数）+ 自重、体积、托号显示（序号 / 序号/总托数）、箱号重叠。
-接口：托号在装托单内连续（接在最后 / 插在中间顺延 / 删后前移 / 挪位置 / 重排）、改起始托号整体重编、
-预览不写库、幂等键、结单只读、版本冲突、批量改列、复制续装、导出；每步留操作痕迹；并发加托不撞号。
+用例照 tests/test_report_box0832.py 复制（不含示例数据，托号登记不带）：
+- 每张 PI 的托号各自从 1 起、只在本 PI 内连续：新批次起始 = 本 PI 当前最大托号 + 1；
+- 托数 1～9999 的整数；生产部门从下拉选（「组织管理 → 生产部门」的部门名称）；
+  操作人取登录账户（不收页面传的）；填写时间早于上一批时提示但允许（补录）；
+- 幂等键：重复提交返回原批次；只能作废最新一批（号段回收）；已结单的 PI 只读；有有效批次的 PI 不能删；
+- 所有页面账户都可用（不按授权组织过滤），每步留操作痕迹；同一 PI 并发生成不撞号、不跳号；
+- 托号与箱号互不关联：同一张 PI 在两边各自编号，编号规则配置（SN_PLT0832_* / SN_BOX0832_*）互不影响。
 """
 
 from __future__ import annotations
 
 import threading
-from decimal import Decimal
 
 import pytest
 from conftest import m, ok, q, raw_conn, uid, xlsx_rows
 
 from app.core.security import CurrentUser
-from app.modules.report.services import pallet_calc as calc
 
 BASE = "/api/report/pallet"
+#: 0832托号登记（托号与它互不关联）
+BOX = "/api/report/box0832"
 
 
-# ================================================================== 计算（不连库）
-
-
-def test_calc_box_count_and_ranges():
-    assert calc.box_count("01", "20") == 20
-    assert calc.box_count("A14", "A32") == 19
-    assert calc.box_count("001", "017") == 17
-    assert calc.box_count("01", "") == 1 and calc.box_count("C1", None) == 1
-    # 前缀不同、倒序、写不成号段的：算不出（手填箱数）
-    assert calc.box_count("A1", "B3") is None
-    assert calc.box_count("20", "01") is None
-    assert calc.box_count("1 OF 2", None) is None
-    assert calc.split_range_text("01-20") == ("01", "20")
-    assert calc.split_range_text("A14-32") == ("A14", "A32")
-    assert calc.split_range_text(" 1489 ~ 1512 ") == ("1489", "1512")
-    assert calc.split_range_text("1 OF 2") == ("1 OF 2", "")
-    assert calc.range_text("01", "01") == "01" and calc.range_text("01", "20") == "01-20"
-    assert calc.shift_box("037", 8) == "045" and calc.shift_box("A14", 19) == "A33"
-
-
-def test_calc_split_matches_packing_sheet():
-    # 0527-1772：箱 01-979 每托 54 箱 → 19 托，最后一托 973-979 共 7 箱
-    r = calc.split("01", "979", None, 54, 1)
-    assert len(r) == 19 and r[0] == calc.Chunk("01", "54", 54, 54) and r[-1] == calc.Chunk("973", "979", 7, 7)
-    # 0832-2402：箱 029-136 每托 8 箱 → 14 托，补零位数保持 3 位
-    r = calc.split("029", "136", None, 8, 1)
-    assert len(r) == 14 and (r[0].box_from, r[0].box_to) == ("029", "036") and r[-1] == calc.Chunk("133", "136", 4, 4)
-    # 0527-1772 第二段：980-1228 每托 36 箱、每箱 6 个、总数 1490 → 最后一托 194（尾箱不满）
-    r = calc.split("980", "1228", None, 36, 6, 1490)
-    assert [c.qty for c in r] == [216] * 6 + [194] and r[-1].boxes == 33
-    # 只给箱数；单箱一托不写结束箱号
-    r = calc.split("A14", None, 3, 1)
-    assert [(c.box_from, c.box_to, c.boxes) for c in r] == [("A14", "", 1), ("A15", "", 1), ("A16", "", 1)]
-    for args, code in (
-        (("X-1", None, 3, 1), "box_from"),
-        (("01", "B9", None, 1), "box_to"),
-        (("01", None, None, 1), "boxes"),
-        (("01", "20", 19, 5), "boxes_mismatch"),
-        (("01", "20", None, 0), "per_pallet"),
-        (("1", "2000", None, 1), "too_many"),
-        (("01", "20", None, 5, None, 100), "qty_per_box"),
-        (("01", "20", None, 5, 10, 150), "qty_total"),
-    ):
-        with pytest.raises(calc.SplitError) as e:
-            calc.split(*args)
-        assert e.value.code == code, args
-
-
-def test_calc_weight_size_label_overlap():
-    D = Decimal
-    # 装箱资料里的公式 =12.8*8+13
-    w = calc.weigh([(8, D("12.8"))], D("13"), None)
-    assert (w.boxes_kg, w.calc_kg, w.complete, w.final_kg, w.diff_kg) == (
-        D("102.4"),
-        D("115.4"),
-        True,
-        D("115.4"),
-        None,
-    )
-    # 实称优先，给出与计算的差
-    w = calc.weigh([(20, D("9.6"))], D("13"), D("205"))
-    assert (w.calc_kg, w.final_kg, w.diff_kg) == (D("205.0"), D("205"), D("0"))
-    # 缺单箱毛重或自重：算不全，没有实称时没有托盘总重
-    w = calc.weigh([(8, None)], D("13"), None)
-    assert w.complete is False and w.final_kg is None
-    assert calc.weigh([(8, D("1"))], None, None).final_kg is None
-    assert calc.kg("12.8") == D("12.800") and calc.kg(" ") is None and calc.kg_text(D("105.350")) == "105.35"
-    for bad in ("abc", "-1", "100000", "NaN"):
-        with pytest.raises(ValueError):
-            calc.kg(bad)
-    assert calc.norm_size("90 x 90 X 115CM") == "90*90*115" and calc.norm_size("内：38*38*28") == "内：38*38*28"
-    assert calc.volume_m3("102*102*140") == D("1.457") and calc.volume_m3("?") is None
-    assert calc.label("plain", 15, 0) == "15" and calc.label("total", 3, 104) == "3/104"
-    assert calc.total_of(17, None) == 17 and calc.total_of(17, 23) == 23
-    got = calc.overlaps(
-        [
-            (1, "ADT1", "P1", "01", "20"),
-            (2, "ADT1", "P1", "15", "28"),
-            (3, "ADT1", "P1", "29", "30"),
-            (4, "ADT2", "P1", "01", "05"),
-        ]
-    )
-    assert got == [{"order_no": "ADT1", "pi_no": "P1", "box": "15", "pallets": [1, 2]}]
-
-
-# ================================================================== 接口
+#: 生产部门（订单快照里的生产车间，「组织管理 → 生产部门」）：(生产组织, 组织名称, 部门编码, 部门名称)
+D2, D3, DA, DS = "二厂", "三厂", "A栋5楼", "深汕"
+#: 名称超过 16 个字的部门（批次表 site_code 列为 VARCHAR(16)，不能登记）
+DLONG = "越南二厂成品包装车间第一班组夜班生产线"
+DEPTS = (
+    ("PLT-O1", "组织一", "WS-A5", DA),
+    ("PLT-O1", "组织一", "WS-SS", DS),
+    ("PLT-O2", "组织二", "WS02", D2),
+    ("PLT-O2", "组织二", "WS03", D3),
+    ("PLT-O2", "组织二", "WS99", DLONG),
+    # 同名部门在另一个生产组织下（下拉只列一次，导出的部门编码两个都列）
+    ("PLT-O3", "", "WS-A5B", DA),
+)
 
 
 @pytest.fixture(autouse=True)
-def _clean_pallet(app_client):
-    """托号登记的表不在每个用例前清空的 SN 表里：本文件的用例各自从空表开始。"""
+def _clean_plt(app_client, _fresh_sn):
+    """0832托号登记的表不在每个用例前清空的 SN 表里：PI 编号只有 4 位，本文件的用例各自从空表开始。
+    订单快照（每个用例前已清空）写入上面的生产部门；另写一行没有部门的物料行（不进下拉）。"""
     with raw_conn() as c, c.cursor() as cur:
-        cur.execute("DELETE FROM rpt_plt_line")
-        cur.execute("DELETE FROM rpt_plt_pallet")
-        cur.execute("DELETE FROM rpt_plt_group")
+        cur.execute("DELETE FROM rpt_plt_batch")
+        cur.execute("DELETE FROM rpt_plt_pi")
+        for i, (org, org_name, code, name) in enumerate(DEPTS + (("PLT-O1", "组织一", "", ""),), 1):
+            cur.execute(
+                "INSERT INTO sn_prd_mo(bill_no, seq, org_code, org_name, dept_code, dept_name, synced_at) "
+                "VALUES (%s, 1, %s, %s, %s, %s, NOW())",
+                (f"PLT-MO-{i}", org, org_name, code, name),
+            )
     yield
+    # 本文件与 0832箱号登记的用例用同样的 PI 编号：用完把托号登记的操作痕迹清掉，不混进箱号用例按 PI 查的痕迹
+    with raw_conn() as c, c.cursor() as cur:
+        cur.execute("DELETE FROM sn_audit WHERE action LIKE 'REPORT\\_PLT\\_%%'")
 
 
 def _emp() -> str:
-    return "P" + uid("").replace("-", "")[:10]
+    return "B" + uid("").replace("-", "")[:10]
 
 
-def _op(w):
-    return w.user(_emp(), "operator", w.org(uid("O")[:10]))
+def _gen(api, tok, pi, qty, site=D2, fill="2026-12-02", key=None):
+    body = m(site_code=site, fill_date=fill, qty=qty, idem_key=uid("k") if key is None else key)
+    return api.post(f"{BASE}/{pi}/batches", body, tok)
 
 
-def _group(api, tok, no="0832-2402 第1柜", **kw):
-    return ok(api.post(BASE, m(group_no=no, **kw), tok))
+def test_plt_numbers_per_pi_any_account_with_trace(w, api, sql):
+    a, b = w.org(uid("O")[:10]), w.org(uid("O")[:10])
+    emp_a, emp_b = _emp(), _emp()
+    op_a = w.user(emp_a, "operator", a)
+    aud_b = w.user(emp_b, "auditor", b)
 
-
-def _nos(api, tok, gid):
-    return [
-        (p["pallet_no"], p["label"], [x["range"] for x in p["lines"]])
-        for p in ok(api.get(f"{BASE}/{gid}", tok))["pallets"]
+    # 空：建议从 0832-2534 起
+    ov = ok(api.get(BASE, op_a))
+    assert ov["customer_code"] == "0832" and ov["items"] == [] and ov["next_pi"] == "0832-2534"
+    # 下拉：生产部门名称按生产组织分组，同名只列一次；还没有批次，没有历史分组
+    assert [(s["code"], s["name"], s["region"], s["legacy"]) for s in ov["sites"]] == [
+        (DA, DA, "组织一", False),
+        (DS, DS, "组织一", False),
+        (D2, D2, "组织二", False),
+        (D3, D3, "组织二", False),
+        (DLONG, DLONG, "组织二", False),
     ]
 
+    # 新建 PI：格式、重复（小写、前后空白可以）
+    assert api.post(BASE, m(pi_no="2534"), op_a).code == "REPORT_PLT_PI_FORMAT"
+    assert api.post(BASE, m(pi_no="0832-25345"), op_a).code == "REPORT_PLT_PI_FORMAT"
+    assert api.post(BASE, m(pi_no="0833-2534"), op_a).code == "REPORT_PLT_PI_FORMAT"
+    p1 = ok(api.post(BASE, m(pi_no=" 0832-2534 "), op_a))
+    assert p1["pi_no"] == "0832-2534" and p1["status"] == "open" and p1["next_pallet_no"] == 1
+    assert api.post(BASE, m(pi_no="0832-2534"), aud_b).code == "REPORT_PLT_PI_EXISTS"
+    ok(api.post(BASE, m(pi_no="0832-2535"), aud_b))
+    assert ok(api.get(BASE, op_a))["next_pi"] == "0832-2536"
 
-def _split(api, tok, gid, **kw):
-    body = {"order_no": "ADT2026100701", "pi_no": "0832-2402-HKTM", "idem_key": uid("k"), **kw}
-    return api.post(f"{BASE}/{gid}/pallets/split", body, tok)
+    # 2534：30 → 31-95 → 96-130（别的组织的审计员也能登记）
+    r1 = ok(_gen(api, op_a, "0832-2534", 30))
+    assert (r1["batch"]["batch_no"], r1["batch"]["start_no"], r1["batch"]["end_no"]) == (1, 1, 30)
+    assert r1["duplicate"] is False and r1["earlier_than"] is None and r1["pi"]["max_pallet_no"] == 30
+    r2 = ok(_gen(api, aud_b, "0832-2534", "65", site=D3, fill="2026-12-04"))
+    assert (r2["batch"]["start_no"], r2["batch"]["end_no"], r2["batch"]["site_name"]) == (31, 95, D3)
+    # 填写时间早于上一批：按补录处理，提示上一批的日期
+    r3 = ok(_gen(api, op_a, "0832-2534", 35, fill="2026-12-03"))
+    assert (r3["batch"]["start_no"], r3["batch"]["end_no"]) == (96, 130) and r3["earlier_than"] == "2026-12-04"
+    # 2535 重新从 1 开始，互不占号
+    r4 = ok(_gen(api, op_a, "0832-2535", 40))
+    assert (r4["batch"]["batch_no"], r4["batch"]["start_no"], r4["batch"]["end_no"]) == (1, 1, 40)
 
+    d = ok(api.get(f"{BASE}/0832-2534", aud_b))
+    assert [(x["batch_no"], x["start_no"], x["end_no"], x["qty"]) for x in d["items"]] == [
+        (1, 1, 30, 30),
+        (2, 31, 95, 65),
+        (3, 96, 130, 35),
+    ]
+    assert d["pi"]["total"] == 130 and d["pi"]["batch_count"] == 3 and d["pi"]["last_fill_date"] == "2026-12-04"
+    assert {x["site_code"]: (x["qty"], x["batches"]) for x in d["by_site"]} == {D2: (65, 2), D3: (65, 1)}
+    # 操作人就是登记的账户（工号、姓名取登录态），不是页面填的
+    assert [x["created_by"] for x in d["items"]] == [emp_a, emp_b, emp_a] and d["voided"] == []
+    assert d["items"][0]["created_name"] == emp_a and "op_name" not in d["items"][0]
+    ov = ok(api.get(BASE, aud_b))
+    assert ov["stats"] == {"orders": 2, "open": 2, "batches": 4, "pallets": 170}
 
-def test_pallet_split_numbers_weights_any_account_with_trace(w, api, sql):
-    op, aud = _op(w), w.user(_emp(), "auditor", w.org(uid("O")[:10]))
-    g = _group(api, op, customer_code="0832", label_mode="total")
-    gid = g["id"]
-    assert (g["status"], g["start_no"], g["next_no"], g["pallets"]) == ("open", 1, 1, 0)
-    assert api.post(BASE, m(group_no="0832-2402 第1柜"), aud).code == "REPORT_PLT_GROUP_EXISTS"
-
-    # 预览：不写库，算出托号、箱数、数量、重量
-    body = dict(box_from="029", box_to="136", per_pallet=8, qty_per_box=1, box_kg="12.8", tare_kg=13)
-    pv = ok(_split(api, op, gid, dry_run=True, size_text="97x97x115", material="IPPC熏蒸托盘", **body))
-    assert pv["dry_run"] is True and (pv["first"], pv["last"], pv["boxes"], pv["qty"]) == (1, 14, 108, 108)
-    assert pv["pallets"][0]["label"] == "1/14" and pv["pallets"][0]["size_text"] == "97*97*115"
-    assert (pv["pallets"][0]["final_kg"], pv["pallets"][-1]["final_kg"]) == (115.4, 64.2)
-    assert sql.count("SELECT COUNT(*) FROM rpt_plt_pallet WHERE group_id = %s", gid) == 0
-
-    # 生成（别的组织的审计员也能登记）：最后一托另填尺寸
-    r = ok(_split(api, aud, gid, size_text="97*97*115", last_size_text="97*97*60", **body))
-    assert r["duplicate"] is False and (r["first"], r["last"]) == (1, 14)
-    assert r["pallets"][-1]["size_text"] == "97*97*60" and r["pallets"][-1]["lines"][0]["range"] == "133-136"
-    # 接着拆下一段：托号接在最后
-    r2 = ok(_split(api, op, gid, box_from="1312", boxes=16, per_pallet=8, qty_per_box=1, item_text="6"))
-    assert (r2["first"], r2["last"]) == (15, 16)
-    d = ok(api.get(f"{BASE}/{gid}", op))
-    assert [p["label"] for p in d["pallets"]][:2] == ["1/16", "2/16"] and d["group"]["total"] == 16
-    assert d["summary"]["pallets"] == 16 and d["summary"]["boxes"] == 124 and d["summary"]["gaps"] == []
-    assert d["summary"]["kg_complete"] is False  # 第二段没填单箱毛重、自重
-    assert {(x["pi_no"], x["boxes"]) for x in d["summary"]["by_pi"]} == {("0832-2402-HKTM", 124)}
-    assert d["pallets"][0]["created_by"] != "" and d["pallets"][0]["created_name"]
-
-    # 痕迹
+    # 痕迹：新建、生成都记，起止托号、托数、PI
     acts = sql.all(
-        "SELECT action, bill_no, start_sn, end_sn, qty FROM sn_audit WHERE bill_no = %s AND result = 'OK' ORDER BY id",
-        "0832-2402 第1柜",
+        "SELECT action, pi_no, start_sn, end_sn, qty FROM sn_audit WHERE pi_no = '0832-2534' AND result = 'OK' "
+        "AND action LIKE 'REPORT\\_PLT\\_%%' "
+        "ORDER BY id"
     )
     assert [(x["action"], x["start_sn"], x["end_sn"], x["qty"]) for x in acts] == [
-        ("REPORT_PLT_GROUP_CREATE", None, None, None),
-        ("REPORT_PLT_CREATE", "1", "14", 14),
-        ("REPORT_PLT_CREATE", "15", "16", 2),
+        ("REPORT_PLT_PI_CREATE", None, None, None),
+        ("REPORT_PLT_GENERATE", "1", "30", 30),
+        ("REPORT_PLT_GENERATE", "31", "95", 65),
+        ("REPORT_PLT_GENERATE", "96", "130", 35),
     ]
 
 
-def test_pallet_insert_delete_move_renumber_keep_numbers_continuous(w, api, sql):
-    op = _op(w)
-    gid = _group(api, op, no="0527HK-1113", start_no=15)["id"]
-    ok(_split(api, op, gid, box_from="01", box_to="05", per_pallet=1))
-    assert [n for n, _, _ in _nos(api, op, gid)] == [15, 16, 17, 18, 19]
-    # 插在托 16 之后 2 托：后面的顺延
-    body = m(pallets=[m(lines=[m(box_from="A1")]), m(lines=[m(box_from="A2-A3")])], after=16, idem_key=uid("k"))
-    r = ok(api.post(f"{BASE}/{gid}/pallets/batch-create", body, op))
-    assert (r["first"], r["last"]) == (17, 18)
-    assert _nos(api, op, gid) == [
-        (15, "15", ["01"]),
-        (16, "16", ["02"]),
-        (17, "17", ["A1"]),
-        (18, "18", ["A2-A3"]),
-        (19, "19", ["03"]),
-        (20, "20", ["04"]),
-        (21, "21", ["05"]),
+def test_plt_input_checks(w, api, sql):
+    emp_no = _emp()
+    op = w.user(emp_no, "operator", w.org(uid("O")[:10]))
+    ok(api.post(BASE, m(pi_no="0832-2536"), op))
+    for qty in (0, -1, "1.5", "", None, "abc", 10000):
+        assert _gen(api, op, "0832-2536", qty).code == "REPORT_PLT_QTY", qty
+    # 页面传来的操作人不收：批次的操作人只认登录账户
+    body = m(site_code=DS, fill_date="2026-12-02", qty=9999, op_name="冒名", idem_key=uid("k"))
+    got = ok(api.post(f"{BASE}/0832-2536/batches", body, op))["batch"]
+    assert got["end_no"] == 9999 and (got["created_by"], got["created_name"]) == (emp_no, emp_no)
+    assert _gen(api, op, "0832-2536", 1, site="ZZ").code == "REPORT_PLT_SITE"
+    # 不在部门里的值（如原厂区编码）、空、名称超长的部门都不能登记
+    assert _gen(api, op, "0832-2536", 1, site="X2-VN").code == "REPORT_PLT_SITE"
+    assert _gen(api, op, "0832-2536", 1, site="").code == "REPORT_PLT_SITE"
+    assert _gen(api, op, "0832-2536", 1, site=DLONG).code == "REPORT_PLT_DEPT_LONG"
+    assert _gen(api, op, "0832-2536", 1, fill="2026-13-01").code == "REPORT_PLT_DATE"
+    assert _gen(api, op, "0832-2536", 1, fill="").code == "REPORT_PLT_DATE"
+    assert _gen(api, op, "0832-2536", 1, key="").code == "VALIDATION"
+    assert _gen(api, op, "0832-9999", 1).code == "REPORT_PLT_PI_NOT_FOUND"
+    assert api.get(f"{BASE}/0832-9999", op).code == "REPORT_PLT_PI_NOT_FOUND"
+    # 被拒绝的都没生成；失败也留痕
+    assert sql.count("SELECT COUNT(*) FROM rpt_plt_batch WHERE pi_no = '0832-2536'") == 1
+    fails = "SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_PLT_GENERATE' AND result = 'FAIL' AND operator = %s"
+    assert sql.count(fails, emp_no) == 15
+
+
+def test_plt_idempotent_resubmit(w, api, sql):
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    ok(api.post(BASE, m(pi_no="0832-2537"), op))
+    key = uid("idem")
+    first = ok(_gen(api, op, "0832-2537", 10, key=key))
+    again = ok(_gen(api, op, "0832-2537", 99, key=key))
+    assert again["duplicate"] is True and again["batch"]["id"] == first["batch"]["id"]
+    assert again["batch"]["qty"] == 10 and again["pi"]["max_pallet_no"] == 10
+    assert sql.count("SELECT COUNT(*) FROM rpt_plt_batch WHERE pi_no = '0832-2537'") == 1
+    # 同一个幂等键用到别的 PI：拒绝
+    ok(api.post(BASE, m(pi_no="0832-2538"), op))
+    assert _gen(api, op, "0832-2538", 10, key=key).code == "VALIDATION"
+
+
+def test_plt_void_last_only_and_reuse_range(w, api, sql):
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    ok(api.post(BASE, m(pi_no="0832-2540"), op))
+    b1 = ok(_gen(api, op, "0832-2540", 10))["batch"]
+    b2 = ok(_gen(api, op, "0832-2540", 20))["batch"]
+    # 只能作废最新一批
+    bad = api.post(f"{BASE}/0832-2540/batches/{b1['id']}/void", {}, op)
+    assert bad.status == 409 and bad.code == "REPORT_PLT_VOID_NOT_LAST"
+    v = ok(api.post(f"{BASE}/0832-2540/batches/{b2['id']}/void", {}, op))
+    assert v["next_pallet_no"] == 11 and v["pi"]["batch_count"] == 1
+    assert api.post(f"{BASE}/0832-2540/batches/{b2['id']}/void", {}, op).code == "REPORT_PLT_BATCH_NOT_FOUND"
+    # 号段回收：下一批沿用第 2 批的批次序号与起始托号
+    b3 = ok(_gen(api, op, "0832-2540", 5))["batch"]
+    assert (b3["batch_no"], b3["start_no"], b3["end_no"]) == (2, 11, 15)
+    d = ok(api.get(f"{BASE}/0832-2540", op))
+    assert [x["id"] for x in d["items"]] == [b1["id"], b3["id"]]
+    assert [(x["id"], x["status"], x["start_no"]) for x in d["voided"]] == [(b2["id"], "voided", 11)]
+    assert d["voided"][0]["voided_by"] and d["voided"][0]["voided_at"]
+    row = sql.one("SELECT live_batch, live_start FROM rpt_plt_batch WHERE id = %s", b2["id"])
+    assert row == {"live_batch": None, "live_start": None}
+    a = sql.one(
+        "SELECT start_sn, end_sn, qty FROM sn_audit WHERE action = 'REPORT_PLT_VOID' AND result = 'OK' AND pi_no = %s "
+        "ORDER BY id DESC LIMIT 1",
+        "0832-2540",
+    )
+    assert (a["start_sn"], a["end_sn"], a["qty"]) == ("11", "30", 20)
+    # 作废到空：下一批从 1 起
+    ok(api.post(f"{BASE}/0832-2540/batches/{b3['id']}/void", {}, op))
+    ok(api.post(f"{BASE}/0832-2540/batches/{b1['id']}/void", {}, op))
+    assert ok(api.get(f"{BASE}/0832-2540", op))["pi"]["next_pallet_no"] == 1
+    b4 = ok(_gen(api, op, "0832-2540", 3))["batch"]
+    assert (b4["batch_no"], b4["start_no"], b4["end_no"]) == (1, 1, 3)
+
+
+def test_plt_close_reopen_delete(w, api, sql):
+    emp_no = _emp()
+    op = w.user(emp_no, "operator", w.org(uid("O")[:10]))
+    ok(api.post(BASE, m(pi_no="0832-2541"), op))
+    b = ok(_gen(api, op, "0832-2541", 8))["batch"]
+    c = ok(api.post(f"{BASE}/0832-2541/close", {}, op))
+    assert c["status"] == "closed"
+    # 已结单：不能追加、作废、删除（还有有效批次）
+    assert _gen(api, op, "0832-2541", 1).code == "REPORT_PLT_PI_CLOSED"
+    assert api.post(f"{BASE}/0832-2541/batches/{b['id']}/void", {}, op).code == "REPORT_PLT_PI_CLOSED"
+    bad = api.post(f"{BASE}/0832-2541/delete", {}, op)
+    assert bad.code == "REPORT_PLT_PI_HAS_BATCHES" and "1" in str(bad)
+    # 重复结单不再记痕迹
+    ok(api.post(f"{BASE}/0832-2541/close", {}, op))
+    closes = "SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_PLT_PI_CLOSE' AND result = 'OK' AND operator = %s"
+    assert sql.count(closes, emp_no) == 1
+    # 恢复进行中后接着编号
+    assert ok(api.post(f"{BASE}/0832-2541/reopen", {}, op))["status"] == "open"
+    assert ok(_gen(api, op, "0832-2541", 2))["batch"]["start_no"] == 9
+    st = sql.one(
+        "SELECT before_status, after_status FROM sn_audit WHERE action = 'REPORT_PLT_PI_REOPEN' AND operator = %s",
+        emp_no,
+    )
+    assert (st["before_status"], st["after_status"]) == ("已结单", "进行中")
+    # 全部作废后可删除（已作废的批次一并删掉）
+    d = ok(api.get(f"{BASE}/0832-2541", op))
+    for x in reversed(d["items"]):
+        ok(api.post(f"{BASE}/0832-2541/batches/{x['id']}/void", {}, op))
+    gone = ok(api.post(f"{BASE}/0832-2541/delete", {}, op))
+    assert gone["voided_removed"] == 2
+    assert sql.count("SELECT COUNT(*) FROM rpt_plt_batch WHERE pi_no = '0832-2541'") == 0
+    assert api.get(f"{BASE}/0832-2541", op).code == "REPORT_PLT_PI_NOT_FOUND"
+    deletes = "SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_PLT_PI_DELETE' AND result = 'OK' AND operator = %s"
+    assert sql.count(deletes, emp_no) == 1
+    # 删了可以用同一编号重建，托号从 1 开始
+    ok(api.post(BASE, m(pi_no="0832-2541"), op))
+    assert ok(_gen(api, op, "0832-2541", 1))["batch"]["start_no"] == 1
+
+
+def test_plt_export(w, api):
+    emp = _emp()
+    aud = w.user(emp, "auditor", w.org(uid("O")[:10]))
+    ok(api.post(BASE, m(pi_no="0832-2542"), aud))
+    ok(api.post(BASE, m(pi_no="0832-2543"), aud))
+    ok(_gen(api, aud, "0832-2542", 30, site=DA))
+    v = ok(_gen(api, aud, "0832-2542", 5))["batch"]
+    ok(api.post(f"{BASE}/0832-2542/batches/{v['id']}/void", {}, aud))
+    ok(_gen(api, aud, "0832-2543", 7, site=DS))
+    head = {"Authorization": f"Bearer {aud}"}
+    one = xlsx_rows(api.client.get(f"{BASE}/export" + q(pi_no="0832-2542"), headers=head).content)
+    assert one[0] == [
+        "订单PI",
+        "客户",
+        "批次",
+        "生产部门编码",
+        "生产部门",
+        "填写时间",
+        "托数",
+        "累计托号",
+        "起始托号",
+        "结束托号",
+        "托号范围",
+        "订单状态",
+        "操作人",
+        "登记时间",
     ]
-    # 插入位置越界
-    bad = m(pallets=[m(lines=[m(box_from="B1")])], after=99, idem_key=uid("k"))
-    assert api.post(f"{BASE}/{gid}/pallets/batch-create", bad, op).code == "REPORT_PLT_POSITION"
-    ids = {n: p["id"] for n, p in ((p["pallet_no"], p) for p in ok(api.get(f"{BASE}/{gid}", op))["pallets"])}
-    # 挪位置：托 21 挪到 15，中间依次让位
-    ok(api.post(f"{BASE}/{gid}/pallets/{ids[21]}/move", m(to_no=15), op))
-    assert [x[2][0] for x in _nos(api, op, gid)] == ["05", "01", "02", "A1", "A2-A3", "03", "04"]
-    # 删除不重排：留空号
-    ok(api.post(f"{BASE}/{gid}/pallets/batch-delete", m(ids=[ids[17]], renumber=False), op))
-    d = ok(api.get(f"{BASE}/{gid}", op))
-    assert [p["pallet_no"] for p in d["pallets"]] == [15, 16, 17, 19, 20, 21] and d["summary"]["gaps"] == [18]
-    # 重排：从起始托号起连续
-    assert ok(api.post(f"{BASE}/{gid}/renumber", {}, op))["renumbered"] == 3
-    assert [n for n, _, _ in _nos(api, op, gid)] == [15, 16, 17, 18, 19, 20]
-    # 删除（默认重排）：后面的前移
-    first = ok(api.get(f"{BASE}/{gid}", op))["pallets"][0]["id"]
-    assert ok(api.post(f"{BASE}/{gid}/pallets/batch-delete", m(ids=[first]), op))["renumbered"] == 5
-    assert [x[2][0] for x in _nos(api, op, gid)] == ["01", "02", "A2-A3", "03", "04"]
-    # 改起始托号：全部按顺序重新编号
-    g = ok(api.get(f"{BASE}/{gid}", op))["group"]
-    body = m(group_no=g["group_no"], label_mode="total", start_no=1, plan_total=8, ver=g["ver"])
-    g2 = ok(api.post(f"{BASE}/{gid}", body, op))
-    assert g2["start_no"] == 1 and g2["total"] == 8 and g2["next_no"] == 6
-    assert [lab for _, lab, _ in _nos(api, op, gid)] == ["1/8", "2/8", "3/8", "4/8", "5/8"]
-    # 版本冲突：拿旧 ver 再改
-    assert api.post(f"{BASE}/{gid}", body, op).code == "REPORT_PLT_GROUP_CHANGED"
-
-
-def test_pallet_manual_lines_edit_batch_copy(w, api, sql):
-    op = _op(w)
-    gid = _group(api, op, no="0527-3285")["id"]
-    # 混装：一托两段（跨项数），一段写不成号段（手填箱数）
-    p = m(
-        size_text="125*125*135",
-        material="IPPC熏蒸托盘",
-        tare_kg="17",
-        fill_date="2026-11-04",
-        lines=[
-            m(order_no="ADT2026100569", pi_no="0527-3285-hktm", box_from="01-14", item_text="1", qty=14, box_kg="20"),
-            m(order_no="ADT2026100569", pi_no="0527-3285-HKTM", box_from="1 OF 2", box_count=2, qty=2, box_kg="10.5"),
-            m(),  # 全空的段跳过
-        ],
-    )
-    r = ok(api.post(f"{BASE}/{gid}/pallets/batch-create", m(pallets=[p], idem_key=uid("k")), op))
-    one = r["pallets"][0]
-    assert [(x["range"], x["box_count"], x["pi_no"]) for x in one["lines"]] == [
-        ("01-14", 14, "0527-3285-HKTM"),
-        ("1 OF 2", 2, "0527-3285-HKTM"),
+    # 作废的不导出
+    assert [r[:13] for r in one[1:]] == [
+        [
+            "0832-2542",
+            "0832",
+            1,
+            "WS-A5、WS-A5B",
+            DA,
+            "2026-12-02",
+            30,
+            30,
+            1,
+            30,
+            "1-30",
+            "进行中",
+            f"{emp}（{emp}）",
+        ]
     ]
-    assert (one["boxes"], one["qty"], one["boxes_kg"], one["calc_kg"], one["final_kg"]) == (16, 16, 301.0, 318.0, 318.0)
-    assert one["volume_m3"] == 2.109
-    # 算不出箱数又没填：拒绝，整批不保存
-    bad = m(pallets=[m(lines=[m(box_from="1 OF 2")])], idem_key=uid("k"))
-    assert api.post(f"{BASE}/{gid}/pallets/batch-create", bad, op).code == "REPORT_PLT_LINE_BOXES"
-    bad = m(pallets=[m(tare_kg="abc", lines=[m(box_from="01")])], idem_key=uid("k"))
-    assert api.post(f"{BASE}/{gid}/pallets/batch-create", bad, op).code == "REPORT_PLT_KG"
-
-    # 改一托：实称总重、改段；旧 ver 被拒
-    pid, ver = one["id"], one["ver"]
-    upd = {**p, "gross_kg": "320", "lines": [m(box_from="01", box_to="16", qty=16, box_kg="20")], "ver": ver}
-    got = ok(api.post(f"{BASE}/{gid}/pallets/{pid}", upd, op))["pallet"]
-    assert (got["calc_kg"], got["final_kg"], got["diff_kg"], got["boxes"]) == (337.0, 320.0, -17.0, 16)
-    assert api.post(f"{BASE}/{gid}/pallets/{pid}", upd, op).code == "REPORT_PLT_CHANGED"
-
-    # 复制续装 3 托：箱号段依次顺延本托箱数
-    ok(api.post(f"{BASE}/{gid}/pallets/{pid}/copy", m(times=3, idem_key=uid("k")), op))
-    assert [x[2] for x in _nos(api, op, gid)] == [["01-16"], ["17-32"], ["33-48"], ["49-64"]]
-    # 不顺延
-    ok(api.post(f"{BASE}/{gid}/pallets/{pid}/copy", m(times=1, shift_boxes=False, idem_key=uid("k")), op))
-    assert [x[2] for x in _nos(api, op, gid)][:2] == [["01-16"], ["01-16"]]
-    d = ok(api.get(f"{BASE}/{gid}", op))
-    assert d["summary"]["overlaps"] == [{"order_no": "", "pi_no": "", "box": "01", "pallets": [1, 2]}]
-
-    # 批量改列：尺寸、日期、清空实称
-    ids = [x["id"] for x in d["pallets"]]
-    ok(api.post(f"{BASE}/{gid}/pallets/batch-update", m(ids=ids, key="size_text", value="125 x 125 x 80"), op))
-    ok(api.post(f"{BASE}/{gid}/pallets/batch-update", m(ids=ids[:2], key="gross_kg", value=""), op))
-    d = ok(api.get(f"{BASE}/{gid}", op))
-    assert {x["size_text"] for x in d["pallets"]} == {"125*125*80"} and d["pallets"][0]["gross_kg"] is None
-    assert api.post(f"{BASE}/{gid}/pallets/batch-update", m(ids=ids, key="pallet_no", value="1"), op).code == (
-        "REPORT_PLT_BATCH_KEY"
-    )
-    assert api.post(f"{BASE}/{gid}/pallets/batch-update", m(ids=ids, key="fill_date", value="x"), op).code == (
-        "REPORT_PLT_DATE"
-    )
-    assert api.post(f"{BASE}/{gid}/pallets/batch-update", m(ids=[999999999], key="remark", value=""), op).code == (
-        "REPORT_PLT_NOT_FOUND"
-    )
-
-
-def test_pallet_idempotent_closed_delete_and_search(w, api, sql):
-    op = _op(w)
-    gid = _group(api, op, no="SHIP-01", customer_code="0527")["id"]
-    key = uid("k")
-    r1 = ok(_split(api, op, gid, box_from="01", box_to="10", per_pallet=5, idem_key=key))
-    r2 = ok(_split(api, op, gid, box_from="01", box_to="10", per_pallet=5, idem_key=key))
-    assert r2["duplicate"] is True and [p["id"] for p in r2["pallets"]] == [p["id"] for p in r1["pallets"]]
-    assert sql.count("SELECT COUNT(*) FROM rpt_plt_pallet WHERE group_id = %s", gid) == 2
-    # 搜索：装托单号、客户、托上的 PI
-    for kw in ("SHIP", "0527", "2402-HK"):
-        assert [x["id"] for x in ok(api.get(BASE + q(kw=kw), op))["items"]] == [gid], kw
-    assert ok(api.get(BASE + q(kw="nothing"), op))["items"] == []
-    ov = ok(api.get(BASE, op))
-    assert ov["stats"] == {"groups": 1, "open": 1, "pallets": 2, "boxes": 10} and "IPPC熏蒸托盘" in ov["materials"]
-
-    # 结单：只读
-    ok(api.post(f"{BASE}/{gid}/close", {}, op))
-    assert _split(api, op, gid, box_from="11", per_pallet=1, boxes=1).code == "REPORT_PLT_GROUP_CLOSED"
-    assert api.post(f"{BASE}/{gid}/renumber", {}, op).code == "REPORT_PLT_GROUP_CLOSED"
-    assert ok(api.get(BASE + q(status="closed"), op))["items"][0]["status"] == "closed"
-    ok(api.post(f"{BASE}/{gid}/reopen", {}, op))
-    # 有托不能删；删光后可删
-    assert api.post(f"{BASE}/{gid}/delete", {}, op).code == "REPORT_PLT_GROUP_HAS_PALLETS"
-    ids = [p["id"] for p in ok(api.get(f"{BASE}/{gid}", op))["pallets"]]
-    ok(api.post(f"{BASE}/{gid}/pallets/batch-delete", m(ids=ids), op))
-    ok(api.post(f"{BASE}/{gid}/delete", {}, op))
-    assert api.get(f"{BASE}/{gid}", op).code == "REPORT_PLT_GROUP_NOT_FOUND"
-    acts = [
-        x["action"]
-        for x in sql.all("SELECT action FROM sn_audit WHERE bill_no = 'SHIP-01' AND result = 'OK' ORDER BY id")
-    ]
-    assert acts == [
-        "REPORT_PLT_GROUP_CREATE",
-        "REPORT_PLT_CREATE",
-        "REPORT_PLT_GROUP_CLOSE",
-        "REPORT_PLT_GROUP_REOPEN",
-        "REPORT_PLT_DELETE",
-        "REPORT_PLT_GROUP_DELETE",
-    ]
-    # 被拒绝的也留痕（FAIL）
-    assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_PLT_CREATE' AND result = 'FAIL'") >= 1
-
-
-def test_pallet_input_checks(w, api):
-    op = _op(w)
-    assert api.post(BASE, m(group_no=" "), op).code == "REPORT_PLT_GROUP_NO"
-    assert api.post(BASE, m(group_no="x" * 65), op).code == "REPORT_PLT_TEXT_LONG"
-    assert api.post(BASE, m(group_no="G1", label_mode="x"), op).code == "REPORT_PLT_LABEL_MODE"
-    assert api.post(BASE, m(group_no="G1", start_no=0), op).code == "REPORT_PLT_START_NO"
-    assert api.post(BASE, m(group_no="G1", plan_total="a"), op).code == "REPORT_PLT_PLAN_TOTAL"
-    gid = _group(api, op, no="G1")["id"]
-    for kw, code in (
-        (m(box_from="X-1", per_pallet=1, boxes=1), "REPORT_PLT_SPLIT_BOX_FROM"),
-        (m(box_from="01", box_to="A9", per_pallet=1), "REPORT_PLT_SPLIT_BOX_TO"),
-        (m(box_from="01", per_pallet=1), "REPORT_PLT_SPLIT_BOXES"),
-        (m(box_from="01", box_to="10", boxes=9, per_pallet=1), "REPORT_PLT_SPLIT_MISMATCH"),
-        (m(box_from="01", box_to="10", per_pallet=0), "REPORT_PLT_SPLIT_PER"),
-        (m(box_from="1", box_to="5000", per_pallet=1), "REPORT_PLT_SPLIT_TOO_MANY"),
-        (m(box_from="01", box_to="10", per_pallet=5, qty_total=10), "REPORT_PLT_SPLIT_QTY_PER_BOX"),
-        (m(box_from="01", box_to="10", per_pallet=5, qty_per_box=5, qty_total=20), "REPORT_PLT_SPLIT_QTY_TOTAL"),
-        (m(box_from="01", box_to="10", per_pallet=5, qty_per_box="1.5"), "REPORT_PLT_SPLIT_QTY"),
-        (m(box_from="01", box_to="10", per_pallet=5, fill_date="2026-13-01"), "REPORT_PLT_DATE"),
-    ):
-        assert _split(api, op, gid, **kw).code == code, kw
-    assert _split(api, op, gid, box_from="01", per_pallet=1, boxes=1, idem_key="").code == "VALIDATION"
-    assert api.get(f"{BASE}/999999999", op).code == "REPORT_PLT_GROUP_NOT_FOUND"
-    assert api.post(f"{BASE}/{gid}/pallets/999999999/copy", m(times=1, idem_key=uid("k")), op).code == (
-        "REPORT_PLT_NOT_FOUND"
-    )
-
-
-def test_pallet_export(w, api):
-    op = _op(w)
-    gid = _group(api, op, no="EXP-1", customer_code="0832", label_mode="total")["id"]
-    p = m(
-        size_text="102*102*140",
-        material="IPPC熏蒸托盘",
-        tare_kg="13",
-        fill_date="2026-11-13",
-        line_text="A栋五楼包装",
-        lines=[
-            m(order_no="ADT2026090625", pi_no="0832-2073-HKTM", box_from="386", box_to="421", qty=1440, box_kg="6.6"),
-            m(order_no="ADT2026090607", pi_no="0832-2066-HKTM", box_from="1401", qty=40, box_kg="1"),
-        ],
-    )
-    ok(
-        api.post(
-            f"{BASE}/{gid}/pallets/batch-create", m(pallets=[p, m(lines=[m(box_from="02")])], idem_key=uid("k")), op
-        )
-    )
-    head = {"Authorization": f"Bearer {op}"}
-    rows = xlsx_rows(api.client.get(f"{BASE}/export" + q(group_id=gid), headers=head).content)
-    assert rows[0][:7] == ["装托单", "客户", "托号", "托号显示", "生产单号", "生产PI", "箱号"]
-    assert rows[1][:10] == ["EXP-1", "0832", 1, "1/2", "ADT2026090625", "0832-2073-HKTM", "386-421", None, 36, 1440]
-    # 托盘信息只写在每托第一行
-    h = rows[0]
-    assert rows[1][h.index("托盘总重(kg)")] == 251.6 and rows[2][h.index("托盘总重(kg)")] is None
-    assert rows[2][h.index("箱号")] == "1401" and rows[2][h.index("记录日期")] in ("", None)
-    assert rows[3][h.index("托号显示")] == "2/2" and len(rows) == 4
     every = xlsx_rows(api.client.get(f"{BASE}/export", headers=head).content)
-    assert len(every) == 4
-    assert api.get(f"{BASE}/export" + q(group_id=999999999), op).code == "REPORT_PLT_GROUP_NOT_FOUND"
+    assert [(r[0], r[10]) for r in every[1:]] == [("0832-2542", "1-30"), ("0832-2543", "1-7")]
+    assert api.get(f"{BASE}/export" + q(pi_no="0832-0001"), aud).code == "REPORT_PLT_PI_NOT_FOUND"
+    # 按生产部门导出：只出这个部门的批次，累计托号仍按本 PI 全部有效批次累计（与台账相同）
+    ok(_gen(api, aud, "0832-2542", 12, site=DS))
+    ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(site_code=DS), headers=head).content)
+    assert [(r[0], r[3], r[4], r[6], r[7], r[10]) for r in ss[1:]] == [
+        ("0832-2542", "WS-SS", DS, 12, 42, "31-42"),
+        ("0832-2543", "WS-SS", DS, 7, 7, "1-7"),
+    ]
+    one_ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(pi_no="0832-2542", site_code=DS), headers=head).content)
+    assert [r[10] for r in one_ss[1:]] == ["31-42"]
+    assert api.get(f"{BASE}/export" + q(site_code="ZZ"), aud).code == "REPORT_PLT_SITE"
 
 
-def test_pallet_concurrent_add_no_duplicate_numbers(app_client, w, api, sql):
-    """同一装托单多人同时加托：按装托单行锁串行，托号连续、不重复；有人同时插在中间也不撞号。"""
+def test_plt_concurrent_generate_same_pi_no_overlap(app_client, w, api, sql):
+    """同一 PI 多人同时生成：按 PI 行锁串行，号段首尾相接、不重叠、不跳号；不同 PI 互不影响。"""
     from app.modules.report.services import pallet
 
-    op = _op(w)
-    gid = _group(api, op, no="CONC-1")["id"]
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    ok(api.post(BASE, m(pi_no="0832-2550"), op))
+    ok(api.post(BASE, m(pi_no="0832-2551"), op))
     cu = CurrentUser(None, "plt-test", "并发", "operator", None, "PAGE", None)
     errors: list[BaseException] = []
 
-    def run(i: int) -> None:
+    def run(pi: str, i: int) -> None:
         try:
-            body = m(box_from=f"{i * 10 + 1:03d}", boxes=str(i % 3 + 1), per_pallet="1", idem_key=f"c-{gid}-{i}")
-            if i % 4 == 0:
-                body["after"] = "0"
-            pallet.split(cu, gid, body)
+            body = m(site_code=D2, fill_date="2026-12-05", qty=str(i % 7 + 1), idem_key=f"c-{pi}-{i}")
+            pallet.generate(cu, pi, body)
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 
-    threads = [threading.Thread(target=run, args=(i,)) for i in range(12)]
+    threads = [threading.Thread(target=run, args=(pi, i)) for i in range(12) for pi in ("0832-2550", "0832-2551")]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
     assert errors == []
-    nos = [
-        r["pallet_no"]
-        for r in sql.all("SELECT pallet_no FROM rpt_plt_pallet WHERE group_id = %s ORDER BY pallet_no", gid)
+    for pi in ("0832-2550", "0832-2551"):
+        rows = sql.all(
+            "SELECT batch_no, qty, start_no, end_no FROM rpt_plt_batch WHERE pi_no = %s ORDER BY batch_no", pi
+        )
+        assert [r["batch_no"] for r in rows] == list(range(1, 13))
+        nxt = 1
+        for r in rows:
+            assert r["start_no"] == nxt and r["end_no"] == nxt + r["qty"] - 1
+            nxt = r["end_no"] + 1
+        assert sql.scalar("SELECT max_pallet_no FROM rpt_plt_pi WHERE pi_no = %s", pi) == nxt - 1
+        assert sum(r["qty"] for r in rows) == sum(i % 7 + 1 for i in range(12))
+
+
+# ---------------------------------------------------------------------- 编号规则（2026-12-16 抽出、可配置）
+
+RULE_KEYS = (
+    "SN_PLT0832_SCOPE",
+    "SN_PLT0832_START_NO",
+    "SN_PLT0832_QTY_MAX",
+    "SN_PLT0832_LABEL",
+    "SN_PLT0832_LABEL_WIDTH",
+)
+
+
+@pytest.fixture
+def rule_env(monkeypatch):
+    """改编号规则配置（只在本用例内）：先清掉全部配置项，回到默认值。"""
+    for k in RULE_KEYS:
+        monkeypatch.setenv(k, "")
+
+    def put(**kv: str) -> None:
+        for k, v in kv.items():
+            monkeypatch.setenv(f"SN_PLT0832_{k.upper()}", v)
+
+    return put
+
+
+def test_pallet_rule_defaults_same_as_box(rule_env):
+    """不配置时与 0832箱号登记的默认相同：按 PI 独立、从 1 起、上一批结束 + 1、托数 1～9999 的整数、只显示数字。"""
+    from app.modules.report.services import pallet_rule
+
+    r = pallet_rule.rule()
+    assert r.to_json() == {"scope": "pi", "start_no": 1, "qty_max": 9999, "label": "plain", "width": 4}
+    # demo 的例子：0832-2534：30 → 31-95(65) → 96-130(35)
+    top = 0
+    for qty, want in ((30, (1, 30)), (65, (31, 95)), (35, (96, 130))):
+        assert r.range_for(top, qty) == want
+        top = want[1]
+    assert [r.qty_ok(x) for x in ("1", 9999, " 7 ")] == [1, 9999, 7]
+    assert [r.qty_ok(x) for x in (0, -1, "1.5", "", None, "abc", 10000, True, "１２")] == [None] * 9
+    assert (r.label_of("0832-2534", 30), r.range_label("0832-2534", 1, 30)) == ("30", "1-30")
+    # 带 PI 前缀（demo 方案说明的「PI 末四位 + 4 位序号」）
+    p = pallet_rule.PalletRule(label="pi")
+    assert (p.label_of("0832-2534", 30), p.range_label("0832-2534", 1, 30)) == ("2534-0030", "2534-0001~2534-0030")
+    assert pallet_rule.PalletRule(label="pi", width=2).label_of("0832-2534", 123) == "2534-123", "超出位数不截断"
+    # 起始托号：还没有批次时从它起，之后接着最大托号
+    s = pallet_rule.PalletRule(start_no=1001)
+    assert (s.range_for(0, 5), s.range_for(1005, 2)) == ((1001, 1005), (1006, 1007))
+
+
+def test_pallet_rule_bad_config_refuses(rule_env):
+    from app.modules.report.services import pallet_rule
+
+    rule_env(scope="team", start_no="0", qty_max="1.5", label="x", label_width="9")
+    r, problems = pallet_rule.load()
+    assert r == pallet_rule.PalletRule() and len(problems) == 5, problems
+    with pytest.raises(RuntimeError, match="SN_PLT0832_SCOPE=team"):
+        pallet_rule.check()
+    rule_env(scope="CUSTOMER", start_no="", qty_max="", label="", label_width="")
+    assert pallet_rule.rule().scope == "customer", "大小写不论"
+
+
+def test_pallet_rule_start_qty_label_configured(w, api, sql, rule_env):
+    rule_env(start_no="1001", qty_max="50", label="pi", label_width="5")
+    emp_no = _emp()
+    op = w.user(emp_no, "operator", w.org(uid("O")[:10]))
+    ov = ok(api.get(BASE, op))
+    assert ov["rule"] == {"scope": "pi", "start_no": 1001, "qty_max": 50, "label": "pi", "width": 5}
+    assert ov["qty_max"] == 50
+    ok(api.post(BASE, m(pi_no="0832-2560"), op))
+    assert _gen(api, op, "0832-2560", 51).code == "REPORT_PLT_QTY"
+    b1 = ok(_gen(api, op, "0832-2560", 30))
+    assert (b1["batch"]["start_no"], b1["batch"]["end_no"]) == (1001, 1030)
+    assert b1["batch"]["range_label"] == "2560-01001~2560-01030" and b1["pi"]["next_label"] == "2560-01031"
+    b2 = ok(_gen(api, op, "0832-2560", 20))["batch"]
+    assert (b2["start_no"], b2["end_no"], b2["cum"]) == (1031, 1050, None)
+    d = ok(api.get(f"{BASE}/0832-2560", op))
+    assert [x["cum"] for x in d["items"]] == [30, 50], "累计托数 = 本 PI 托数合计，不是最大托号"
+    assert (d["pi"]["total"], d["pi"]["max_pallet_no"], d["pi"]["next_pallet_no"]) == (50, 1050, 1051)
+    a = sql.one(
+        "SELECT start_sn, end_sn FROM sn_audit WHERE action = 'REPORT_PLT_GENERATE' AND result = 'OK' AND pi_no = %s "
+        "ORDER BY id LIMIT 1",
+        "0832-2560",
+    )
+    assert (a["start_sn"], a["end_sn"]) == ("2560-01001", "2560-01030"), "操作痕迹记显示的托号"
+    head = {"Authorization": f"Bearer {op}"}
+    rows = xlsx_rows(api.client.get(f"{BASE}/export" + q(pi_no="0832-2560"), headers=head).content)
+    assert [r[6:11] for r in rows[1:]] == [
+        [30, 30, "2560-01001", "2560-01030", "2560-01001~2560-01030"],
+        [20, 50, "2560-01031", "2560-01050", "2560-01031~2560-01050"],
     ]
-    assert nos == list(range(1, sum(i % 3 + 1 for i in range(12)) + 1))
+    # 改回只显示数字：已生成的号段不重排，只是显示变了
+    rule_env(label="")
+    assert ok(api.get(f"{BASE}/0832-2560", op))["items"][0]["range_label"] == "1001-1030"
+
+
+def test_pallet_rule_customer_scope(w, api, rule_env):
+    """按客户连续编号：跨 PI 顺延；只能作废客户的最新一批；改回按 PI 后各 PI 接着自己的最大托号。"""
+    rule_env(scope="customer")
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    for pi in ("0832-2570", "0832-2571"):
+        ok(api.post(BASE, m(pi_no=pi), op))
+    a1 = ok(_gen(api, op, "0832-2570", 30))["batch"]
+    b1 = ok(_gen(api, op, "0832-2571", 40))["batch"]
+    a2 = ok(_gen(api, op, "0832-2570", 10))["batch"]
+    assert [(x["start_no"], x["end_no"]) for x in (a1, b1, a2)] == [(1, 30), (31, 70), (71, 80)]
+    assert [x["batch_no"] for x in (a1, b1, a2)] == [1, 1, 2], "批次序号仍按 PI 各自编"
+    ov = ok(api.get(BASE, op))
+    assert {p["pi_no"]: (p["next_pallet_no"], p["total"]) for p in ov["items"]} == {
+        "0832-2570": (81, 40),
+        "0832-2571": (81, 40),
+    }
+    # 2571 的批次是它自己的最新一批，但不是客户的最新一批
+    bad = api.post(f"{BASE}/0832-2571/batches/{b1['id']}/void", {}, op)
+    assert bad.status == 409 and bad.code == "REPORT_PLT_VOID_NOT_LAST_CUSTOMER"
+    assert bad["params"] == {"pi": "0832-2570", "batch": "02"}
+    v = ok(api.post(f"{BASE}/0832-2570/batches/{a2['id']}/void", {}, op))
+    assert v["next_pallet_no"] == 71
+    assert ok(_gen(api, op, "0832-2571", 5))["batch"]["start_no"] == 71
+    # 改回按 PI 独立：各 PI 接着自己的最大托号，已生成的不重排
+    rule_env(scope="")
+    assert ok(_gen(api, op, "0832-2570", 1))["batch"]["start_no"] == 31
+    assert ok(_gen(api, op, "0832-2571", 1))["batch"]["start_no"] == 76
+
+
+def test_plt_customer_scope_concurrent_no_overlap(app_client, w, api, sql, rule_env):
+    """按客户连续编号时多 PI 同时生成：整个客户串行，号段首尾相接、不重叠、不跳号。"""
+    from app.modules.report.services import pallet
+
+    rule_env(scope="customer")
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    pis = ("0832-2580", "0832-2581", "0832-2582")
+    for pi in pis:
+        ok(api.post(BASE, m(pi_no=pi), op))
+    cu = CurrentUser(None, "plt-test", "并发", "operator", None, "PAGE", None)
+    errors: list[BaseException] = []
+
+    def run(pi: str, i: int) -> None:
+        try:
+            pallet.generate(
+                cu, pi, m(site_code=DS, fill_date="2026-12-05", qty=str(i % 5 + 1), idem_key=f"cc-{pi}-{i}")
+            )
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=run, args=(pi, i)) for i in range(8) for pi in pis]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    rows = sql.all("SELECT start_no, end_no FROM rpt_plt_batch WHERE pi_no IN (%s, %s, %s) ORDER BY start_no", *pis)
+    nxt = 1
+    for r in rows:
+        assert r["start_no"] == nxt
+        nxt = r["end_no"] + 1
+    assert len(rows) == 24
+
+
+# ---------------------------------------------------------------------- 托号与箱号互不关联（2026-12-17）
+
+
+def test_plt_independent_of_box(w, api, sql, rule_env, monkeypatch):
+    """同一张 PI 在 0832箱号登记、0832托号登记各自建、各自编号；作废、删除互不影响；
+    箱号的编号规则配置不影响托号（反之亦然）；托号登记没有示例数据接口。"""
+    for k in ("SN_BOX0832_SCOPE", "SN_BOX0832_START_NO", "SN_BOX0832_QTY_MAX", "SN_BOX0832_LABEL"):
+        monkeypatch.setenv(k, "")
+    with raw_conn() as c, c.cursor() as cur:
+        cur.execute("DELETE FROM rpt_box_batch WHERE pi_no = '0832-2590'")
+        cur.execute("DELETE FROM rpt_box_pi WHERE pi_no = '0832-2590'")
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    start = sql.scalar("SELECT COALESCE(MAX(id), 0) FROM sn_audit")
+    ok(api.post(BASE, m(pi_no="0832-2590"), op))
+    assert api.get(f"{BOX}/0832-2590", op).code == "REPORT_BOX_PI_NOT_FOUND", "建托号 PI 不建箱号 PI"
+    ok(api.post(BOX, m(pi_no="0832-2590"), op))
+    box = m(site_code=D2, fill_date="2026-12-02", qty=100, idem_key=uid("k"))
+    assert ok(api.post(f"{BOX}/0832-2590/batches", box, op))["batch"]["end_no"] == 100
+    p1 = ok(_gen(api, op, "0832-2590", 4))["batch"]
+    assert (p1["start_no"], p1["end_no"]) == (1, 4), "托号不接着箱号编"
+    # 箱号的配置改了，托号不受影响
+    monkeypatch.setenv("SN_BOX0832_START_NO", "5001")
+    monkeypatch.setenv("SN_BOX0832_LABEL", "pi")
+    p2 = ok(_gen(api, op, "0832-2590", 2))["batch"]
+    assert (p2["start_no"], p2["range_label"]) == (5, "5-6")
+    assert ok(api.get(f"{BOX}/0832-2590", op))["items"][0]["range_label"] == "2590-0001~2590-0100"
+    # 托号的配置改了，箱号不受影响
+    monkeypatch.setenv("SN_BOX0832_START_NO", "")
+    monkeypatch.setenv("SN_BOX0832_LABEL", "")
+    rule_env(label="pi")
+    assert [x["range_label"] for x in ok(api.get(f"{BASE}/0832-2590", op))["items"]] == [
+        "2590-0001~2590-0004",
+        "2590-0005~2590-0006",
+    ]
+    assert ok(api.get(f"{BOX}/0832-2590", op))["items"][0]["range_label"] == "1-100"
+    # 作废托号不动箱号
+    ok(api.post(f"{BASE}/0832-2590/batches/{p2['id']}/void", {}, op))
+    assert ok(api.get(f"{BOX}/0832-2590", op))["pi"]["max_box_no"] == 100
+    assert sql.scalar("SELECT max_pallet_no FROM rpt_plt_pi WHERE pi_no = '0832-2590'") == 4
+    # 痕迹各记各的
+    acts = sql.all(
+        "SELECT action FROM sn_audit WHERE pi_no = '0832-2590' AND result = 'OK' AND id > %s ORDER BY id", start
+    )
+    assert [a["action"] for a in acts] == [
+        "REPORT_PLT_PI_CREATE",
+        "REPORT_BOX_PI_CREATE",
+        "REPORT_BOX_GENERATE",
+        "REPORT_PLT_GENERATE",
+        "REPORT_PLT_GENERATE",
+        "REPORT_PLT_VOID",
+    ]
+    # 托号登记不带示例数据
+    assert api.post(f"{BASE}/demo", {}, op).status in (404, 405)
+    with raw_conn() as c, c.cursor() as cur:
+        cur.execute("DELETE FROM rpt_box_batch WHERE pi_no = '0832-2590'")
+        cur.execute("DELETE FROM rpt_box_pi WHERE pi_no = '0832-2590'")

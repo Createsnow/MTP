@@ -1,113 +1,81 @@
-"""托号登记（登记管理，2026-12-17）：按装托单登记托号、托上的箱号段、托盘尺寸 / 材质 / 重量。
-所有页面账户都可查看、登记（不按授权组织过滤）；已结单的装托单只读；每步留操作痕迹。
-只在 /api/report/pallet 下，与号池、MES 接口无关。计算规则见 services/pallet_calc.py。"""
+"""0832托号登记（登记管理，2026-12-17 复制自 0832箱号登记，替换原托号登记的装托单接口）：
+客户 0832 的多订单 PI 托号台账。
+所有页面账户都可查看、登记（不按授权组织过滤）；每张 PI 的托号各自从 1 起、只在本 PI 内连续；
+只能作废最新一批；已结单的 PI 只读。每步留操作痕迹。
+只在 /api/report/pallet 下（路径沿用原托号登记），与号池、MES 接口无关。"""
 
 from __future__ import annotations
 
 from fastapi import APIRouter
 
 from app.api.deps import UserDep, download
-from app.modules.report.schemas import (
-    PltBatchCreateIn,
-    PltBatchDeleteIn,
-    PltBatchUpdateIn,
-    PltCopyIn,
-    PltGroupIn,
-    PltMoveIn,
-    PltPalletIn,
-    PltSplitIn,
-)
-from app.modules.report.services import pallet
+from app.modules.report.schemas import PltBatchIn, PltPiIn
+from app.modules.report.services import pallet, register
 
 router = APIRouter(prefix="/report/pallet", tags=["report"])
 
 
-@router.get("", summary="总览：装托单（最后修改的在前），可按装托单号 / 客户 / 托上的 PI、生产单号搜索；合计；材质下拉")
-def plt_overview(cu: UserDep, kw: str | None = None, status: str | None = None) -> dict:
-    return pallet.overview(kw, status)
+@router.get(
+    "",
+    summary="总览：全部订单 PI（批次数、累计托数、当前最大托号、最后填写时间、状态）、合计、生产部门下拉、"
+    "建议的下一张 PI 编号",
+)
+def plt_overview(cu: UserDep) -> dict:
+    return pallet.overview()
 
 
-@router.post("", summary="新建装托单：装托单号（不能重复）、客户、托号显示（序号 / 序号/总托数）、起始托号、计划总托数")
-def plt_group_create(body: PltGroupIn, cu: UserDep) -> dict:
-    return pallet.create_group(cu, body.model_dump())
-
-
-@router.get("/export", summary="导出 xlsx：group_id 为一张装托单，不传为全部；每段箱号一行，托盘信息写在每托第一行")
-def plt_export(cu: UserDep, group_id: int | None = None):
-    name = "托号登记_全部装托单"
-    if group_id is not None:
-        name = f"托号登记_{pallet.detail(group_id)['group']['group_no']}"
-    return download(name, pallet.export(group_id))
+@router.post("", summary="新建订单 PI：编号 0832-XXXX（4 位数字），不能与已有 PI 重复；新 PI 的托号从 1 开始")
+def plt_pi_create(body: PltPiIn, cu: UserDep) -> dict:
+    return pallet.create_pi(cu, body.pi_no)
 
 
 @router.get(
-    "/{gid}", summary="一张装托单：设置与合计、全部托（箱号段、箱数、数量、重量、体积）、按 PI 汇总、箱号重叠与空托号"
+    "/export",
+    summary="导出 xlsx：pi_no 为一张 PI，不传为全部 PI；site_code 为一个生产部门，不传为全部生产部门；"
+    "只含有效批次，按 PI、批次序号排列",
 )
-def plt_detail(gid: int, cu: UserDep) -> dict:
-    return pallet.detail(gid)
+def plt_export(cu: UserDep, pi_no: str | None = None, site_code: str | None = None):
+    name = f"0832托号登记_{pi_no.strip()}" if pi_no and pi_no.strip() else "0832托号登记_全部订单"
+    if site_code and site_code.strip():
+        name += f"_{site_code.strip()}"
+    return download(name, pallet.export(pi_no, register.tz_offset(cu), site_code))
 
 
-@router.post("/{gid}", summary="修改装托单设置（核对 ver）；改起始托号时全部托按顺序重新编号")
-def plt_group_update(gid: int, body: PltGroupIn, cu: UserDep) -> dict:
-    return pallet.update_group(cu, gid, body.model_dump())
-
-
-@router.post("/{gid}/close", summary="结单：装托单只读")
-def plt_close(gid: int, cu: UserDep) -> dict:
-    return pallet.set_status(cu, gid, close=True)
-
-
-@router.post("/{gid}/reopen", summary="恢复进行中")
-def plt_reopen(gid: int, cu: UserDep) -> dict:
-    return pallet.set_status(cu, gid, close=False)
-
-
-@router.post("/{gid}/delete", summary="删除装托单：只能删没有托的")
-def plt_group_delete(gid: int, cu: UserDep) -> dict:
-    return pallet.delete_group(cu, gid)
-
-
-@router.post("/{gid}/renumber", summary="重排托号：按现有顺序从起始托号起连续编号（补上空号）")
-def plt_renumber(gid: int, cu: UserDep) -> dict:
-    return pallet.renumber(cu, gid)
+@router.get(
+    "/{pi_no}",
+    summary="一张 PI 的台账：有效批次（批次序号、生产部门、填写时间、托数、托号范围、操作人）、已作废的批次、"
+    "生产部门分布",
+)
+def plt_pi_detail(pi_no: str, cu: UserDep) -> dict:
+    return pallet.detail(pi_no)
 
 
 @router.post(
-    "/{gid}/pallets/split",
-    summary="按每托箱数自动拆托：一段箱号依次装托、最后一托装余数；dry_run 只预览；带幂等键",
+    "/{pi_no}/batches",
+    summary="生成下一批托号：锁本 PI → 起始 = 当前最大托号 + 1 → 记批次；带幂等键，重复提交返回原批次；"
+    "已结单的 PI 拒绝",
 )
-def plt_split(gid: int, body: PltSplitIn, cu: UserDep) -> dict:
-    return pallet.split(cu, gid, body.model_dump())
+def plt_generate(pi_no: str, body: PltBatchIn, cu: UserDep) -> dict:
+    return pallet.generate(cu, pi_no, body.model_dump())
 
 
 @router.post(
-    "/{gid}/pallets/batch-create",
-    summary="批量加托（手工加托、从 Excel 粘贴）：可插在某个托号之后（后面的托号顺延）；dry_run 只预览；带幂等键",
+    "/{pi_no}/batches/{batch_id}/void", summary="作废最新一批：号段回收，下一批从它的起始托号重新起号；只能作废最新一批"
 )
-def plt_batch_create(gid: int, body: PltBatchCreateIn, cu: UserDep) -> dict:
-    return pallet.batch_create(cu, gid, body.model_dump())
+def plt_void(pi_no: str, batch_id: int, cu: UserDep) -> dict:
+    return pallet.void(cu, pi_no, batch_id)
 
 
-@router.post("/{gid}/pallets/batch-update", summary="勾选的多托把同一列改成同一个值")
-def plt_batch_update(gid: int, body: PltBatchUpdateIn, cu: UserDep) -> dict:
-    return pallet.batch_update(cu, gid, body.model_dump())
+@router.post("/{pi_no}/close", summary="标记结单：台账只读，不能再追加、作废")
+def plt_close(pi_no: str, cu: UserDep) -> dict:
+    return pallet.set_status(cu, pi_no, close=True)
 
 
-@router.post("/{gid}/pallets/batch-delete", summary="删除勾选的托；默认后面的托号前移、保持连续")
-def plt_batch_delete(gid: int, body: PltBatchDeleteIn, cu: UserDep) -> dict:
-    return pallet.batch_delete(cu, gid, body.model_dump())
+@router.post("/{pi_no}/reopen", summary="恢复进行中：可以再追加批次")
+def plt_reopen(pi_no: str, cu: UserDep) -> dict:
+    return pallet.set_status(cu, pi_no, close=False)
 
 
-@router.post("/{gid}/pallets/{pid}", summary="修改一托（核对 ver）：托盘信息与箱号段整体改写")
-def plt_update(gid: int, pid: int, body: PltPalletIn, cu: UserDep) -> dict:
-    return pallet.update_pallet(cu, gid, pid, body.model_dump())
-
-
-@router.post("/{gid}/pallets/{pid}/copy", summary="复制一托为 N 托，插在它后面；可让箱号段依次顺延（续装）")
-def plt_copy(gid: int, pid: int, body: PltCopyIn, cu: UserDep) -> dict:
-    return pallet.copy(cu, gid, pid, body.model_dump())
-
-
-@router.post("/{gid}/pallets/{pid}/move", summary="把一托挪到某个托号，中间的托依次让位")
-def plt_move(gid: int, pid: int, body: PltMoveIn, cu: UserDep) -> dict:
-    return pallet.move(cu, gid, pid, body.model_dump())
+@router.post("/{pi_no}/delete", summary="删除订单 PI：只能删没有有效批次的 PI（有效批次先逐批作废）")
+def plt_pi_delete(pi_no: str, cu: UserDep) -> dict:
+    return pallet.delete_pi(cu, pi_no)

@@ -107,26 +107,20 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/box0832/demo", "box_load_demo"),
         )
     ),
-    # 登记管理 · 托号登记（2026-12-17）：只在 /api/report/pallet 下，不碰已有接口与 MES 接口
+    # 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记，不带示例数据）：只在 /api/report/pallet 下，
+    # 不碰已有接口与 MES 接口
     *(
         (p, f"app.modules.report.routes.pallet.{fn}")
         for p, fn in (
             ("/api/report/pallet", "plt_overview"),
-            ("/api/report/pallet", "plt_group_create"),
+            ("/api/report/pallet", "plt_pi_create"),
             ("/api/report/pallet/export", "plt_export"),
-            ("/api/report/pallet/{gid}", "plt_detail"),
-            ("/api/report/pallet/{gid}", "plt_group_update"),
-            ("/api/report/pallet/{gid}/close", "plt_close"),
-            ("/api/report/pallet/{gid}/reopen", "plt_reopen"),
-            ("/api/report/pallet/{gid}/delete", "plt_group_delete"),
-            ("/api/report/pallet/{gid}/renumber", "plt_renumber"),
-            ("/api/report/pallet/{gid}/pallets/split", "plt_split"),
-            ("/api/report/pallet/{gid}/pallets/batch-create", "plt_batch_create"),
-            ("/api/report/pallet/{gid}/pallets/batch-update", "plt_batch_update"),
-            ("/api/report/pallet/{gid}/pallets/batch-delete", "plt_batch_delete"),
-            ("/api/report/pallet/{gid}/pallets/{pid}", "plt_update"),
-            ("/api/report/pallet/{gid}/pallets/{pid}/copy", "plt_copy"),
-            ("/api/report/pallet/{gid}/pallets/{pid}/move", "plt_move"),
+            ("/api/report/pallet/{pi_no}", "plt_pi_detail"),
+            ("/api/report/pallet/{pi_no}/batches", "plt_generate"),
+            ("/api/report/pallet/{pi_no}/batches/{batch_id}/void", "plt_void"),
+            ("/api/report/pallet/{pi_no}/close", "plt_close"),
+            ("/api/report/pallet/{pi_no}/reopen", "plt_reopen"),
+            ("/api/report/pallet/{pi_no}/delete", "plt_pi_delete"),
         )
     ),
     # 首页 SN 生成排行榜（2026-12-09，只读，非 MES 接口）

@@ -1106,78 +1106,54 @@ CREATE TABLE rpt_box_batch (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='0832箱号登记：批次';
 
 
--- 登记管理 · 托号登记（模块 report，2026-12-17）：从《生产线装箱资料汇总》的托盘号 / 托盘尺寸 / 托盘材质 / 托盘总重整理，
--- 与号池、MES 接口无关，所有页面账户都可查看和登记，不按授权组织过滤。
--- 托号在一张装托单（一次出货 / 一个托号组）内从起始托号起连续编号；一托装一段或多段箱号（可跨生产单、跨 PI）；
--- 托盘总重 = Σ（单箱毛重 × 箱数）+ 托盘自重，另可填实称总重。算法见 app/modules/report/services/pallet_calc.py。
--- 装托单：托号的编号范围。增删托、调整托号时在事务里先锁这一行（FOR UPDATE），同一装托单串行、不同装托单互不阻塞
-CREATE TABLE rpt_plt_group (
-  id             BIGINT        NOT NULL AUTO_INCREMENT,
-  group_no       VARCHAR(64)   NOT NULL COMMENT '装托单号（用户填，如 0832-2402 第1柜、0527HK-1113；不能重复）',
-  customer_code  VARCHAR(32)   NOT NULL DEFAULT '' COMMENT '客户（如 0832、0527，可空）',
-  label_mode     VARCHAR(8)    NOT NULL DEFAULT 'plain' COMMENT '托号显示：plain 只写序号（15）/ total 序号/总托数（1/104）',
-  start_no       INT           NOT NULL DEFAULT 1 COMMENT '起始托号（接着别处已编的托号时填，如 15）',
-  plan_total     INT           NULL COMMENT '计划总托数（total 显示用；空 = 当前最大托号）',
-  status         TINYINT       NOT NULL DEFAULT 1 COMMENT '1 进行中 / 0 已结单（只读）',
-  remark         VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '备注',
-  ver            INT           NOT NULL DEFAULT 0 COMMENT '版本（改设置时核对，防止两人同时修改互相覆盖）',
+-- 登记管理 · 0832托号登记（模块 report，2026-12-17）：复制自 0832箱号登记、托号与箱号互不关联，客户 0832 的多订单 PI 托号台账，
+-- 与号池、MES 接口无关，
+-- 所有页面账户都可查看和登记，不按授权组织过滤。每张 PI 各自从 1 起编托号、只在本 PI 内连续：
+-- 新批次起始托号 = 本 PI 当前最大托号 + 1，结束托号 = 起始 + 托数 - 1；只能作废最新一批；已结单的 PI 只读。
+-- 订单 PI：max_pallet_no 是本 PI 当前最大托号；生成、作废时在事务里先锁这一行（FOR UPDATE），同一 PI 串行、不同 PI 互不阻塞
+CREATE TABLE rpt_plt_pi (
+  pi_no          VARCHAR(32)   NOT NULL COMMENT '订单 PI（如 0832-2534）',
+  customer_code  VARCHAR(16)   NOT NULL COMMENT '客户（0832）',
+  status         TINYINT       NOT NULL DEFAULT 1 COMMENT '1 进行中（可追加批次）/ 0 已结单（台账只读）',
+  max_pallet_no  INT           NOT NULL DEFAULT 0 COMMENT '当前最大托号 = 有效批次的托数合计（行锁对象）',
+  batch_count    INT           NOT NULL DEFAULT 0 COMMENT '有效批次数',
+  last_fill_date DATE          NULL COMMENT '有效批次里最晚的填写时间',
   created_by     VARCHAR(32)   NOT NULL COMMENT '创建人工号',
   created_name   VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '创建人姓名',
   created_at     DATETIME      NOT NULL,
-  updated_by     VARCHAR(32)   NULL COMMENT '最后修改人工号（设置、增删改托都算）',
+  updated_by     VARCHAR(32)   NULL COMMENT '最后修改人工号（生成、作废、结单、恢复）',
   updated_name   VARCHAR(64)   NULL,
   updated_at     DATETIME      NULL,
-  PRIMARY KEY (id),
-  UNIQUE KEY uk_rpt_plt_group_no (group_no),
-  KEY ix_rpt_plt_group_customer (customer_code),
-  KEY ix_rpt_plt_group_updated (updated_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='托号登记：装托单';
+  PRIMARY KEY (pi_no),
+  KEY ix_rpt_plt_pi_customer (customer_code, pi_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='0832托号登记：订单 PI';
 
--- 托：pallet_no 为装托单内的托号（唯一键是最后一道闸；调整托号时先整体挪到大号段再写回，不撞键）。
--- 托盘尺寸为装好后的整托 长*宽*高（cm）；gross_kg 为实称总重（空 = 按明细与自重计算）。
--- idem_key：批量新增（拆托、粘贴、复制）时为「页面幂等键:序号」，重复提交返回原来的托，不会多加
-CREATE TABLE rpt_plt_pallet (
+-- 0832托号登记的批次：每次「生成托号」一行，操作人就是登记的账户（created_by / created_name，取登录态，不手填）。
+-- 作废只标 status = 0（不删行，留作追溯），同时把 live_batch / live_start 置空：唯一键只管有效批次，
+-- 同一 PI 内有效批次的批次序号、起始托号都不会重复（程序算错时数据库最后把关），作废后下一批可沿用。
+-- idem_key 由页面每次提交生成：重复提交（连点、网络重试）返回原批次
+CREATE TABLE rpt_plt_batch (
   id             BIGINT        NOT NULL AUTO_INCREMENT,
-  group_id       BIGINT        NOT NULL COMMENT '装托单（rpt_plt_group.id）',
-  pallet_no      INT           NOT NULL COMMENT '托号（装托单内连续）',
-  size_text      VARCHAR(32)   NOT NULL DEFAULT '' COMMENT '托盘尺寸 长*宽*高（cm），如 97*97*135',
-  material       VARCHAR(32)   NOT NULL DEFAULT '' COMMENT '托盘材质，如 IPPC熏蒸托盘',
-  tare_kg        DECIMAL(10,3) NULL COMMENT '托盘自重（kg）',
-  gross_kg       DECIMAL(10,3) NULL COMMENT '实称总重（kg）；空 = 计算总重',
-  line_text      VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '包装线别，如 A栋五楼包装',
-  fill_date      DATE          NULL COMMENT '记录日期',
-  remark         VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '备注',
-  idem_key       VARCHAR(80)   NULL COMMENT '批量新增的幂等键:序号',
-  ver            INT           NOT NULL DEFAULT 0 COMMENT '版本（修改时核对）',
-  created_by     VARCHAR(32)   NOT NULL COMMENT '记录人工号（登录账户）',
-  created_name   VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '记录人姓名',
+  pi_no          VARCHAR(32)   NOT NULL COMMENT '订单 PI（rpt_plt_pi.pi_no）',
+  batch_no       INT           NOT NULL COMMENT 'PI 内批次序号 1..n',
+  site_code      VARCHAR(16)   NOT NULL COMMENT '生产部门名称（「组织管理 → 生产部门」，不超过 16 字）',
+  fill_date      DATE          NOT NULL COMMENT '填写时间（页面默认当天，可补录）',
+  qty            INT           NOT NULL COMMENT '托数（1～9999）',
+  start_no       INT           NOT NULL COMMENT '起始托号',
+  end_no         INT           NOT NULL COMMENT '结束托号（= 生成后本 PI 的累计托号）',
+  status         TINYINT       NOT NULL DEFAULT 1 COMMENT '1 有效 / 0 已作废',
+  live_batch     INT           NULL COMMENT '有效时 = batch_no，作废后为 NULL',
+  live_start     INT           NULL COMMENT '有效时 = start_no，作废后为 NULL',
+  idem_key       VARCHAR(64)   NOT NULL COMMENT '幂等键（页面每次提交生成）',
+  created_by     VARCHAR(32)   NOT NULL COMMENT '操作人工号（登记的账户）',
+  created_name   VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '操作人姓名',
   created_at     DATETIME      NOT NULL,
-  updated_by     VARCHAR(32)   NULL,
-  updated_name   VARCHAR(64)   NULL,
-  updated_at     DATETIME      NULL,
+  voided_by      VARCHAR(32)   NULL COMMENT '作废人工号',
+  voided_name    VARCHAR(64)   NULL,
+  voided_at      DATETIME      NULL,
   PRIMARY KEY (id),
-  UNIQUE KEY uk_rpt_plt_pallet_no (group_id, pallet_no),
-  UNIQUE KEY uk_rpt_plt_pallet_idem (idem_key)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='托号登记：托';
-
--- 托上的箱号段（一托一段或多段：混装、跨生产单 / PI）。box_count 由起止箱号算出（算不出时手填，如 1 OF 2）；
--- 明细随托整体改写（改托时先删后插），不单独留版本
-CREATE TABLE rpt_plt_line (
-  id             BIGINT        NOT NULL AUTO_INCREMENT,
-  group_id       BIGINT        NOT NULL COMMENT '装托单（查询、导出用）',
-  pallet_id      BIGINT        NOT NULL COMMENT '托（rpt_plt_pallet.id）',
-  seq            INT           NOT NULL COMMENT '托内顺序 1..n',
-  order_no       VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '生产单号',
-  pi_no          VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '生产 PI',
-  box_from       VARCHAR(32)   NOT NULL DEFAULT '' COMMENT '起始箱号（如 01、A14）',
-  box_to         VARCHAR(32)   NOT NULL DEFAULT '' COMMENT '结束箱号（单箱为空）',
-  box_count      INT           NOT NULL COMMENT '箱数',
-  item_text      VARCHAR(32)   NOT NULL DEFAULT '' COMMENT '项数（如 3、7-8）',
-  qty            INT           NULL COMMENT '数量（PCS）',
-  box_kg         DECIMAL(10,3) NULL COMMENT '单箱毛重（kg）',
-  PRIMARY KEY (id),
-  KEY ix_rpt_plt_line_pallet (pallet_id, seq),
-  KEY ix_rpt_plt_line_group (group_id),
-  KEY ix_rpt_plt_line_pi (pi_no),
-  KEY ix_rpt_plt_line_order (order_no)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='托号登记：托上的箱号段';
+  UNIQUE KEY uk_rpt_plt_batch_no (pi_no, live_batch),
+  UNIQUE KEY uk_rpt_plt_batch_start (pi_no, live_start),
+  UNIQUE KEY uk_rpt_plt_batch_idem (idem_key),
+  KEY ix_rpt_plt_batch_pi (pi_no, status, batch_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='0832托号登记：批次';

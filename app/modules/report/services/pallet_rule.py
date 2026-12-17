@@ -1,0 +1,126 @@
+"""托号登记的编号规则（2026-12-17 复制自 0832箱号登记的 box_rule，配置独立）：只做计算和格式，不读写库。
+
+与箱号的编号规则（box_rule、SN_BOX0832_*）互不影响，默认值与 0832箱号登记相同：
+- 编号范围（SN_PLT0832_SCOPE）：pi = 每张 PI 各自编号、只在本 PI 内连续；
+  customer = 客户 0832 只有一套托号序列，跨 PI 顺延。
+- 起始托号（SN_PLT0832_START_NO）：1。新批次起始托号 = 范围内当前最大托号 + 1（还没有批次时 = 起始托号），
+  结束托号 = 起始 + 托数 - 1。
+- 单批托数上限（SN_PLT0832_QTY_MAX）：9999；托数须为 1～上限的整数。
+- 托号显示（SN_PLT0832_LABEL）：plain = 只显示数字，如 30；pi = 「PI 末四位 + 序号」，如 2534-0030；
+  序号位数 SN_PLT0832_LABEL_WIDTH，默认 4。只影响显示、导出、打印、复制和操作痕迹，库里存的起止托号始终是整数。
+
+改配置只影响之后生成的批次：已生成的号段不重排（显示格式除外，它按当前配置显示全部批次）。
+配置写错（取值不在范围内）时启动报错，不按默认值悄悄生成。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from app.core.config import settings
+
+SCOPE_PI, SCOPE_CUSTOMER = "pi", "customer"
+LABEL_PLAIN, LABEL_PI = "plain", "pi"
+SCOPES = (SCOPE_PI, SCOPE_CUSTOMER)
+LABELS = (LABEL_PLAIN, LABEL_PI)
+#: 配置项的取值范围（单批托数上限、起始托号、序号位数）
+QTY_MAX_LIMIT = 99999
+START_NO_LIMIT = 9_999_999
+WIDTH_RANGE = (1, 8)
+
+
+@dataclass(frozen=True)
+class PalletRule:
+    scope: str = SCOPE_PI
+    start_no: int = 1
+    qty_max: int = 9999
+    label: str = LABEL_PLAIN
+    width: int = 4
+
+    # ------------------------------------------------------------ 计算
+
+    def next_start(self, top: int) -> int:
+        """下一批起始托号：范围内当前最大托号 + 1；还没有批次（或最大托号小于起始托号）时为起始托号。"""
+        return top + 1 if top >= self.start_no else self.start_no
+
+    def range_for(self, top: int, qty: int) -> tuple[int, int]:
+        """本批号段 (起始, 结束)：结束 = 起始 + 托数 - 1。"""
+        start = self.next_start(top)
+        return start, start + qty - 1
+
+    def qty_ok(self, raw: object) -> int | None:
+        """托数：1～qty_max 的整数（字符串或整数），否则 None。不收小数、负数、0、空。"""
+        s = "" if raw is None or isinstance(raw, bool) else str(raw).strip()
+        if not re.fullmatch(r"[0-9]{1,9}", s):
+            return None
+        n = int(s)
+        return n if 1 <= n <= self.qty_max else None
+
+    # ------------------------------------------------------------ 显示
+
+    def label_of(self, pi_no: str, n: int) -> str:
+        if self.label == LABEL_PI:
+            return f"{pi_no.rsplit('-', 1)[-1]}-{n:0{self.width}d}"
+        return str(n)
+
+    def range_label(self, pi_no: str, start: int, end: int) -> str:
+        """号段文字：plain 为 1-30；pi 为 2534-0001~2534-0030（PI 前缀本身带「-」，号段之间用「~」）。"""
+        if self.label == LABEL_PI:
+            return f"{self.label_of(pi_no, start)}~{self.label_of(pi_no, end)}"
+        return f"{start}-{end}"
+
+    def to_json(self) -> dict:
+        return {
+            "scope": self.scope,
+            "start_no": self.start_no,
+            "qty_max": self.qty_max,
+            "label": self.label,
+            "width": self.width,
+        }
+
+
+def _int(key: str, default: int, lo: int, hi: int, problems: list[str]) -> int:
+    raw = settings.get(key, "")
+    if raw == "":
+        return default
+    if not re.fullmatch(r"[0-9]{1,9}", raw) or not lo <= int(raw) <= hi:
+        problems.append(f"{key}={raw}（应为 {lo}～{hi} 的整数）")
+        return default
+    return int(raw)
+
+
+def _choice(key: str, default: str, allowed: tuple[str, ...], problems: list[str]) -> str:
+    raw = settings.get(key, "").lower()
+    if raw == "":
+        return default
+    if raw not in allowed:
+        problems.append(f"{key}={raw}（应为 {' / '.join(allowed)}）")
+        return default
+    return raw
+
+
+def load() -> tuple[PalletRule, list[str]]:
+    """读配置：返回 (规则, 写错的配置项)；写错的项按默认值填，但调用方应拒绝使用（见 rule()）。"""
+    problems: list[str] = []
+    r = PalletRule(
+        scope=_choice("SN_PLT0832_SCOPE", SCOPE_PI, SCOPES, problems),
+        start_no=_int("SN_PLT0832_START_NO", 1, 1, START_NO_LIMIT, problems),
+        qty_max=_int("SN_PLT0832_QTY_MAX", 9999, 1, QTY_MAX_LIMIT, problems),
+        label=_choice("SN_PLT0832_LABEL", LABEL_PLAIN, LABELS, problems),
+        width=_int("SN_PLT0832_LABEL_WIDTH", 4, *WIDTH_RANGE, problems),
+    )
+    return r, problems
+
+
+def rule() -> PalletRule:
+    """当前编号规则；配置写错时报错（启动检查 check() 已先拦下，这里是兜底）。"""
+    r, problems = load()
+    if problems:
+        raise RuntimeError("0832托号登记的编号规则配置有误：" + "；".join(problems))
+    return r
+
+
+def check() -> None:
+    """启动检查：配置写错时拒绝启动，不按默认值悄悄生成号段。"""
+    rule()

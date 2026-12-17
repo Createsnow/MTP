@@ -354,38 +354,23 @@ class ErrorCode(Enum):
         409,
         "按客户连续编号时只能作废客户的最新一批（{pi} 第 {batch} 批），以保证号段连续",
     )
-    # ---------- 登记管理 · 托号登记（2026-12-17） ----------
-    REPORT_PLT_GROUP_NO = (400, "装托单号必填，不超过 {max} 字")
-    REPORT_PLT_GROUP_EXISTS = (409, "装托单 {no} 已存在")
-    REPORT_PLT_GROUP_NOT_FOUND = (404, "装托单不存在（可能已被删除），请刷新")
-    REPORT_PLT_GROUP_CLOSED = (409, "装托单 {no} 已结单，只读：如需修改，请先恢复进行中")
-    REPORT_PLT_GROUP_HAS_PALLETS = (409, "装托单 {no} 还有 {n} 托，不能删除：请先删除全部托")
-    REPORT_PLT_GROUP_CHANGED = (409, "装托单 {no} 刚被其他人改过，请刷新后再操作")
-    REPORT_PLT_LABEL_MODE = (400, "托号显示只能是「序号」或「序号/总托数」")
-    REPORT_PLT_START_NO = (400, "起始托号须为 1～{max} 的整数")
-    REPORT_PLT_PLAN_TOTAL = (400, "计划总托数须为 1～{max} 的整数，或留空")
-    REPORT_PLT_TOO_MANY = (400, "一张装托单最多 {max} 托（现有 {n} 托，本次要加 {add} 托）")
-    REPORT_PLT_NOT_FOUND = (404, "这一托不存在（可能已被删除），请刷新")
-    REPORT_PLT_CHANGED = (409, "托 {no} 刚被其他人改过，请刷新后再操作")
-    REPORT_PLT_TEXT_LONG = (400, "「{value}」太长：不超过 {max} 字")
-    REPORT_PLT_KG = (400, "重量须为 0～99999.999 的数字（kg），或留空：「{value}」")
-    REPORT_PLT_DATE = (400, "记录日期须为有效日期（yyyy-MM-dd），或留空")
-    REPORT_PLT_LINE_TOO_MANY = (400, "一托最多 {max} 段箱号")
-    REPORT_PLT_LINE_BOXES = (400, "第 {row} 段：箱号「{range}」算不出箱数，请填写箱数（1～{max} 的整数）")
-    REPORT_PLT_LINE_QTY = (400, "第 {row} 段：数量须为 0～{max} 的整数，或留空")
-    REPORT_PLT_SPLIT_BOX_FROM = (400, "起始箱号须为箱号，如 01、001、A14")
-    REPORT_PLT_SPLIT_BOX_TO = (400, "结束箱号须与起始箱号同一前缀、不小于起始箱号")
-    REPORT_PLT_SPLIT_BOXES = (400, "请填写结束箱号或箱数（1～{max}）")
-    REPORT_PLT_SPLIT_MISMATCH = (400, "箱数 {boxes} 与箱号段算出的 {n} 箱不一致")
-    REPORT_PLT_SPLIT_PER = (400, "每托箱数须为 1～{max} 的整数")
-    REPORT_PLT_SPLIT_TOO_MANY = (400, "一次最多拆 {max} 托（现在会拆成 {n} 托），请加大每托箱数或分段操作")
-    REPORT_PLT_SPLIT_QTY_PER_BOX = (400, "拆成多托时请填写每箱数量（只填总数量时不知道每托多少）")
-    REPORT_PLT_SPLIT_QTY_TOTAL = (400, "总数量 {total} 不够：前面各托按每箱数量已排了 {used}")
-    REPORT_PLT_SPLIT_QTY = (400, "每箱数量、总数量须为 1～{max} 的整数，或留空")
-    REPORT_PLT_POSITION = (400, "托号位置须为 {min}～{max} 的整数")
-    REPORT_PLT_BATCH_KEY = (400, "这一列不能批量修改")
-    REPORT_PLT_BATCH_TOO_MANY = (400, "一次最多处理 {max} 托，请分批操作")
-    REPORT_PLT_COPY_TIMES = (400, "复制份数须为 1～{max} 的整数")
+    # ---------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记） ----------
+    # 文字都带「托号」：ErrorCode 是 Enum，与箱号的错误码文字完全相同会成为它的别名（返回 REPORT_BOX_ 的码）
+    REPORT_PLT_PI_FORMAT = (400, "托号台账的订单 PI 格式应为 {customer}-XXXX（4 位数字）")
+    REPORT_PLT_PI_EXISTS = (409, "托号台账已有订单 PI {pi}")
+    REPORT_PLT_PI_NOT_FOUND = (404, "托号台账里没有订单 PI {pi}（可能已被删除），请刷新")
+    REPORT_PLT_PI_CLOSED = (409, "订单 PI {pi} 的托号台账已结单、只读：如需追加或作废，请先恢复进行中")
+    REPORT_PLT_PI_HAS_BATCHES = (409, "订单 PI {pi} 还有 {n} 批有效托号，不能删除：请先从最新一批起逐批作废")
+    REPORT_PLT_QTY = (400, "托数须为 1～{max} 的整数")
+    REPORT_PLT_SITE = (400, "生产部门「{site}」不存在，请从下拉中选择后再登记托号")
+    REPORT_PLT_DEPT_LONG = (400, "生产部门「{site}」的名称超过 {max} 个字，0832托号登记暂不能登记，请联系管理员")
+    REPORT_PLT_DATE = (400, "托号的填写时间须为有效日期（yyyy-MM-dd）")
+    REPORT_PLT_BATCH_NOT_FOUND = (404, "这一批托号不存在或已作废，请刷新")
+    REPORT_PLT_VOID_NOT_LAST = (409, "只能作废最新一批托号（第 {batch} 批），以保证本 PI 的托号连续")
+    REPORT_PLT_VOID_NOT_LAST_CUSTOMER = (
+        409,
+        "按客户连续编号时只能作废客户的最新一批托号（{pi} 第 {batch} 批），以保证托号连续",
+    )
 
     @property
     def status(self) -> int:
