@@ -1,4 +1,4 @@
-"""托号登记（登记管理，2026-12-17 复制自 0832箱号登记，替换原托号登记的装托单接口）：
+"""0832托号登记（登记管理，2026-12-17 复制自 0832箱号登记，替换原托号登记的装托单接口）：
 客户 0832 的多订单 PI 托号台账。
 所有页面账户都可查看、登记（不按授权组织过滤）；每张 PI 的托号各自从 1 起、只在本 PI 内连续；
 只能作废最新一批；已结单的 PI 只读。每步留操作痕迹。
@@ -35,7 +35,7 @@ def plt_pi_create(body: PltPiIn, cu: UserDep) -> dict:
     "只含有效批次，按 PI、批次序号排列",
 )
 def plt_export(cu: UserDep, pi_no: str | None = None, site_code: str | None = None):
-    name = f"托号登记_{pi_no.strip()}" if pi_no and pi_no.strip() else "托号登记_全部订单"
+    name = f"0832托号登记_{pi_no.strip()}" if pi_no and pi_no.strip() else "0832托号登记_全部订单"
     if site_code and site_code.strip():
         name += f"_{site_code.strip()}"
     return download(name, pallet.export(pi_no, register.tz_offset(cu), site_code))

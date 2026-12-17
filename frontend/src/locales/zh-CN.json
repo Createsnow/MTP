@@ -293,12 +293,12 @@
     "REPORT_BOX_PI_REOPEN": "0832箱号恢复进行中",
     "REPORT_BOX_GENERATE": "0832箱号生成",
     "REPORT_BOX_VOID": "0832箱号作废",
-    "REPORT_PLT_PI_CREATE": "托号登记新建 PI",
-    "REPORT_PLT_PI_DELETE": "托号登记删除 PI",
-    "REPORT_PLT_PI_CLOSE": "托号登记结单",
-    "REPORT_PLT_PI_REOPEN": "托号登记恢复进行中",
-    "REPORT_PLT_GENERATE": "托号登记生成",
-    "REPORT_PLT_VOID": "托号登记作废",
+    "REPORT_PLT_PI_CREATE": "0832托号新建 PI",
+    "REPORT_PLT_PI_DELETE": "0832托号删除 PI",
+    "REPORT_PLT_PI_CLOSE": "0832托号结单",
+    "REPORT_PLT_PI_REOPEN": "0832托号恢复进行中",
+    "REPORT_PLT_GENERATE": "0832托号生成",
+    "REPORT_PLT_VOID": "0832托号作废",
     "OTHER": "其他"
   },
   "login": {

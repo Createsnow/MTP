@@ -1,5 +1,5 @@
 # 登记管理（2026-12-08 建，原名报表管理；2026-12-09 改名）：SN号登记（原登记表）、0832箱号登记（2026-12-15 接入，词条在 ui/box0832.py），
-# 托号登记（2026-12-17，复制 0832箱号登记，词条在 ui/pallet.py）；SN 报表已移除
+# 0832托号登记（2026-12-17，复制 0832箱号登记，词条在 ui/pallet.py）；SN 报表已移除
 M = {
 "nav.groupReport": ("登记管理", "Registration", "Quản lý đăng ký"),
 "nav.register": ("SN号登记", "SN registration", "Đăng ký SN"),

@@ -251,7 +251,7 @@
   "REPORT_PLT_PI_HAS_BATCHES": "订单 PI {pi} 还有 {n} 批有效托号，不能删除：请先从最新一批起逐批作废",
   "REPORT_PLT_QTY": "托数须为 1～{max} 的整数",
   "REPORT_PLT_SITE": "生产部门「{site}」不存在，请从下拉中选择后再登记托号",
-  "REPORT_PLT_DEPT_LONG": "生产部门「{site}」的名称超过 {max} 个字，托号登记暂不能登记，请联系管理员",
+  "REPORT_PLT_DEPT_LONG": "生产部门「{site}」的名称超过 {max} 个字，0832托号登记暂不能登记，请联系管理员",
   "REPORT_PLT_DATE": "托号的填写时间须为有效日期（yyyy-MM-dd）",
   "REPORT_PLT_BATCH_NOT_FOUND": "这一批托号不存在或已作废，请刷新",
   "REPORT_PLT_VOID_NOT_LAST": "只能作废最新一批托号（第 {batch} 批），以保证本 PI 的托号连续",

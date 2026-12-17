@@ -1,4 +1,4 @@
-# 登记管理 · 托号登记（2026-12-17，复制 0832箱号登记的词条 ui/box0832.py，箱 → 托；不带示例数据）：
+# 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记的词条 ui/box0832.py，箱 → 托；不带示例数据）：
 # 客户 0832 的多订单 PI 托号台账（views/report/PalletRegister.vue）。操作人取登录账户（不手填）
 M = {
 "pallet.title": ("托号登记", "Pallet registration", "Đăng ký số pallet"),

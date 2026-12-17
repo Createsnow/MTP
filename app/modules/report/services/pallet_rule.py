@@ -117,7 +117,7 @@ def rule() -> PalletRule:
     """当前编号规则；配置写错时报错（启动检查 check() 已先拦下，这里是兜底）。"""
     r, problems = load()
     if problems:
-        raise RuntimeError("托号登记的编号规则配置有误：" + "；".join(problems))
+        raise RuntimeError("0832托号登记的编号规则配置有误：" + "；".join(problems))
     return r
 
 

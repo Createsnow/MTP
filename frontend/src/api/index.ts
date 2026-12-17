@@ -239,7 +239,7 @@ export const api = {
   /** 载入示例数据（需求 demo 的 3 张 PI，已存在的跳过；仅系统管理员、管理员，2026-12-16） */
   box0832LoadDemo: () => post<Box0832DemoResult>("/report/box0832/demo"),
 
-  // ---------------- 登记管理 · 托号登记（2026-12-17，复制 0832箱号登记）：每张 PI 的托号各自从 1 起；只能作废最新一批；已结单只读
+  // ---------------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记）：每张 PI 的托号各自从 1 起；只能作废最新一批；已结单只读
   pltOverview: () => get<PltOverview>("/report/pallet"),
   pltCreatePi: (pi_no: string) => post<PltPi>("/report/pallet", { pi_no }),
   pltDetail: (pi: string) => get<PltDetail>(`/report/pallet/${enc(pi)}`),
@@ -278,7 +278,7 @@ export const urls = {
   /** 0832箱号登记导出：pi_no 为一张 PI，不传为全部 PI（2026-12-15）；site 为一个生产部门，不传为全部生产部门（2026-12-16；2026-12-17 起厂区改为生产部门） */
   box0832Export: (piNo?: string, site?: string) =>
     withQuery(`${base}/report/box0832/export`, { pi_no: piNo, site_code: site || undefined }),
-  /** 托号登记导出（2026-12-17，同 0832箱号登记）：pi_no 为一张 PI，不传为全部 PI；site 为一个生产部门，不传为全部 */
+  /** 0832托号登记导出（2026-12-17，同 0832箱号登记）：pi_no 为一张 PI，不传为全部 PI；site 为一个生产部门，不传为全部 */
   pltExport: (piNo?: string, site?: string) =>
     withQuery(`${base}/report/pallet/export`, { pi_no: piNo, site_code: site || undefined }),
   rankExport: (params: Q) => withQuery(`${base}/dashboard/rank/export`, params),

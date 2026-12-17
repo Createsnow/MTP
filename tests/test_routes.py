@@ -107,7 +107,7 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/box0832/demo", "box_load_demo"),
         )
     ),
-    # 登记管理 · 托号登记（2026-12-17，复制 0832箱号登记，不带示例数据）：只在 /api/report/pallet 下，
+    # 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记，不带示例数据）：只在 /api/report/pallet 下，
     # 不碰已有接口与 MES 接口
     *(
         (p, f"app.modules.report.routes.pallet.{fn}")

@@ -293,12 +293,12 @@
     "REPORT_BOX_PI_REOPEN": "0832 cartons: reopen PI",
     "REPORT_BOX_GENERATE": "0832 cartons: generate",
     "REPORT_BOX_VOID": "0832 cartons: void batch",
-    "REPORT_PLT_PI_CREATE": "Pallets: new PI",
-    "REPORT_PLT_PI_DELETE": "Pallets: delete PI",
-    "REPORT_PLT_PI_CLOSE": "Pallets: close PI",
-    "REPORT_PLT_PI_REOPEN": "Pallets: reopen PI",
-    "REPORT_PLT_GENERATE": "Pallets: generate",
-    "REPORT_PLT_VOID": "Pallets: void batch",
+    "REPORT_PLT_PI_CREATE": "0832 pallets: new PI",
+    "REPORT_PLT_PI_DELETE": "0832 pallets: delete PI",
+    "REPORT_PLT_PI_CLOSE": "0832 pallets: close PI",
+    "REPORT_PLT_PI_REOPEN": "0832 pallets: reopen PI",
+    "REPORT_PLT_GENERATE": "0832 pallets: generate",
+    "REPORT_PLT_VOID": "0832 pallets: void batch",
     "OTHER": "Other"
   },
   "login": {

@@ -490,7 +490,7 @@ def test_migration_flyway_checksum():
         # 0832箱号登记（2026-12-15，开发阶段清库重建，直接放 V1）
         "rpt_box_pi",
         "rpt_box_batch",
-        # 托号登记（2026-12-17，复制 0832箱号登记，同样直接放 V1）
+        # 0832托号登记（2026-12-17，复制 0832箱号登记，同样直接放 V1）
         "rpt_plt_pi",
         "rpt_plt_batch",
     ):
@@ -898,7 +898,7 @@ def test_dup_segments_of_prefix():
 
 def test_error_codes_have_no_aliases():
     """ErrorCode 是 Enum：两个码的 (状态, 文字) 完全相同时，后一个成了前一个的别名，接口返回的是前一个的码
-    （2026-12-17：托号登记复制 0832箱号登记时，文字相同的 REPORT_PLT_ 码曾返回 REPORT_BOX_）。"""
+    （2026-12-17：0832托号登记复制 0832箱号登记时，文字相同的 REPORT_PLT_ 码曾返回 REPORT_BOX_）。"""
     from app.core.errors import ErrorCode
 
     assert [n for n, m in ErrorCode.__members__.items() if m.name != n] == []

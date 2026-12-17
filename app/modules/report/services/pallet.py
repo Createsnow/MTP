@@ -1,4 +1,4 @@
-"""托号登记（登记管理，2026-12-17 复制自 0832箱号登记，替换原托号登记的装托单逻辑）：
+"""0832托号登记（登记管理，2026-12-17 复制自 0832箱号登记，替换原托号登记的装托单逻辑）：
 客户 0832 的多订单 PI 托号台账。
 
 逻辑与 0832箱号登记（services/box0832.py）相同，只是登记的是托号，表、编号规则、操作痕迹、错误码都各自独立：
@@ -622,4 +622,4 @@ def export(pi_no: str | None, tz_offset_min: int, site_code: str | None = None) 
     if site and site not in {s["code"] for s in sites(depts)}:
         raise biz(ErrorCode.REPORT_PLT_SITE, site=util.cut(site, 40))
     rows = _export_rows(pallet_rule.rule(), pi, site, tz_offset_min, _dept_codes(depts))
-    return files.xlsx_bytes("托号登记", EXPORT_HEADERS, rows)
+    return files.xlsx_bytes("0832托号登记", EXPORT_HEADERS, rows)
