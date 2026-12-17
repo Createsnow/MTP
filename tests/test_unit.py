@@ -491,9 +491,9 @@ def test_migration_flyway_checksum():
     ):
         assert f"CREATE TABLE {table}" in text, table
     # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：
-    # V1 的 53 张 + V2 的 2 张
+    # V1 的 53 张 + V2 的 2 张 + V3 托号登记的 3 张（rpt_plt_group / rpt_plt_pallet / rpt_plt_line）
     tables = schema_tables()
-    assert len(tables) == len(set(tables)) == 55, tables
+    assert len(tables) == len(set(tables)) == 58, tables
     for table in tables:
         assert create_statement(table).startswith(f"CREATE TABLE {table} "), table
     assert "ADDED_TABLES" not in ours["V1__init.sql"].text() and "补建" not in ours["V1__init.sql"].text()

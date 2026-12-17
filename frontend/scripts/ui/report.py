@@ -1,11 +1,10 @@
 # 登记管理（2026-12-08 建，原名报表管理；2026-12-09 改名）：SN号登记（原登记表）、0832箱号登记（2026-12-15 接入，词条在 ui/box0832.py），
-# 托号登记预留；SN 报表已移除
+# 托号登记（2026-12-17 接入，词条在 ui/pallet.py）；SN 报表已移除
 M = {
 "nav.groupReport": ("登记管理", "Registration", "Quản lý đăng ký"),
 "nav.register": ("SN号登记", "SN registration", "Đăng ký SN"),
 "nav.box0832Register": ("0832箱号", "0832 cartons", "Số thùng 0832"),
 "nav.palletRegister": ("托号登记", "Pallet registration", "Đăng ký số pallet"),
-"soon.plan.reportPallet": ("预留功能：托号登记，具体功能确定后接入。", "Reserved: pallet registration; added once the scope is settled.", "Dự phòng: đăng ký số pallet; sẽ bổ sung khi chốt phạm vi."),
 # ---------- SN号登记：灵活使用（2026-12-15）：按列筛选、视图（列显示 / 列宽 / 紧凑行）、勾选批量、从 Excel 粘贴、键盘
 "register.hdrTip": ("右键列名（或点 ▾）：插入、重命名、移动、删除列", "Right-click the column name (or click ▾): insert, rename, move or delete columns", "Nhấp phải tên cột (hoặc bấm ▾): chèn, đổi tên, di chuyển, xóa cột"),
 "register.sortAsc": ("升序", "Sort ascending", "Tăng dần"),

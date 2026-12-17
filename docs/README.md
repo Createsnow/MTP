@@ -22,7 +22,7 @@
 | [金蝶订单同步接口字段说明](金蝶订单同步接口字段说明.md) | 一页纸：金蝶生产订单同步到 SN 用到的接口、表头 / 明细字段与 `sn_prd_mo` 列的对应、必填与空值处理 | 开发、金蝶实施方 |
 | [生产订单查询接口](k3/k3cloud_query.md)、[生产订单完整数据结构](k3/prd_mo_structure.md) | 金蝶生产订单的查询字段与完整返回结构，字段位置以此为准 | 开发、金蝶实施方 |
 
-表结构以建表脚本 `app/db/migration/`（`V1__init.sql` 及之后的增量脚本，如 `V2__prefix_floor.sql`）为准；页面与 MES 接口的在线文档在服务的 `/docs`（MES 接口在 `open` 分组）。
+表结构以建表脚本 `app/db/migration/`（`V1__init.sql` 及之后的增量脚本，如 `V2__prefix_floor.sql`、`V3__pallet_register.sql`）为准；页面与 MES 接口的在线文档在服务的 `/docs`（MES 接口在 `open` 分组）。
 
 ## 2. 主题 → 以哪份为准
 
@@ -60,7 +60,7 @@
 
 | 改了什么 | 需要同步 |
 | --- | --- |
-| 建表脚本（V1、V2 已发布不改，改表新增 `V{n}`，开发规范见模块化单体改造方案 9.2） | 运维手册 6.2 里的表数量（现为 55 张：48 张 `sn_` 表（含 V2 的 `sn_prefix_floor`、`sn_prefix_floor_usage`）+ 登记管理 `rpt_register`、`rpt_register_col`、`rpt_register_commit`、`rpt_register_change`、`rpt_register_release` 与 0832箱号登记 `rpt_box_pi`、`rpt_box_batch`（2026-12-15 写进 V1，清库重建））；新增账户相关的表时更新运维手册 6.3 的保留清单；新表登记到 `devtools/check_table_owners.py`；涉及 ER 时更新系统技术方案的图 |
+| 建表脚本（V1、V2 已发布不改，改表新增 `V{n}`，开发规范见模块化单体改造方案 9.2） | 运维手册 6.2 里的表数量（现为 58 张：48 张 `sn_` 表（含 V2 的 `sn_prefix_floor`、`sn_prefix_floor_usage`）+ 登记管理 `rpt_register`、`rpt_register_col`、`rpt_register_commit`、`rpt_register_change`、`rpt_register_release`、0832箱号登记 `rpt_box_pi`、`rpt_box_batch`（2026-12-15 写进 V1，清库重建）与托号登记 `rpt_plt_group`、`rpt_plt_pallet`、`rpt_plt_line`（2026-12-17，V3））；新增账户相关的表时更新运维手册 6.3 的保留清单；新表登记到 `devtools/check_table_owners.py`；涉及 ER 时更新系统技术方案的图 |
 | 运维手册 4.3～4.5 要带的表（账户、组织、规则、前缀、登记表）加字段、加表 | 上线迁移脚本的 SQL `ops/go_live/sql/`（`tests/test_go_live.py` 按手册顺序整套跑一遍）；运维手册 4.3～4.5 的说明 |
 | 新增 / 修改页面接口 | 路由的 `summary`（在线文档 `/docs` 随之更新）；涉及权限或流程时同步系统技术方案第三章 |
 | 修改 MES 接口 | MES 对接接口文档、MES 对接说明（须与 MES 方书面确认）、MES 业务接口逻辑；模拟 MES `devtools/mes_mock.py`、契约测试 `devtools/mes_conformance.py` 与 MES 联调指南 |
