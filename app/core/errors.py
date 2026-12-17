@@ -354,7 +354,7 @@ class ErrorCode(Enum):
         409,
         "按客户连续编号时只能作废客户的最新一批（{pi} 第 {batch} 批），以保证号段连续",
     )
-    # ---------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记） ----------
+    # ---------- 登记管理 · 托号登记（2026-12-17，复制 0832箱号登记） ----------
     # 文字都带「托号」：ErrorCode 是 Enum，与箱号的错误码文字完全相同会成为它的别名（返回 REPORT_BOX_ 的码）
     REPORT_PLT_PI_FORMAT = (400, "托号台账的订单 PI 格式应为 {customer}-XXXX（4 位数字）")
     REPORT_PLT_PI_EXISTS = (409, "托号台账已有订单 PI {pi}")
@@ -363,7 +363,7 @@ class ErrorCode(Enum):
     REPORT_PLT_PI_HAS_BATCHES = (409, "订单 PI {pi} 还有 {n} 批有效托号，不能删除：请先从最新一批起逐批作废")
     REPORT_PLT_QTY = (400, "托数须为 1～{max} 的整数")
     REPORT_PLT_SITE = (400, "生产部门「{site}」不存在，请从下拉中选择后再登记托号")
-    REPORT_PLT_DEPT_LONG = (400, "生产部门「{site}」的名称超过 {max} 个字，0832托号登记暂不能登记，请联系管理员")
+    REPORT_PLT_DEPT_LONG = (400, "生产部门「{site}」的名称超过 {max} 个字，托号登记暂不能登记，请联系管理员")
     REPORT_PLT_DATE = (400, "托号的填写时间须为有效日期（yyyy-MM-dd）")
     REPORT_PLT_BATCH_NOT_FOUND = (404, "这一批托号不存在或已作废，请刷新")
     REPORT_PLT_VOID_NOT_LAST = (409, "只能作废最新一批托号（第 {batch} 批），以保证本 PI 的托号连续")

@@ -58,7 +58,7 @@
     "groupReport": "Registration",
     "register": "SN registration",
     "box0832Register": "0832 cartons",
-    "palletRegister": "0832 pallets"
+    "palletRegister": "Pallet registration"
   },
   "common": {
     "search": "Search",
@@ -293,12 +293,12 @@
     "REPORT_BOX_PI_REOPEN": "0832 cartons: reopen PI",
     "REPORT_BOX_GENERATE": "0832 cartons: generate",
     "REPORT_BOX_VOID": "0832 cartons: void batch",
-    "REPORT_PLT_PI_CREATE": "0832 pallets: new PI",
-    "REPORT_PLT_PI_DELETE": "0832 pallets: delete PI",
-    "REPORT_PLT_PI_CLOSE": "0832 pallets: close PI",
-    "REPORT_PLT_PI_REOPEN": "0832 pallets: reopen PI",
-    "REPORT_PLT_GENERATE": "0832 pallets: generate",
-    "REPORT_PLT_VOID": "0832 pallets: void batch",
+    "REPORT_PLT_PI_CREATE": "Pallets: new PI",
+    "REPORT_PLT_PI_DELETE": "Pallets: delete PI",
+    "REPORT_PLT_PI_CLOSE": "Pallets: close PI",
+    "REPORT_PLT_PI_REOPEN": "Pallets: reopen PI",
+    "REPORT_PLT_GENERATE": "Pallets: generate",
+    "REPORT_PLT_VOID": "Pallets: void batch",
     "OTHER": "Other"
   },
   "login": {
@@ -1375,7 +1375,7 @@
     }
   },
   "pallet": {
-    "title": "0832 pallet numbers",
+    "title": "Pallet registration",
     "desc": "Pallet-number ledger for customer 0832 with multiple PIs (works like 0832 carton numbers; pallet and carton numbers are unrelated): each PI numbers its pallets from 1, continuous within that PI only (always use “PI + pallet no.” together). A new batch starts at the previous batch’s end + 1, calculated by the system; only the latest batch can be voided; a closed PI is read-only. Every account can register; the operator is the logged-in account; every step is logged. The numbering rule (per PI / per customer, first number, batch limit, PI prefix) is set in .env (SN_PLT0832_*, separate from carton numbers); the defaults are as above.",
     "newPi": "New PI",
     "newPiSub": "Customer {customer} · a new PI numbers its pallets from 1",

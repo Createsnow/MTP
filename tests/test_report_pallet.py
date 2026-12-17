@@ -1,4 +1,4 @@
-"""登记管理 · 0832托号登记（模块 report，2026-12-17 复制 0832箱号登记）：客户 0832 的多订单 PI 托号台账。
+"""登记管理 · 托号登记（模块 report，2026-12-17 复制 0832箱号登记）：客户 0832 的多订单 PI 托号台账。
 
 用例照 tests/test_report_box0832.py 复制（不含示例数据，托号登记不带）：
 - 每张 PI 的托号各自从 1 起、只在本 PI 内连续：新批次起始 = 本 PI 当前最大托号 + 1；
@@ -19,7 +19,7 @@ from conftest import m, ok, q, raw_conn, uid, xlsx_rows
 from app.core.security import CurrentUser
 
 BASE = "/api/report/pallet"
-#: 0832托号登记（托号与它互不关联）
+#: 托号登记（托号与它互不关联）
 BOX = "/api/report/box0832"
 
 
@@ -40,7 +40,7 @@ DEPTS = (
 
 @pytest.fixture(autouse=True)
 def _clean_plt(app_client, _fresh_sn):
-    """0832托号登记的表不在每个用例前清空的 SN 表里：PI 编号只有 4 位，本文件的用例各自从空表开始。
+    """托号登记的表不在每个用例前清空的 SN 表里：PI 编号只有 4 位，本文件的用例各自从空表开始。
     订单快照（每个用例前已清空）写入上面的生产部门；另写一行没有部门的物料行（不进下拉）。"""
     with raw_conn() as c, c.cursor() as cur:
         cur.execute("DELETE FROM rpt_plt_batch")
@@ -504,7 +504,7 @@ def test_plt_customer_scope_concurrent_no_overlap(app_client, w, api, sql, rule_
 
 
 def test_plt_independent_of_box(w, api, sql, rule_env, monkeypatch):
-    """同一张 PI 在 0832箱号登记、0832托号登记各自建、各自编号；作废、删除互不影响；
+    """同一张 PI 在 0832箱号登记、托号登记各自建、各自编号；作废、删除互不影响；
     箱号的编号规则配置不影响托号（反之亦然）；托号登记没有示例数据接口。"""
     for k in ("SN_BOX0832_SCOPE", "SN_BOX0832_START_NO", "SN_BOX0832_QTY_MAX", "SN_BOX0832_LABEL"):
         monkeypatch.setenv(k, "")

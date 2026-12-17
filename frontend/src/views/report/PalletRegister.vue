@@ -257,7 +257,7 @@
 
 <script setup lang="ts">
 /**
- * 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记的页面 Box0832.vue，箱 → 托；替换原托号登记的装托单页面）：
+ * 登记管理 · 托号登记（2026-12-17，复制 0832箱号登记的页面 Box0832.vue，箱 → 托；替换原托号登记的装托单页面）：
  * - 单列布局：第一行切换订单 PI（下拉可搜索）并显示本 PI 概况与操作；第二行一行录完下一批（回车即生成）；
  *   下面的批次台账占满剩余高度。不选 PI 时显示全部订单 PI（点行进入）；
  * - 每张 PI 的托号各自从 1 起、只在本 PI 内连续：起止托号由后端在 PI 行锁内计算（页面只预览）；托号与托号互不关联；
@@ -666,7 +666,7 @@ async function exportXlsx(pi?: string) {
   exporting.value = true;
   try {
     const site = siteFilter.value;
-    const name = (pi ? `0832托号登记_${pi}` : "0832托号登记_全部订单") + (site ? `_${site}` : "");
+    const name = (pi ? `托号登记_${pi}` : "托号登记_全部订单") + (site ? `_${site}` : "");
     await downloadWithToken(urls.pltExport(pi, site), `${name}.xlsx`);
   } catch (e) {
     ElMessage.error((e as Error).message);

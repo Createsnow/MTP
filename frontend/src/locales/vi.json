@@ -58,7 +58,7 @@
     "groupReport": "Quản lý đăng ký",
     "register": "Đăng ký SN",
     "box0832Register": "Số thùng 0832",
-    "palletRegister": "Số pallet 0832"
+    "palletRegister": "Đăng ký số pallet"
   },
   "common": {
     "search": "Tìm",
@@ -293,12 +293,12 @@
     "REPORT_BOX_PI_REOPEN": "Số thùng 0832: mở lại PI",
     "REPORT_BOX_GENERATE": "Số thùng 0832: tạo số",
     "REPORT_BOX_VOID": "Số thùng 0832: hủy lô",
-    "REPORT_PLT_PI_CREATE": "Số pallet 0832: tạo PI",
-    "REPORT_PLT_PI_DELETE": "Số pallet 0832: xóa PI",
-    "REPORT_PLT_PI_CLOSE": "Số pallet 0832: chốt PI",
-    "REPORT_PLT_PI_REOPEN": "Số pallet 0832: mở lại PI",
-    "REPORT_PLT_GENERATE": "Số pallet 0832: tạo số",
-    "REPORT_PLT_VOID": "Số pallet 0832: hủy lô",
+    "REPORT_PLT_PI_CREATE": "Số pallet: tạo PI",
+    "REPORT_PLT_PI_DELETE": "Số pallet: xóa PI",
+    "REPORT_PLT_PI_CLOSE": "Số pallet: chốt PI",
+    "REPORT_PLT_PI_REOPEN": "Số pallet: mở lại PI",
+    "REPORT_PLT_GENERATE": "Số pallet: tạo số",
+    "REPORT_PLT_VOID": "Số pallet: hủy lô",
     "OTHER": "Khác"
   },
   "login": {
@@ -1375,7 +1375,7 @@
     }
   },
   "pallet": {
-    "title": "Đăng ký số pallet 0832",
+    "title": "Đăng ký số pallet",
     "desc": "Sổ số pallet của khách 0832 theo nhiều PI (giống số thùng 0832; số pallet và số thùng không liên quan): mỗi PI đánh số pallet từ 1, chỉ liên tục trong PI đó (luôn dùng cặp “PI + số pallet”). Lô mới bắt đầu = số cuối lô trước + 1, do hệ thống tính; chỉ hủy được lô mới nhất; PI đã chốt chỉ được xem. Mọi tài khoản đều đăng ký được, người nhập là tài khoản đang đăng nhập, mỗi bước đều được ghi vết. Quy tắc đánh số (theo PI / theo khách, số bắt đầu, giới hạn mỗi lô, tiền tố PI) cấu hình trong .env (SN_PLT0832_*, riêng với số thùng); mặc định như trên.",
     "newPi": "Tạo PI mới",
     "newPiSub": "Khách {customer} · PI mới đánh số pallet riêng từ 1",

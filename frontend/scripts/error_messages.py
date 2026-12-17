@@ -259,7 +259,7 @@ E = {
 "REPORT_BOX_BATCH_NOT_FOUND": ("This batch does not exist or has been voided; please refresh", "Lô này không tồn tại hoặc đã bị hủy, vui lòng làm mới"),
 "REPORT_BOX_VOID_NOT_LAST": ("Only the latest batch (batch {batch}) can be voided, to keep this PI’s numbering continuous", "Chỉ hủy được lô mới nhất (lô {batch}) để dải số của PI này liên tục"),
 "REPORT_BOX_VOID_NOT_LAST_CUSTOMER": ("With customer-wide numbering only the customer’s latest batch can be voided ({pi} batch {batch}), so the ranges stay continuous", "Khi đánh số liên tục theo khách hàng, chỉ hủy được lô mới nhất của khách ({pi} lô {batch}) để dải số liên tục"),
-# ---------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记） ----------
+# ---------- 登记管理 · 托号登记（2026-12-17，复制 0832箱号登记） ----------
 "REPORT_PLT_PI_FORMAT": ("In the pallet ledger a PI must be in the format {customer}-XXXX (4 digits)", "Trong sổ pallet, PI phải có định dạng {customer}-XXXX (4 chữ số)"),
 "REPORT_PLT_PI_EXISTS": ("The pallet ledger already has PI {pi}", "Sổ pallet đã có PI {pi}"),
 "REPORT_PLT_PI_NOT_FOUND": ("PI {pi} is not in the pallet ledger (it may have been deleted); please refresh", "Sổ pallet không có PI {pi} (có thể đã bị xóa), vui lòng làm mới"),

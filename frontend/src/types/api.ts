@@ -428,9 +428,9 @@ export interface Box0832GenResult {
   earlier_than: string | null;
 }
 
-// ---------------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记）
+// ---------------- 登记管理 · 托号登记（2026-12-17，复制 0832箱号登记）
 
-/** 0832托号登记的下拉项：code 为存进批次的值（部门名称），
+/** 托号登记的下拉项：code 为存进批次的值（部门名称），
  * region 为生产组织名称；legacy 为批次里已有、但不在「组织管理 → 生产部门」里的值（只供筛选，不能登记） */
 export interface PltSite {
   code: string;
@@ -440,7 +440,7 @@ export interface PltSite {
   legacy: boolean;
 }
 
-/** 0832托号登记的编号规则（.env 的 SN_PLT0832_*，与箱号的各自独立）：pi 按 PI 独立 / customer 按客户连续；
+/** 托号登记的编号规则（.env 的 SN_PLT0832_*，与箱号的各自独立）：pi 按 PI 独立 / customer 按客户连续；
  * label plain 只显示数字 / pi 带 PI 末四位前缀（如 2534-0030，序号补足 width 位） */
 export interface PltRule {
   scope: "pi" | "customer";
