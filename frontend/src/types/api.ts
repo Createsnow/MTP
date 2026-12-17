@@ -317,11 +317,14 @@ export interface DeliveryBatch {
 
 // ---------------- 登记管理 · 0832箱号登记（2026-12-15）
 
+/** 0832箱号登记的下拉项（2026-12-17 起为生产部门）：code 为存进批次的值（部门名称；旧批次为原厂区编码），
+ * region 为生产组织名称；legacy 为批次里已有、但不在「组织管理 → 生产部门」里的值（只供筛选，不能登记） */
 export interface Box0832Site {
   code: string;
   name: string;
   short: string;
   region: string;
+  legacy: boolean;
 }
 
 /** 0832箱号登记的编号规则（.env 配置，默认与需求 demo 一致）：pi 按 PI 独立 / customer 按客户连续；

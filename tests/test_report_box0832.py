@@ -1,7 +1,8 @@
 """登记管理 · 0832箱号登记（模块 report，2026-12-15）：客户 0832 的多订单 PI 箱号台账。
 
 - 每张 PI 的箱号各自从 1 起、只在本 PI 内连续：新批次起始 = 本 PI 当前最大箱号 + 1；
-- 箱数 1～9999 的整数；厂区从下拉选；操作人取登录账户（不收页面传的）；填写时间早于上一批时提示但允许（补录）；
+- 箱数 1～9999 的整数；生产部门从下拉选（2026-12-17 起取「组织管理 → 生产部门」的部门名称，原厂区只供筛选）；
+  操作人取登录账户（不收页面传的）；填写时间早于上一批时提示但允许（补录）；
 - 幂等键：重复提交返回原批次；只能作废最新一批（号段回收）；已结单的 PI 只读；有有效批次的 PI 不能删；
 - 所有页面账户都可用（不按授权组织过滤），每步留操作痕迹；同一 PI 并发生成不撞号、不跳号。
 """
@@ -18,12 +19,34 @@ from app.core.security import CurrentUser
 BASE = "/api/report/box0832"
 
 
+#: 生产部门（订单快照里的生产车间，「组织管理 → 生产部门」）：(生产组织, 组织名称, 部门编码, 部门名称)
+D2, D3, DA, DS = "二厂", "三厂", "A栋5楼", "深汕"
+#: 名称超过 16 个字的部门（批次表 site_code 列为 VARCHAR(16)，不能登记）
+DLONG = "越南二厂成品包装车间第一班组夜班生产线"
+DEPTS = (
+    ("BOX-O1", "组织一", "WS-A5", DA),
+    ("BOX-O1", "组织一", "WS-SS", DS),
+    ("BOX-O2", "组织二", "WS02", D2),
+    ("BOX-O2", "组织二", "WS03", D3),
+    ("BOX-O2", "组织二", "WS99", DLONG),
+    # 同名部门在另一个生产组织下（下拉只列一次，导出的部门编码两个都列）
+    ("BOX-O3", "", "WS-A5B", DA),
+)
+
+
 @pytest.fixture(autouse=True)
-def _clean_box(app_client):
-    """0832箱号登记的表不在每个用例前清空的 SN 表里：PI 编号只有 4 位，本文件的用例各自从空表开始。"""
+def _clean_box(app_client, _fresh_sn):
+    """0832箱号登记的表不在每个用例前清空的 SN 表里：PI 编号只有 4 位，本文件的用例各自从空表开始。
+    订单快照（每个用例前已清空）写入上面的生产部门；另写一行没有部门的物料行（不进下拉）。"""
     with raw_conn() as c, c.cursor() as cur:
         cur.execute("DELETE FROM rpt_box_batch")
         cur.execute("DELETE FROM rpt_box_pi")
+        for i, (org, org_name, code, name) in enumerate(DEPTS + (("BOX-O1", "组织一", "", ""),), 1):
+            cur.execute(
+                "INSERT INTO sn_prd_mo(bill_no, seq, org_code, org_name, dept_code, dept_name, synced_at) "
+                "VALUES (%s, 1, %s, %s, %s, %s, NOW())",
+                (f"BOX-MO-{i}", org, org_name, code, name),
+            )
     yield
 
 
@@ -31,7 +54,7 @@ def _emp() -> str:
     return "B" + uid("").replace("-", "")[:10]
 
 
-def _gen(api, tok, pi, qty, site="X2-VN", fill="2026-12-02", key=None):
+def _gen(api, tok, pi, qty, site=D2, fill="2026-12-02", key=None):
     body = m(site_code=site, fill_date=fill, qty=qty, idem_key=uid("k") if key is None else key)
     return api.post(f"{BASE}/{pi}/batches", body, tok)
 
@@ -45,7 +68,14 @@ def test_box_numbers_per_pi_any_account_with_trace(w, api, sql):
     # 空：建议从 0832-2534 起
     ov = ok(api.get(BASE, op_a))
     assert ov["customer_code"] == "0832" and ov["items"] == [] and ov["next_pi"] == "0832-2534"
-    assert [s["code"] for s in ov["sites"]] == ["SZ-A5", "SZ-B5", "SS", "X2-VN", "X3-VN"]
+    # 下拉：生产部门名称按生产组织分组，同名只列一次；还没有批次，没有历史分组
+    assert [(s["code"], s["name"], s["region"], s["legacy"]) for s in ov["sites"]] == [
+        (DA, DA, "组织一", False),
+        (DS, DS, "组织一", False),
+        (D2, D2, "组织二", False),
+        (D3, D3, "组织二", False),
+        (DLONG, DLONG, "组织二", False),
+    ]
 
     # 新建 PI：格式、重复（小写、前后空白可以）
     assert api.post(BASE, m(pi_no="2534"), op_a).code == "REPORT_BOX_PI_FORMAT"
@@ -61,8 +91,8 @@ def test_box_numbers_per_pi_any_account_with_trace(w, api, sql):
     r1 = ok(_gen(api, op_a, "0832-2534", 30))
     assert (r1["batch"]["batch_no"], r1["batch"]["start_no"], r1["batch"]["end_no"]) == (1, 1, 30)
     assert r1["duplicate"] is False and r1["earlier_than"] is None and r1["pi"]["max_box_no"] == 30
-    r2 = ok(_gen(api, aud_b, "0832-2534", "65", site="X3-VN", fill="2026-12-04"))
-    assert (r2["batch"]["start_no"], r2["batch"]["end_no"], r2["batch"]["site_name"]) == (31, 95, "三厂-越南")
+    r2 = ok(_gen(api, aud_b, "0832-2534", "65", site=D3, fill="2026-12-04"))
+    assert (r2["batch"]["start_no"], r2["batch"]["end_no"], r2["batch"]["site_name"]) == (31, 95, D3)
     # 填写时间早于上一批：按补录处理，提示上一批的日期
     r3 = ok(_gen(api, op_a, "0832-2534", 35, fill="2026-12-03"))
     assert (r3["batch"]["start_no"], r3["batch"]["end_no"]) == (96, 130) and r3["earlier_than"] == "2026-12-04"
@@ -77,7 +107,7 @@ def test_box_numbers_per_pi_any_account_with_trace(w, api, sql):
         (3, 96, 130, 35),
     ]
     assert d["pi"]["total"] == 130 and d["pi"]["batch_count"] == 3 and d["pi"]["last_fill_date"] == "2026-12-04"
-    assert {x["site_code"]: (x["qty"], x["batches"]) for x in d["by_site"]} == {"X2-VN": (65, 2), "X3-VN": (65, 1)}
+    assert {x["site_code"]: (x["qty"], x["batches"]) for x in d["by_site"]} == {D2: (65, 2), D3: (65, 1)}
     # 操作人就是登记的账户（工号、姓名取登录态），不是页面填的
     assert [x["created_by"] for x in d["items"]] == [emp_a, emp_b, emp_a] and d["voided"] == []
     assert d["items"][0]["created_name"] == emp_a and "op_name" not in d["items"][0]
@@ -104,10 +134,14 @@ def test_box_input_checks(w, api, sql):
     for qty in (0, -1, "1.5", "", None, "abc", 10000):
         assert _gen(api, op, "0832-2536", qty).code == "REPORT_BOX_QTY", qty
     # 页面传来的操作人不收：批次的操作人只认登录账户
-    body = m(site_code="SS", fill_date="2026-12-02", qty=9999, op_name="冒名", idem_key=uid("k"))
+    body = m(site_code=DS, fill_date="2026-12-02", qty=9999, op_name="冒名", idem_key=uid("k"))
     got = ok(api.post(f"{BASE}/0832-2536/batches", body, op))["batch"]
     assert got["end_no"] == 9999 and (got["created_by"], got["created_name"]) == (emp_no, emp_no)
     assert _gen(api, op, "0832-2536", 1, site="ZZ").code == "REPORT_BOX_SITE"
+    # 原厂区编码（只在历史分组里）、空、名称超长的部门都不能登记
+    assert _gen(api, op, "0832-2536", 1, site="X2-VN").code == "REPORT_BOX_SITE"
+    assert _gen(api, op, "0832-2536", 1, site="").code == "REPORT_BOX_SITE"
+    assert _gen(api, op, "0832-2536", 1, site=DLONG).code == "REPORT_BOX_DEPT_LONG"
     assert _gen(api, op, "0832-2536", 1, fill="2026-13-01").code == "REPORT_BOX_DATE"
     assert _gen(api, op, "0832-2536", 1, fill="").code == "REPORT_BOX_DATE"
     assert _gen(api, op, "0832-2536", 1, key="").code == "VALIDATION"
@@ -116,7 +150,7 @@ def test_box_input_checks(w, api, sql):
     # 被拒绝的都没生成；失败也留痕
     assert sql.count("SELECT COUNT(*) FROM rpt_box_batch WHERE pi_no = '0832-2536'") == 1
     fails = "SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_BOX_GENERATE' AND result = 'FAIL' AND operator = %s"
-    assert sql.count(fails, emp_no) == 12
+    assert sql.count(fails, emp_no) == 15
 
 
 def test_box_idempotent_resubmit(w, api, sql):
@@ -211,18 +245,18 @@ def test_box_export(w, api):
     aud = w.user(emp, "auditor", w.org(uid("O")[:10]))
     ok(api.post(BASE, m(pi_no="0832-2542"), aud))
     ok(api.post(BASE, m(pi_no="0832-2543"), aud))
-    ok(_gen(api, aud, "0832-2542", 30, site="SZ-A5"))
+    ok(_gen(api, aud, "0832-2542", 30, site=DA))
     v = ok(_gen(api, aud, "0832-2542", 5))["batch"]
     ok(api.post(f"{BASE}/0832-2542/batches/{v['id']}/void", {}, aud))
-    ok(_gen(api, aud, "0832-2543", 7, site="SS"))
+    ok(_gen(api, aud, "0832-2543", 7, site=DS))
     head = {"Authorization": f"Bearer {aud}"}
     one = xlsx_rows(api.client.get(f"{BASE}/export" + q(pi_no="0832-2542"), headers=head).content)
     assert one[0] == [
         "订单PI",
         "客户",
         "批次",
-        "厂区编码",
-        "厂区",
+        "生产部门编码",
+        "生产部门",
         "填写时间",
         "箱数",
         "累计箱号",
@@ -239,8 +273,8 @@ def test_box_export(w, api):
             "0832-2542",
             "0832",
             1,
-            "SZ-A5",
-            "A栋5楼-深圳",
+            "WS-A5、WS-A5B",
+            DA,
             "2026-12-02",
             30,
             30,
@@ -254,14 +288,14 @@ def test_box_export(w, api):
     every = xlsx_rows(api.client.get(f"{BASE}/export", headers=head).content)
     assert [(r[0], r[10]) for r in every[1:]] == [("0832-2542", "1-30"), ("0832-2543", "1-7")]
     assert api.get(f"{BASE}/export" + q(pi_no="0832-0001"), aud).code == "REPORT_BOX_PI_NOT_FOUND"
-    # 按厂区导出：只出这个厂区的批次，累计箱号仍按本 PI 全部有效批次累计（与台账相同）
-    ok(_gen(api, aud, "0832-2542", 12, site="SS"))
-    ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(site_code="SS"), headers=head).content)
-    assert [(r[0], r[3], r[6], r[7], r[10]) for r in ss[1:]] == [
-        ("0832-2542", "SS", 12, 42, "31-42"),
-        ("0832-2543", "SS", 7, 7, "1-7"),
+    # 按生产部门导出：只出这个部门的批次，累计箱号仍按本 PI 全部有效批次累计（与台账相同）
+    ok(_gen(api, aud, "0832-2542", 12, site=DS))
+    ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(site_code=DS), headers=head).content)
+    assert [(r[0], r[3], r[4], r[6], r[7], r[10]) for r in ss[1:]] == [
+        ("0832-2542", "WS-SS", DS, 12, 42, "31-42"),
+        ("0832-2543", "WS-SS", DS, 7, 7, "1-7"),
     ]
-    one_ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(pi_no="0832-2542", site_code="SS"), headers=head).content)
+    one_ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(pi_no="0832-2542", site_code=DS), headers=head).content)
     assert [r[10] for r in one_ss[1:]] == ["31-42"]
     assert api.get(f"{BASE}/export" + q(site_code="ZZ"), aud).code == "REPORT_BOX_SITE"
 
@@ -278,7 +312,7 @@ def test_box_concurrent_generate_same_pi_no_overlap(app_client, w, api, sql):
 
     def run(pi: str, i: int) -> None:
         try:
-            body = m(site_code="X2-VN", fill_date="2026-12-05", qty=str(i % 7 + 1), idem_key=f"c-{pi}-{i}")
+            body = m(site_code=D2, fill_date="2026-12-05", qty=str(i % 7 + 1), idem_key=f"c-{pi}-{i}")
             box0832.generate(cu, pi, body)
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
@@ -439,7 +473,7 @@ def test_box_customer_scope_concurrent_no_overlap(app_client, w, api, sql, rule_
     def run(pi: str, i: int) -> None:
         try:
             box0832.generate(
-                cu, pi, m(site_code="SS", fill_date="2026-12-05", qty=str(i % 5 + 1), idem_key=f"cc-{pi}-{i}")
+                cu, pi, m(site_code=DS, fill_date="2026-12-05", qty=str(i % 5 + 1), idem_key=f"cc-{pi}-{i}")
             )
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
@@ -499,7 +533,7 @@ def test_box_demo_data_same_as_demo(w, api, sql, admin):
         ("0832-2535", 3, 120, 120),
         ("0832-2536", 7, 297, 297),
     ]
-    # 总览带各 PI 的厂区分布（按厂区下拉的顺序）
+    # 总览带各 PI 的厂区分布（示例数据是原厂区编码：不在生产部门里，列在历史分组，按原厂区的顺序）
     assert [(x["site_code"], x["qty"], x["batches"]) for x in ov["items"][0]["by_site"]] == [
         ("X2-VN", 90, 3),
         ("X3-VN", 267, 6),
@@ -509,6 +543,20 @@ def test_box_demo_data_same_as_demo(w, api, sql, admin):
         ("SZ-B5", 60, 1),
         ("SS", 60, 5),
     ]
+    # 下拉：生产部门在前；批次里的原厂区编码不在生产部门里，列在历史分组（legacy，只供筛选），显示原厂区名称
+    assert [(x["code"], x["name"], x["legacy"]) for x in ov["sites"] if x["legacy"]] == [
+        ("SZ-A5", "A栋5楼-深圳", True),
+        ("SZ-B5", "B栋5楼-深圳", True),
+        ("SS", "深汕", True),
+        ("X2-VN", "二厂-越南", True),
+        ("X3-VN", "三厂-越南", True),
+    ]
+    assert [x["code"] for x in ov["sites"] if not x["legacy"]] == [DA, DS, D2, D3, DLONG]
+    # 历史分组里的值可以筛选导出（导出的生产部门编码列为原厂区编码），但不能再登记
+    head = {"Authorization": f"Bearer {op}"}
+    ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(site_code="SS"), headers=head).content)
+    assert {(r[0], r[3], r[4]) for r in ss[1:]} == {("0832-2536", "SS", "深汕")} and len(ss) == 6
+    assert _gen(api, op, "0832-2536", 1, site="SS").code == "REPORT_BOX_SITE"
     # 走正常生成：每批都留痕
     trace = "SELECT COUNT(*) FROM sn_audit WHERE id > %s AND action = %s AND result = 'OK'"
     assert sql.count(trace, since, "REPORT_BOX_GENERATE") == 19 and sql.count(trace, since, "REPORT_BOX_PI_CREATE") == 3

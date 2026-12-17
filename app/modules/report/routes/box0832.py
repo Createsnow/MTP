@@ -16,7 +16,7 @@ router = APIRouter(prefix="/report/box0832", tags=["report"])
 
 @router.get(
     "",
-    summary="总览：全部订单 PI（批次数、累计箱数、当前最大箱号、最后填写时间、状态）、合计、厂区下拉、"
+    summary="总览：全部订单 PI（批次数、累计箱数、当前最大箱号、最后填写时间、状态）、合计、生产部门下拉、"
     "建议的下一张 PI 编号",
 )
 def box_overview(cu: UserDep) -> dict:
@@ -39,7 +39,7 @@ def box_load_demo(cu: UserDep) -> dict:
 
 @router.get(
     "/export",
-    summary="导出 xlsx：pi_no 为一张 PI，不传为全部 PI；site_code 为一个厂区，不传为全部厂区；"
+    summary="导出 xlsx：pi_no 为一张 PI，不传为全部 PI；site_code 为一个生产部门，不传为全部生产部门；"
     "只含有效批次，按 PI、批次序号排列",
 )
 def box_export(cu: UserDep, pi_no: str | None = None, site_code: str | None = None):
@@ -51,7 +51,8 @@ def box_export(cu: UserDep, pi_no: str | None = None, site_code: str | None = No
 
 @router.get(
     "/{pi_no}",
-    summary="一张 PI 的台账：有效批次（批次序号、厂区、填写时间、箱数、箱号范围、操作人）、已作废的批次、厂区分布",
+    summary="一张 PI 的台账：有效批次（批次序号、生产部门、填写时间、箱数、箱号范围、操作人）、已作废的批次、"
+    "生产部门分布",
 )
 def box_pi_detail(pi_no: str, cu: UserDep) -> dict:
     return box0832.detail(pi_no)

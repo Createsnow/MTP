@@ -67,9 +67,9 @@
     <div v-if="cur && isOpen" class="surface entry no-print">
       <label class="fld">
         <span>{{ t("box0832.site") }}</span>
-        <el-select v-model="form.site_code" class="w-site" filterable>
-          <el-option-group v-for="g in siteGroups" :key="g.region" :label="g.region">
-            <el-option v-for="s in g.sites" :key="s.code" :value="s.code" :label="`${s.name}（${s.code}）`" />
+        <el-select v-model="form.site_code" class="w-site" filterable :no-data-text="t('box0832.noDept')">
+          <el-option-group v-for="g in deptGroups" :key="g.key" :label="g.region">
+            <el-option v-for="s in g.sites" :key="s.code" :value="s.code" :label="optLabel(s)" />
           </el-option-group>
         </el-select>
       </label>
@@ -104,8 +104,8 @@
           <h3 class="sec">{{ t("box0832.ledger") }}</h3>
           <el-select v-model="siteSel" class="w-site-filter" size="small">
             <el-option :value="ALL" :label="t('box0832.allSites')" />
-            <el-option-group v-for="g in siteGroups" :key="g.region" :label="g.region">
-              <el-option v-for="s in g.sites" :key="s.code" :value="s.code" :label="`${s.name}（${s.code}）`" />
+            <el-option-group v-for="g in siteGroups" :key="g.key" :label="g.region">
+              <el-option v-for="s in g.sites" :key="s.code" :value="s.code" :label="optLabel(s)" />
             </el-option-group>
           </el-select>
           <span class="muted small">{{ ruleText }}</span>
@@ -118,7 +118,7 @@
             show-summary :summary-method="summary">
             <el-table-column :label="t('box0832.batch')" width="64"><template #default="{ row }"><span class="mono muted">{{ pad(row.batch_no) }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.site')" min-width="150">
-              <template #default="{ row }"><span class="site-tag" :class="`s-${row.site_code}`">{{ row.site_code }}</span>{{ row.site_name }}</template>
+              <template #default="{ row }"><template v-if="row.site_name !== row.site_code"><span class="site-tag" :class="`s-${row.site_code}`">{{ row.site_code }}</span></template>{{ row.site_name }}</template>
             </el-table-column>
             <el-table-column :label="t('box0832.fillDate')" width="104"><template #default="{ row }"><span class="num">{{ dot(row.fill_date) }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.qty')" align="right" width="80"><template #default="{ row }"><span class="num">{{ row.qty }}</span></template></el-table-column>
@@ -162,8 +162,8 @@
           <el-input v-model="kw" class="w-kw" size="small" :placeholder="t('box0832.searchPi')" clearable prefix-icon="Search" />
           <el-select v-model="siteSel" class="w-site-filter" size="small">
             <el-option :value="ALL" :label="t('box0832.allSites')" />
-            <el-option-group v-for="g in siteGroups" :key="g.region" :label="g.region">
-              <el-option v-for="s in g.sites" :key="s.code" :value="s.code" :label="`${s.name}（${s.code}）`" />
+            <el-option-group v-for="g in siteGroups" :key="g.key" :label="g.region">
+              <el-option v-for="s in g.sites" :key="s.code" :value="s.code" :label="optLabel(s)" />
             </el-option-group>
           </el-select>
           <span v-if="siteFilter" class="small">{{ t("box0832.siteStats", siteStats) }}</span>
@@ -212,7 +212,7 @@
         </thead>
         <tbody>
           <tr v-for="b in shownItems" :key="b.id">
-            <td>{{ pad(b.batch_no) }}</td><td>{{ b.site_name }}（{{ b.site_code }}）</td><td>{{ dot(b.fill_date) }}</td><td class="r">{{ b.qty }}</td>
+            <td>{{ pad(b.batch_no) }}</td><td>{{ siteLabel(b.site_code) }}</td><td>{{ dot(b.fill_date) }}</td><td class="r">{{ b.qty }}</td>
             <td class="r">{{ b.cum }}</td><td>{{ b.range_label }}</td><td>{{ who(b.created_name, b.created_by) }}</td>
           </tr>
         </tbody>
@@ -266,6 +266,8 @@
  * - 每次「生成箱号」带幂等键：网络重试、连点不会多生成一段号（成功后才换新键）；
  * - 只能作废最新一批（号段回收）；已结单的 PI 只读；有有效批次的 PI 不能删；
  * - 导出 xlsx（一张 / 全部 PI）、打印（只打印本页的台账）、复制号段。
+ * - 2026-12-17：厂区改为生产部门：录入行、筛选的下拉取「组织管理 → 生产部门」的部门名称（按生产组织分组），
+ *   批次记部门名称（接口字段 site_code 不变）；旧批次的原厂区等不在部门里的值列在「历史」分组，只供筛选、不能登记；
  * - 2026-12-16：厂区筛选（台账、PI 清单共用，默认全部厂区）：只筛显示、导出、打印、复制，号段仍按 PI 计算；
  *   显示口径与 demo 一致：当前最大箱号、累计箱号、预览「生成后最大箱号 · PI 总箱数」、厂区分布「N 箱 / N 批」；
  *   系统管理员、管理员可「载入示例数据」（demo 的 3 张 PI，已存在的跳过）。
@@ -276,7 +278,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type InputInstance } from "element-plus";
 import { api, urls } from "@/api";
-import type { Box0832Batch, Box0832Detail, Box0832Overview, Box0832Pi, Box0832SiteSum } from "@/types/api";
+import type { Box0832Batch, Box0832Detail, Box0832Overview, Box0832Pi, Box0832Site, Box0832SiteSum } from "@/types/api";
 import { boxLabel, boxRange } from "@/boxLabel.js";
 import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
@@ -313,9 +315,9 @@ const active = ref(typeof route.query.pi === "string" ? route.query.pi : "");
 const picker = ref(active.value || ALL);
 const cur = ref<Box0832Detail | null>(null);
 const showVoided = ref(false);
-/** 厂区筛选（空 = 全部厂区，默认）：台账、PI 清单共用；只筛显示，号段仍按 PI 计算 */
+/** 生产部门筛选（空 = 全部生产部门，默认）：台账、PI 清单共用；只筛显示，号段仍按 PI 计算 */
 const siteFilter = ref("");
-/** 厂区下拉的取值：「全部厂区」用 ALL（空串在下拉里会当成没选、显示占位文字） */
+/** 生产部门筛选的取值：「全部生产部门」用 ALL（空串在下拉里会当成没选、显示占位文字） */
 const siteSel = computed({
   get: () => siteFilter.value || ALL,
   set: (v: string) => (siteFilter.value = v === ALL ? "" : v),
@@ -350,15 +352,21 @@ const overviewEmpty = computed(() => {
   return t("box0832.noPi");
 });
 const isOpen = computed(() => cur.value?.pi.status === "open");
-const siteGroups = computed(() => {
-  const out: { region: string; sites: Box0832Overview["sites"] }[] = [];
-  for (const s of ov.value.sites) {
-    let g = out.find((x) => x.region === s.region);
-    if (!g) out.push((g = { region: s.region, sites: [] }));
+/** 下拉分组：生产部门按生产组织分组；批次里已有、但不在部门名称里的值（原厂区等）放在最后的「历史」分组 */
+const groupSites = (list: Box0832Site[]) => {
+  const out: { key: string; region: string; sites: Box0832Site[] }[] = [];
+  for (const s of list) {
+    const key = s.legacy ? "legacy" : `org:${s.region}`;
+    let g = out.find((x) => x.key === key);
+    if (!g) out.push((g = { key, region: s.legacy ? t("box0832.legacySites") : s.region, sites: [] }));
     g.sites.push(s);
   }
   return out;
-});
+};
+/** 筛选用：全部（含历史分组） */
+const siteGroups = computed(() => groupSites(ov.value.sites));
+/** 录入行用：只有现在的生产部门（历史分组不能再登记） */
+const deptGroups = computed(() => groupSites(ov.value.sites.filter((s) => !s.legacy)));
 /** 厂区分布（同 demo）：A栋5楼 177 箱 / 1 批 · B栋5楼 60 箱 / 1 批 */
 const bySiteText = computed(() =>
   (cur.value?.by_site || [])
@@ -402,13 +410,15 @@ const dot = (d: string | null | undefined) => (d ? d.replace(/-/g, ".") : "—")
 const who = (name: string | null, no: string | null) => (name && name !== no ? `${name}（${no}）` : no || name || "—");
 const statusText = (s: string) => (s === "open" ? t("box0832.statusOpen") : t("box0832.statusClosed"));
 const shortOf = (code: string) => ov.value.sites.find((s) => s.code === code)?.short || code;
+/** 下拉项、打印里的名称：生产部门只显示名称；原厂区显示「名称（编码）」 */
+const optLabel = (s: Box0832Site) => (s.name === s.code ? s.name : `${s.name}（${s.code}）`);
 const siteLabel = (code: string) => {
   const s = ov.value.sites.find((x) => x.code === code);
-  return s ? `${s.name}（${s.code}）` : code;
+  return s ? optLabel(s) : code;
 };
 /** 当前最大箱号（同 demo：还没有批次时为 0） */
 const maxText = (p: Box0832Pi) => (p.batch_count ? p.max_label : "0");
-/** PI 清单的厂区分布：全部厂区时列出该 PI 的全部厂区，筛了厂区时只列这个厂区 */
+/** PI 清单的生产部门分布：不筛选时列出该 PI 的全部生产部门，筛了生产部门时只列这个部门 */
 const siteSums = (p: Box0832Pi): Box0832SiteSum[] =>
   (p.by_site || []).filter((x) => !siteFilter.value || x.site_code === siteFilter.value);
 const siteSumText = (p: Box0832Pi) =>
@@ -471,7 +481,7 @@ function openPi(value: string) {
 
 // ---------------------------------------------------------------- 生成下一批
 
-const form = reactive({ site_code: "SZ-A5", fill_date: today(), qty: "", idem_key: newKey() });
+const form = reactive({ site_code: "", fill_date: today(), qty: "", idem_key: newKey() });
 const qtyEl = ref<InputInstance>();
 
 function resetForm() {
@@ -485,14 +495,23 @@ async function focusQty() {
   qtyEl.value?.focus();
 }
 
-/** 新打开一张 PI：厂区默认取上一批的厂区 */
+/** 新打开一张 PI：生产部门默认取上一批的生产部门（上一批是历史分组里的值时不取）；
+ * 没有可取的就保留当前所选，当前所选也不在部门里时取第一个部门 */
+function pickDept(useLast: boolean) {
+  const depts = ov.value.sites.filter((s) => !s.legacy);
+  const has = (code: string) => depts.some((s) => s.code === code);
+  const last = cur.value?.items[cur.value.items.length - 1];
+  if (useLast && last && has(last.site_code)) form.site_code = last.site_code;
+  else if (!has(form.site_code)) form.site_code = depts.length ? depts[0].code : "";
+}
 watch(
   () => cur.value?.pi.pi_no,
-  () => {
-    const last = cur.value?.items[cur.value.items.length - 1];
-    if (last) form.site_code = last.site_code;
-    else if (ov.value.sites.length && !ov.value.sites.some((s) => s.code === form.site_code)) form.site_code = ov.value.sites[0].code;
-  },
+  () => pickDept(true),
+);
+/** 部门清单载入 / 刷新后：当前所选不在部门里（还没载入、金蝶改了名）才重新取，不打断正在选的 */
+watch(
+  () => ov.value.sites,
+  () => pickDept(false),
 );
 
 const qtyRaw = computed(() => String(form.qty ?? "").trim());
@@ -520,7 +539,7 @@ async function generate() {
     form.idem_key = newKey();
     form.qty = "";
     const b = r.batch;
-    // 筛着别的厂区时新批次看不到：回到全部厂区
+    // 筛着别的生产部门时新批次看不到：回到全部生产部门
     if (siteFilter.value && siteFilter.value !== b.site_code) siteFilter.value = "";
     if (r.duplicate) ElMessage.info(t("box0832.duplicate", { range: b.range_label }));
     else ElMessage.success(t("box0832.generated", { pi, range: b.range_label, n: b.qty }));

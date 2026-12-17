@@ -15,6 +15,11 @@
 - 每次写都留操作痕迹（sn_audit，与写入同一事务）。与号池、MES 接口无关：不读写 SN 的表。
 - 厂区筛选（2026-12-16）：总览每张 PI 带厂区分布（by_site，有效批次按厂区合计），页面按厂区筛选（默认全部厂区）；
   导出可带厂区（site_code，不传为全部厂区）。筛选只影响显示、导出，不影响编号（号段仍按 PI 计算）。
+- 生产部门（2026-12-17）：厂区改为生产部门，下拉（录入行与筛选共用）取「组织管理 → 生产部门」的部门名称
+  （订单快照 sn_prd_mo 里出现过的生产车间，不按授权组织过滤，同名只列一次），按生产组织分组；新批次记部门名称
+  （仍写在 site_code 列，接口字段名不变）。批次里已有、但现在不在部门名称里的值（原厂区编码 SZ-A5 等、
+  金蝶已改名的部门）列在「历史」分组，只供筛选，不能再登记。site_code 列为 VARCHAR(16)、不改表：
+  名称超过 16 个字的部门不能登记（REPORT_BOX_DEPT_LONG）。
 - 示例数据（2026-12-16）：load_demo 把需求 demo 的 3 张 PI（19 批 / 774 箱）按 demo 原样写入：逐批走正常的生成逻辑
   （同一套编号规则、行锁、操作痕迹），操作人为点按钮的账户；某张 PI 已存在就整张跳过、不覆盖。
 """
@@ -42,7 +47,8 @@ IDEM_MAX = 64
 OPEN, CLOSED = 1, 0
 VALID, VOIDED = 1, 0
 
-#: 厂区（与需求 demo 一致）：编码 → (名称, 简称, 地区)。编码存进批次表；以后改由主数据维护时只换这里的来源
+#: 原厂区（需求 demo，2026-12-17 起下拉改为生产部门）：编码 → (名称, 简称, 地区)。
+#: 只用于显示已登记的旧批次（与示例数据）的名称；新批次只能选生产部门
 SITES: dict[str, tuple[str, str, str]] = {
     "SZ-A5": ("A栋5楼-深圳", "A栋5楼", "深圳"),
     "SZ-B5": ("B栋5楼-深圳", "B栋5楼", "深圳"),
@@ -50,13 +56,15 @@ SITES: dict[str, tuple[str, str, str]] = {
     "X2-VN": ("二厂-越南", "二厂", "越南"),
     "X3-VN": ("三厂-越南", "三厂", "越南"),
 }
+#: 批次表 site_code 列的长度（VARCHAR(16)，不改表）：名称更长的生产部门不能登记
+SITE_MAX = 16
 
 EXPORT_HEADERS = [
     "订单PI",
     "客户",
     "批次",
-    "厂区编码",
-    "厂区",
+    "生产部门编码",
+    "生产部门",
     "填写时间",
     "箱数",
     "累计箱号",
@@ -115,12 +123,57 @@ DEMO_KEY = "demo"
 
 
 def site_name(code: str) -> str:
+    """批次的生产部门名称：新批次存的就是部门名称；原厂区编码显示原厂区名称。"""
     s = SITES.get(code)
     return s[0] if s else code
 
 
-def sites() -> list[dict]:
-    return [{"code": k, "name": v[0], "short": v[1], "region": v[2]} for k, v in SITES.items()]
+def _depts() -> list[dict]:
+    """「组织管理 → 生产部门」的部门（订单快照里出现过的生产车间，与 orders.departments 同一来源，
+    不按授权组织过滤）：[{org_code, org_name, dept_code, dept_name}]，按生产组织、部门编码排列。"""
+    return db.all(
+        "SELECT m.org_code, MAX(m.org_name) org_name, m.dept_code, MAX(m.dept_name) dept_name FROM sn_prd_mo m "
+        "WHERE m.dept_code <> '' AND m.dept_name <> '' GROUP BY m.org_code, m.dept_code "
+        "ORDER BY m.org_code, m.dept_code"
+    )
+
+
+def _dept_codes(depts: list[dict]) -> dict[str, str]:
+    """部门名称 → 部门编码（同名部门在几个生产组织 / 几个编码下时用「、」连接；导出用）。"""
+    out: dict[str, list[str]] = {}
+    for d in depts:
+        codes = out.setdefault(d["dept_name"], [])
+        if d["dept_code"] not in codes:
+            codes.append(d["dept_code"])
+    return {k: "、".join(v) for k, v in out.items()}
+
+
+def sites(depts: list[dict] | None = None) -> list[dict]:
+    """下拉（录入行、筛选共用）：生产部门名称按生产组织分组（region = 生产组织名称；同名部门只列一次，
+    归在先出现的生产组织下）；再加批次里已有、但不在部门名称里的值（legacy = True，只供筛选）。
+    code = 存进批次的值（部门名称；旧批次为原厂区编码），name = 显示名称，short = 分布里的简称。"""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for d in _depts() if depts is None else depts:
+        name = d["dept_name"]
+        if name in seen:
+            continue
+        seen.add(name)
+        out.append(
+            {"code": name, "name": name, "short": name, "region": d["org_name"] or d["org_code"], "legacy": False}
+        )
+    used = db.column(
+        "SELECT DISTINCT b.site_code FROM rpt_box_batch b JOIN rpt_box_pi p ON p.pi_no = b.pi_no "
+        "WHERE p.customer_code = %s",
+        CUSTOMER,
+    )
+    order = {k: i for i, k in enumerate(SITES)}
+    for code in sorted((c for c in used if c not in seen), key=lambda c: (order.get(c, len(order)), c)):
+        s = SITES.get(code)
+        out.append(
+            {"code": code, "name": s[0] if s else code, "short": s[1] if s else code, "region": "", "legacy": True}
+        )
+    return out
 
 
 def _pi_json(r: dict, rule: BoxRule, total: int, customer_top: int, by_site: list[dict] | None = None) -> dict:
@@ -190,8 +243,8 @@ def _totals() -> dict[str, int]:
     return {r["pi_no"]: int(r["n"]) for r in rows}
 
 
-def _site_totals() -> dict[str, list[dict]]:
-    """各 PI 有效批次的厂区分布：[{site_code, site_name, qty, batches}]，按厂区下拉的顺序。"""
+def _site_totals(site_list: list[dict]) -> dict[str, list[dict]]:
+    """各 PI 有效批次的生产部门分布：[{site_code, site_name, qty, batches}]，按下拉的顺序。"""
     rows = db.all(
         "SELECT b.pi_no, b.site_code, SUM(b.qty) AS qty, COUNT(*) AS n FROM rpt_box_batch b "
         "JOIN rpt_box_pi p ON p.pi_no = b.pi_no WHERE p.customer_code = %s AND b.status = %s "
@@ -199,7 +252,7 @@ def _site_totals() -> dict[str, list[dict]]:
         CUSTOMER,
         VALID,
     )
-    order = {k: i for i, k in enumerate(SITES)}
+    order = {s["code"]: i for i, s in enumerate(site_list)}
     out: dict[str, list[dict]] = {}
     for r in sorted(rows, key=lambda r: (r["pi_no"], order.get(r["site_code"], len(order)), r["site_code"])):
         out.setdefault(r["pi_no"], []).append(
@@ -239,7 +292,8 @@ def overview() -> dict:
     """总览：全部订单 PI（按编号，各带厂区分布）、合计、厂区下拉、建议的下一张 PI 编号、编号规则。"""
     rule = box_rule.rule()
     rows = _all_pis()
-    totals, top, by_site = _totals(), _customer_top(), _site_totals()
+    site_list = sites()
+    totals, top, by_site = _totals(), _customer_top(), _site_totals(site_list)
     items = [_pi_json(r, rule, totals.get(r["pi_no"], 0), top, by_site.get(r["pi_no"], [])) for r in rows]
     return {
         "customer_code": CUSTOMER,
@@ -250,7 +304,7 @@ def overview() -> dict:
             "batches": sum(x["batch_count"] for x in items),
             "boxes": sum(x["total"] for x in items),
         },
-        "sites": sites(),
+        "sites": site_list,
         "next_pi": next_pi(rows),
         "qty_max": rule.qty_max,
         "rule": rule.to_json(),
@@ -394,8 +448,14 @@ def generate(cu: CurrentUser, pi_no: str, body: dict) -> dict:
     rule = box_rule.rule()
     qty = _qty(rule, body.get("qty"))
     site = util.trim(body.get("site_code"))
-    if site not in SITES:
+    # 只能登记现在「组织管理 → 生产部门」里的部门名称（历史分组里的原厂区不能再登记）
+    if (
+        not site
+        or db.one("SELECT 1 AS ok FROM sn_prd_mo WHERE dept_name = %s AND dept_code <> '' LIMIT 1", site) is None
+    ):
         raise biz(ErrorCode.REPORT_BOX_SITE, site=util.cut(site, 40) or "—")
+    if len(site) > SITE_MAX:
+        raise biz(ErrorCode.REPORT_BOX_DEPT_LONG, site=util.cut(site, 40), max=SITE_MAX)
     fill = _fill_date(body.get("fill_date"))
     key = _idem(body.get("idem_key"))
     try:
@@ -595,13 +655,16 @@ def load_demo(cu: CurrentUser) -> dict:
 # ================================================================== 导出
 
 
-def _export_rows(rule: BoxRule, pi_no: str | None, site: str | None, tz_offset_min: int) -> Iterator[list]:
+def _export_rows(
+    rule: BoxRule, pi_no: str | None, site: str | None, tz_offset_min: int, codes: dict[str, str]
+) -> Iterator[list]:
+    """codes：部门名称 → 金蝶部门编码（生产部门编码列；原厂区批次为原厂区编码）。"""
     pis = {r["pi_no"]: r for r in ([_pi(pi_no)] if pi_no else _all_pis())}
     if not pis:
         return
     sql = "SELECT * FROM rpt_box_batch WHERE status = %s AND pi_no IN (" + ",".join(["%s"] * len(pis)) + ")"
     rows = db.all(sql + " ORDER BY pi_no, batch_no", VALID, *pis)
-    # 累计箱号按本 PI 全部有效批次累计（与台账相同），筛厂区只是不输出别的厂区的行
+    # 累计箱号按本 PI 全部有效批次累计（与台账相同），筛生产部门只是不输出别的部门的行
     cum: dict[str, int] = {}
     # 默认（只显示数字）起止箱号导出为数字；带 PI 前缀时导出为文字（如 2534-0030）
     num = rule.label == box_rule.LABEL_PLAIN
@@ -614,7 +677,7 @@ def _export_rows(rule: BoxRule, pi_no: str | None, site: str | None, tz_offset_m
             r["pi_no"],
             p["customer_code"],
             r["batch_no"],
-            r["site_code"],
+            codes.get(r["site_code"], r["site_code"]),
             site_name(r["site_code"]),
             r["fill_date"].isoformat(),
             r["qty"],
@@ -633,12 +696,14 @@ def _local(t: datetime | None, off: int) -> str:
 
 
 def export(pi_no: str | None, tz_offset_min: int, site_code: str | None = None) -> Iterator[bytes]:
-    """导出 xlsx：一张 PI（pi_no）或全部 PI 的有效批次，按 PI、批次序号排列；site_code 只导出这个厂区的批次
-    （不传为全部厂区）；登记时间按账户时区。"""
+    """导出 xlsx：一张 PI（pi_no）或全部 PI 的有效批次，按 PI、批次序号排列；site_code 只导出这个生产部门的批次
+    （不传为全部生产部门；可以是下拉里的任何一项，含历史分组）；登记时间按账户时区。"""
     pi = util.trim(pi_no) or None
     if pi:
         _pi(pi)
+    depts = _depts()
     site = util.trim(site_code) or None
-    if site and site not in SITES:
+    if site and site not in {s["code"] for s in sites(depts)}:
         raise biz(ErrorCode.REPORT_BOX_SITE, site=util.cut(site, 40))
-    return files.xlsx_bytes("0832箱号登记", EXPORT_HEADERS, _export_rows(box_rule.rule(), pi, site, tz_offset_min))
+    rows = _export_rows(box_rule.rule(), pi, site, tz_offset_min, _dept_codes(depts))
+    return files.xlsx_bytes("0832箱号登记", EXPORT_HEADERS, rows)

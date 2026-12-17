@@ -287,7 +287,7 @@ export const urls = {
   auditExport: (params: Q) => withQuery(`${base}/audits/export`, params),
   snImportTemplate: () => `${base}/sn-import/template`,
   registerExport: (params: Q) => withQuery(`${base}/report/register/export`, params),
-  /** 0832箱号登记导出：pi_no 为一张 PI，不传为全部 PI（2026-12-15）；site 为一个厂区，不传为全部厂区（2026-12-16） */
+  /** 0832箱号登记导出：pi_no 为一张 PI，不传为全部 PI（2026-12-15）；site 为一个生产部门，不传为全部生产部门（2026-12-16；2026-12-17 起厂区改为生产部门） */
   box0832Export: (piNo?: string, site?: string) =>
     withQuery(`${base}/report/box0832/export`, { pi_no: piNo, site_code: site || undefined }),
   pltExport: (gid?: number) => withQuery(`${base}/report/pallet/export`, { group_id: gid }),
