@@ -15,10 +15,13 @@ pytestmark = pytest.mark.skipif(not mysql_available(), reason="MySQL 不可用")
 
 NOW = "2026-11-01 00:00:00"
 
-#: 登记管理的表：SN号登记 5 张 + 0832箱号登记 2 张（2026-12-15），重建时都搬数据
+#: 登记管理的表：SN号登记 5 张 + 0832箱号登记 2 张（2026-12-15）+ 托号登记 3 张（2026-12-17，都在 V1），重建时都搬数据
 RPT = [
     "rpt_box_batch",
     "rpt_box_pi",
+    "rpt_plt_group",
+    "rpt_plt_line",
+    "rpt_plt_pallet",
     "rpt_register",
     "rpt_register_change",
     "rpt_register_col",

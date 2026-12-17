@@ -424,3 +424,147 @@ export interface Box0832GenResult {
   /** 本批填写时间早于上一批时为上一批的填写时间（按补录处理） */
   earlier_than: string | null;
 }
+
+// ---------------------------------------------------------------- 托号登记（2026-12-17）
+
+/** 托上的一段箱号 */
+export interface PltLine {
+  seq: number | null;
+  order_no: string;
+  pi_no: string;
+  box_from: string;
+  box_to: string;
+  /** 号段文字：01-20；单箱只写一个号 */
+  range: string;
+  box_count: number;
+  item_text: string;
+  qty: number | null;
+  /** 单箱毛重（kg） */
+  box_kg: number | null;
+  /** 本段毛重 = 单箱毛重 × 箱数 */
+  kg: number | null;
+}
+
+/** 一托：重量按 托盘总重 = Σ（单箱毛重 × 箱数）+ 自重 计算，实称总重优先 */
+export interface PltPallet {
+  id: number | null;
+  pallet_no: number;
+  /** 托号显示：15 或 1/104 */
+  label: string;
+  size_text: string;
+  volume_m3: number | null;
+  material: string;
+  tare_kg: number | null;
+  gross_kg: number | null;
+  boxes_kg: number;
+  calc_kg: number;
+  /** 明细都有单箱毛重且填了自重时为 true（否则计算总重不全） */
+  calc_complete: boolean;
+  /** 托盘总重：实称优先，否则计算（算不全且没有实称时为 null） */
+  final_kg: number | null;
+  /** 实称 - 计算（都齐时才有） */
+  diff_kg: number | null;
+  boxes: number;
+  qty: number;
+  line_text: string;
+  fill_date: string | null;
+  remark: string;
+  ver: number;
+  created_by: string | null;
+  created_name: string | null;
+  created_at: string | null;
+  updated_by: string | null;
+  updated_name: string | null;
+  updated_at: string | null;
+  lines: PltLine[];
+}
+
+/** 装托单：托号的编号范围 */
+export interface PltGroup {
+  id: number;
+  group_no: string;
+  customer_code: string;
+  /** plain 只写序号 / total 序号/总托数 */
+  label_mode: "plain" | "total";
+  start_no: number;
+  plan_total: number | null;
+  status: "open" | "closed";
+  remark: string;
+  ver: number;
+  pallets: number;
+  max_no: number;
+  next_no: number;
+  /** 序号/总托数 的总托数：计划总托数，没填为当前最大托号 */
+  total: number;
+  boxes: number;
+  qty: number;
+  kg: number;
+  kg_complete: boolean;
+  created_by: string;
+  created_name: string;
+  created_at: string;
+  updated_by: string | null;
+  updated_name: string | null;
+  updated_at: string | null;
+}
+
+export interface PltLimits {
+  pallets: number;
+  split: number;
+  boxes: number;
+  lines: number;
+  copy: number;
+  batch: number;
+}
+
+export interface PltOverview {
+  items: PltGroup[];
+  truncated: boolean;
+  stats: { groups: number; open: number; pallets: number; boxes: number };
+  materials: string[];
+  limits: PltLimits;
+}
+
+export interface PltByPi {
+  order_no: string;
+  pi_no: string;
+  boxes: number;
+  qty: number;
+  pallets: number;
+}
+
+export interface PltSummary {
+  pallets: number;
+  boxes: number;
+  qty: number;
+  kg: number;
+  kg_complete: boolean;
+  volume_m3: number;
+  volume_complete: boolean;
+  by_pi: PltByPi[];
+  /** 同一（生产单号 + PI）的箱号段重叠：box 为重叠开始的箱号，pallets 为涉及的托号 */
+  overlaps: { order_no: string; pi_no: string; box: string; pallets: number[] }[];
+  /** 起始托号到最大托号之间的空号（最多 50 个），gap_count 为总数 */
+  gaps: number[];
+  gap_count: number;
+}
+
+export interface PltDetail {
+  group: PltGroup;
+  pallets: PltPallet[];
+  summary: PltSummary;
+}
+
+/** 加托（拆托、手工、粘贴、复制）的结果；dry_run 时为预览 */
+export interface PltAddResult {
+  dry_run?: boolean;
+  duplicate?: boolean;
+  pallets: PltPallet[];
+  first: number | null;
+  last: number | null;
+  /** 预览：插在中间时后面要顺延的托数 */
+  shifted?: number;
+  boxes?: number;
+  qty?: number;
+  group?: PltGroup;
+}

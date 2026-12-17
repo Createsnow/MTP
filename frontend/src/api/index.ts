@@ -1,5 +1,16 @@
 import { http } from "./http";
-import type { Box0832DemoResult, Box0832Detail, Box0832GenResult, Box0832Overview, Box0832Pi } from "@/types/api";
+import type {
+  Box0832DemoResult,
+  Box0832Detail,
+  Box0832GenResult,
+  Box0832Overview,
+  Box0832Pi,
+  PltAddResult,
+  PltDetail,
+  PltGroup,
+  PltOverview,
+  PltPallet,
+} from "@/types/api";
 
 type Q = Record<string, unknown>;
 
@@ -228,6 +239,29 @@ export const api = {
   box0832DeletePi: (pi: string) => post(`/report/box0832/${enc(pi)}/delete`),
   /** 载入示例数据（需求 demo 的 3 张 PI，已存在的跳过；仅系统管理员、管理员，2026-12-16） */
   box0832LoadDemo: () => post<Box0832DemoResult>("/report/box0832/demo"),
+
+  // ---------------- 登记管理 · 托号登记（2026-12-17）
+  pltOverview: (params?: { kw?: string; status?: string }) => get<PltOverview>("/report/pallet", params),
+  pltCreateGroup: (data: Q) => post<PltGroup>("/report/pallet", data),
+  pltDetail: (gid: number) => get<PltDetail>(`/report/pallet/${gid}`),
+  pltUpdateGroup: (gid: number, data: Q) => post<PltGroup>(`/report/pallet/${gid}`, data),
+  pltClose: (gid: number) => post<PltGroup>(`/report/pallet/${gid}/close`),
+  pltReopen: (gid: number) => post<PltGroup>(`/report/pallet/${gid}/reopen`),
+  pltDeleteGroup: (gid: number) => post(`/report/pallet/${gid}/delete`),
+  pltRenumber: (gid: number) => post<PltDetail & { renumbered: number }>(`/report/pallet/${gid}/renumber`),
+  /** 预览（dry_run）时不弹错误提示，页面自己显示 */
+  pltSplit: (gid: number, data: Q, silent = false) => post<PltAddResult>(`/report/pallet/${gid}/pallets/split`, data, silent),
+  pltBatchCreate: (gid: number, data: Q, silent = false) =>
+    post<PltAddResult>(`/report/pallet/${gid}/pallets/batch-create`, data, silent),
+  pltBatchUpdate: (gid: number, data: { ids: number[]; key: string; value: string | null }) =>
+    post<{ updated: number }>(`/report/pallet/${gid}/pallets/batch-update`, data),
+  pltBatchDelete: (gid: number, data: { ids: number[]; renumber: boolean }) =>
+    post<{ deleted: number; renumbered: number }>(`/report/pallet/${gid}/pallets/batch-delete`, data),
+  pltUpdate: (gid: number, pid: number, data: Q) =>
+    post<{ pallet: PltPallet; group: PltGroup }>(`/report/pallet/${gid}/pallets/${pid}`, data),
+  pltCopy: (gid: number, pid: number, data: { times: number; shift_boxes: boolean; idem_key: string }) =>
+    post<PltAddResult>(`/report/pallet/${gid}/pallets/${pid}/copy`, data),
+  pltMove: (gid: number, pid: number, to_no: number) => post<PltDetail>(`/report/pallet/${gid}/pallets/${pid}/move`, { to_no }),
   /** xlsx 直接作请求体（与 SN 导入相同） */
   registerImport: (file: Blob, file_name: string) =>
     http.post<any, any>("/report/register/import", file, {
@@ -256,6 +290,7 @@ export const urls = {
   /** 0832箱号登记导出：pi_no 为一张 PI，不传为全部 PI（2026-12-15）；site 为一个厂区，不传为全部厂区（2026-12-16） */
   box0832Export: (piNo?: string, site?: string) =>
     withQuery(`${base}/report/box0832/export`, { pi_no: piNo, site_code: site || undefined }),
+  pltExport: (gid?: number) => withQuery(`${base}/report/pallet/export`, { group_id: gid }),
   rankExport: (params: Q) => withQuery(`${base}/dashboard/rank/export`, params),
   /** 预演的重号明细（xlsx，只对发起人有效，2026-12-15） */
   genDupExport: (token: string) => withQuery(`${base}/generate/dups-export`, { token }),
