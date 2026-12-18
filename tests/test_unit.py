@@ -424,13 +424,13 @@ def test_locale_json_matches_sources(tmp_path, capsys):
 #: 表结构变化一律新增 V{n}__说明.sql（增量：加表、加字段、加索引；规范见《模块化单体改造方案》9.2），发布后登记到这里。
 RELEASED_MIGRATIONS = {
     # 2026-12-17 托号登记改为复制 0832箱号登记：V1 里原托号登记的三张 rpt_plt_ 表（装托单、托、箱号段）换成
-    # rpt_plt_pi、rpt_plt_batch（同 0832箱号登记的两张表）。校验和随之变化，开发 / 测试库按运维手册 6.3 重建
-    "V1__init.sql": -1671232298,
+    # rpt_plt_pi、rpt_plt_batch（同 0832箱号登记的两张表）。
+    # 2026-12-18 报告命名排号的三张 rpt_rn_ 表与默认下拉选项写进 V1（同 0832箱号登记、托号登记）。
+    # 校验和随之变化，开发 / 测试库按运维手册 6.3 重建
+    "V1__init.sql": -2057861353,
     # 前缀历史水位 + 前缀历史用量（2026-12-14）：正式库只从测试库带规则、不带号时防重，规则库显示测试库的用量
     # （运维手册 4.4）
     "V2__prefix_floor.sql": 1492095834,
-    # 登记管理 · 报告命名排号（2026-12-18）：只新建三张 rpt_rn_ 表并写入默认下拉选项，在用的测试库启动时自动执行
-    "V3__report_name.sql": 5155948,
 }
 
 
@@ -450,12 +450,12 @@ def test_migration_flyway_checksum():
     ours = {m.script: m for m in migrations()}
     assert ours["V1__init.sql"].checksum() == RELEASED_MIGRATIONS["V1__init.sql"]
     statements = ours["V1__init.sql"].statements()
-    assert len(statements) == 56
+    assert len(statements) == 60
     text = "\n".join(statements)
-    # 脚本独立完整：55 张表（46 张 sn_ 表 + 登记管理 9 张 rpt_ 表）各一条 CREATE TABLE
-    # 加 sn_sync_state 初始行，不用 ALTER 等语句事后补字段、补索引
+    # 脚本独立完整：58 张表（46 张 sn_ 表 + 登记管理 12 张 rpt_ 表）各一条 CREATE TABLE
+    # 加 sn_sync_state 初始行、报告命名排号的默认下拉选项，不用 ALTER 等语句事后补字段、补索引
     kinds = [" ".join(s.split()[:2]).upper() for s in statements]
-    assert kinds.count("CREATE TABLE") == 55 and kinds.count("INSERT INTO") == 1, kinds
+    assert kinds.count("CREATE TABLE") == 58 and kinds.count("INSERT INTO") == 2, kinds
     for table in (
         "sn_line_count",
         # 物料行补填（2026-11-30 由 sn_line_attach / sn_line_length / sn_line_unit 合并）
@@ -495,10 +495,14 @@ def test_migration_flyway_checksum():
         # 0832托号登记（2026-12-17，复制 0832箱号登记，同样直接放 V1）
         "rpt_plt_pi",
         "rpt_plt_batch",
+        # 报告命名排号（2026-12-18，同样直接放 V1）
+        "rpt_rn_option",
+        "rpt_rn_seq",
+        "rpt_rn_report",
     ):
         assert f"CREATE TABLE {table}" in text, table
     # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：
-    # V1 的 55 张 + V2 的 2 张 + V3 的 3 张（报告命名排号，2026-12-18）
+    # V1 的 58 张 + V2 的 2 张
     tables = schema_tables()
     assert len(tables) == len(set(tables)) == 60, tables
     for table in tables:

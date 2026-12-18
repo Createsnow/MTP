@@ -114,7 +114,7 @@ app/                         FastAPI 后端
     report/                  登记管理：SN号登记（原登记表；表 rpt_register、rpt_register_col；提交记录 rpt_register_commit / change / release）、
                              0832箱号登记（表 rpt_box_pi、rpt_box_batch，V1）、0832托号登记（复制 0832箱号登记，
                              表 rpt_plt_pi、rpt_plt_batch，V1；编号规则 services/pallet_rule.py）、报告命名排号
-                             （表 rpt_rn_option、rpt_rn_seq、rpt_rn_report，V3）；不引用其他业务模块的代码
+                             （表 rpt_rn_option、rpt_rn_seq、rpt_rn_report，V1）；不引用其他业务模块的代码
     box/ pallet/             箱号、托号模板（默认不启用，开发指南见模块化方案第 14 章）
   api/                       deps.py（鉴权依赖）、routes/health.py
   core/                      配置、.env、错误码、异常、SN 编码、口令与令牌、日志、定时任务

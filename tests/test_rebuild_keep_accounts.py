@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(not mysql_available(), reason="MySQL 不可用")
 NOW = "2026-11-01 00:00:00"
 
 #: 登记管理的表：SN号登记 5 张 + 0832箱号登记 2 张（2026-12-15）+ 0832托号登记 2 张（2026-12-17，复制 0832箱号登记，
-#: 都在 V1）+ 报告命名排号 3 张（2026-12-18，V3），重建时都搬数据
+#: 都在 V1）+ 报告命名排号 3 张（2026-12-18，也在 V1），重建时都搬数据
 RPT = [
     "rpt_box_batch",
     "rpt_box_pi",
@@ -27,7 +27,7 @@ RPT = [
     "rpt_register_col",
     "rpt_register_commit",
     "rpt_register_release",
-    # 报告命名排号（2026-12-18，V3）
+    # 报告命名排号（2026-12-18，V1）
     "rpt_rn_option",
     "rpt_rn_report",
     "rpt_rn_seq",
@@ -303,7 +303,7 @@ def report_cur():
         c.execute(f"USE {REBUILD_DB}")
         for m in migrations():
             for s in m.statements():
-                # 登记表都不建（V3 报告命名排号的默认下拉选项 INSERT INTO rpt_rn_option 也跳过）
+                # 登记表都不建（V1 里报告命名排号的默认下拉选项 INSERT INTO rpt_rn_option 也跳过）
                 if not s.startswith(("CREATE TABLE rpt_", "INSERT INTO rpt_")):
                     c.execute(s)
         c.execute(OLD_REGISTER)

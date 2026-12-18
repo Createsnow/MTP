@@ -103,7 +103,7 @@ TABLE_OWNER: dict[str, str] = {
     # 登记管理 · 0832托号登记（V1，2026-12-17，复制 0832箱号登记）：订单 PI、批次
     "rpt_plt_pi": "report",
     "rpt_plt_batch": "report",
-    # 报告命名排号（2026-12-18，V3）
+    # 报告命名排号（2026-12-18，V1）
     "rpt_rn_option": "report",
     "rpt_rn_seq": "report",
     "rpt_rn_report": "report",
