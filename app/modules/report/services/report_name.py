@@ -2,7 +2,8 @@
 
 - 名称 = 工厂位置-产品文件类型-模式类型-周-年-周流水号，如 AD-ENT-SM-51-26-1：
   工厂位置（下拉，可自定义：AD / 81 / 82 …）、模式类型（文员下拉：SM / MM …）由页面选；
-  产品文件类型固定 ENT；周、年取「组织」时区的当天（ISO 周，年取 ISO 周所属年的后 2 位）；
+  产品文件类型固定 ENT；周、年默认取「组织」时区的当天（ISO 周，年取 ISO 周所属年的后 2 位），
+  可手动改（2026-12-18：年 YEAR_MIN～YEAR_MAX，周 1～该年的 ISO 周数 52 / 53），改了的在操作痕迹里注明；
   周流水号按「工厂位置 + 年 + 周」各自从 1 起、系统自增，每周从 1 开始（与模式类型、组织无关）。
 - 名称不可重复：流水号在计数器行锁内自增（rpt_rn_seq 行锁，同一位置同一周串行、不同位置 / 不同周互不阻塞），
   唯一键 (report_name)、(location, year_no, week_no, serial_no) 是最后一道闸。
@@ -24,7 +25,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from app.core import utils as util
 from app.core.errors import ErrorCode, biz
@@ -44,6 +45,8 @@ IDEM_MAX = 56
 #: 一次最多生成几个名称；一次最多删除几条
 QTY_MAX = 50
 DELETE_MAX = 500
+#: 手动改的年（4 位；名称里取后 2 位，只能在同一个百年里）
+YEAR_MIN, YEAR_MAX = 2000, 2099
 #: status：1 有效 / 0 已删除（列名沿用 V1 的 voided_*）
 VALID, DELETED = 1, 0
 
@@ -72,6 +75,38 @@ def week_of(tz_offset_min: int, t: datetime | None = None) -> tuple[int, int]:
     d = ((t or util.now()) + timedelta(minutes=tz_offset_min)).date()
     y, w, _ = d.isocalendar()
     return y, w
+
+
+def weeks_in(year: int) -> int:
+    """这一年有几个 ISO 周（52 或 53）：12-28 一定在最后一周。"""
+    return date(year, 12, 28).isocalendar()[1]
+
+
+def _year_week(body: dict) -> tuple[int, int] | None:
+    """页面手动指定的年、周（年 2 位或 4 位）；都没传时返回 None（取组织时区的当周）。"""
+    yr, wk = body.get("year"), body.get("week")
+    if yr in (None, "") and wk in (None, ""):
+        return None
+    try:
+        y, w = int(str(yr).strip()), int(str(wk).strip())
+    except (TypeError, ValueError):
+        raise biz(ErrorCode.REPORT_RN_YEAR, min=YEAR_MIN % 100, max=YEAR_MAX % 100) from None
+    y = y + 2000 if 0 <= y < 100 else y
+    if not YEAR_MIN <= y <= YEAR_MAX:
+        raise biz(ErrorCode.REPORT_RN_YEAR, min=YEAR_MIN % 100, max=YEAR_MAX % 100)
+    if not 1 <= w <= weeks_in(y):
+        raise biz(ErrorCode.REPORT_RN_WEEK, year=y, max=weeks_in(y))
+    return y, w
+
+
+def seq(location: str | None, year: int | None, week: int | None) -> dict:
+    """某位置某年某周已排到的流水号（页面改了年 / 周时预览下一个名称用，不占号）。"""
+    loc = util.trim(location).upper()
+    y = (year or 0) + 2000 if 0 <= (year or 0) < 100 else int(year or 0)
+    last = db.scalar(
+        "SELECT last_no FROM rpt_rn_seq WHERE location = %s AND year_no = %s AND week_no = %s", loc, y, week or 0
+    )
+    return {"location": loc, "year": y, "week": week or 0, "last_no": int(last or 0)}
 
 
 # ================================================================== 组织、选项
@@ -256,9 +291,10 @@ def create(cu: CurrentUser, body: dict) -> dict:
     location = _enabled_option(LOCATION, body.get("location"))
     mode = _enabled_option(MODE, body.get("mode_type"))
     qty = _qty(body.get("qty"))
+    yw = _year_week(body)
     key = _idem(body.get("idem_key"))
     try:
-        return _create(cu, fac, location, mode, qty, key)
+        return _create(cu, fac, location, mode, qty, key, yw)
     except Exception as e:
         # 两个相同的请求同时到：后一个在幂等键上撞了，返回先到的那一批
         if is_duplicate(e):
@@ -268,13 +304,17 @@ def create(cu: CurrentUser, body: dict) -> dict:
         raise
 
 
-def _create(cu: CurrentUser, fac: dict, location: str, mode: str, qty: int, key: str) -> dict:
+def _create(
+    cu: CurrentUser, fac: dict, location: str, mode: str, qty: int, key: str, yw: tuple[int, int] | None
+) -> dict:
     with db.tx():
         same = _same_batch(key)
         if same:
             return {"items": [_row_json(r) for r in same], "duplicate": True}
         now = util.now()
-        year, week = week_of(int(fac["tz_offset_min"]), now)
+        cur_year, cur_week = week_of(int(fac["tz_offset_min"]), now)
+        year, week = yw or (cur_year, cur_week)
+        manual = (year, week) != (cur_year, cur_week)
         # 计数器加 n：一条语句建行或加 n，直接拿到这一行的排他锁（到事务结束）。
         # 不用「INSERT IGNORE + SELECT FOR UPDATE」：并发时先拿共享锁再升级排他锁会互相死锁
         db.exec(
@@ -331,8 +371,9 @@ def _create(cu: CurrentUser, fac: dict, location: str, mode: str, qty: int, key:
             .batch(str(serials[0]) if qty == 1 else f"{serials[0]}-{serials[-1]}")
             .request(key)
             .info(
-                f"生成报告名称 {span}（共 {qty} 个；{location} 第 {week} 周 / {year} 年，"
-                f"{fac['factory_name'] or fac['factory_code']}）"
+                f"生成报告名称 {span}（共 {qty} 个；{location} 第 {week} 周 / {year} 年"
+                + (f"，手动指定年周，当周为第 {cur_week} 周 / {cur_year} 年" if manual else "")
+                + f"，{fac['factory_name'] or fac['factory_code']}）"
             ),
         )
         out = db.all(f"SELECT * FROM rpt_rn_report WHERE idem_key IN ({marks}) ORDER BY serial_no", *keys)

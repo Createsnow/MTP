@@ -78,6 +78,10 @@ M = {
 "rn.optionOff": ("停用", "Disabled", "Ngừng dùng"),
 "rn.optionOffHint": ("（已停用）", " (disabled)", " (ngừng dùng)"),
 "rn.fixed": ("固定", "Fixed", "Cố định"),
-"rn.auto": ("自动", "Auto", "Tự động"),
-"rn.weekText": ("第 {week} 周 · {year} 年", "Week {week} · {year}", "Tuần {week} · {year}"),
+"rn.ywTip": (
+    "默认本周（组织所在时区，ISO 周）；可改成别的年、周（如补录上周），流水号按所选周接着排",
+    "Defaults to this week (organization time zone, ISO week); change it to another year or week (e.g. to backfill last week) and serials continue in that week",
+    "Mặc định là tuần này (múi giờ của tổ chức, tuần ISO); có thể đổi sang năm, tuần khác (ví dụ nhập bù tuần trước), số thứ tự tiếp tục theo tuần đã chọn",
+),
+"rn.thisWeek": ("回到本周", "This week", "Về tuần này"),
 }

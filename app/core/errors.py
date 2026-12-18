@@ -379,6 +379,8 @@ class ErrorCode(Enum):
     REPORT_RN_OPTION_CODE = (400, "工厂位置、模式类型须为 1～{max} 位大写字母或数字")
     REPORT_RN_OPTION_EXISTS = (409, "选项「{value}」已存在（停用的可重新启用）")
     REPORT_RN_QTY = (400, "生成数量须为 1～{max} 的整数")
+    REPORT_RN_YEAR = (400, "年须为 {min}～{max}（2 位）")
+    REPORT_RN_WEEK = (400, "周须为 1～{max}（{year} 年共 {max} 周）")
     REPORT_RN_DELETE_COUNT = (400, "请勾选要删除的记录（一次最多 {max} 条）")
 
     @property

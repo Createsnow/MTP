@@ -128,6 +128,7 @@ ADDED: set[tuple[str, str]] = {
         (p, f"app.modules.report.routes.report_name.{fn}")
         for p, fn in (
             ("/api/report/report-name/options", "rn_options"),
+            ("/api/report/report-name/seq", "rn_seq"),
             ("/api/report/report-name/options", "rn_option_add"),
             ("/api/report/report-name/options/state", "rn_option_state"),
             ("/api/report/report-name", "rn_list"),

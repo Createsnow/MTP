@@ -1799,8 +1799,8 @@
     "optionOff": "Ngừng dùng",
     "optionOffHint": " (ngừng dùng)",
     "fixed": "Cố định",
-    "auto": "Tự động",
-    "weekText": "Tuần {week} · {year}"
+    "ywTip": "Mặc định là tuần này (múi giờ của tổ chức, tuần ISO); có thể đổi sang năm, tuần khác (ví dụ nhập bù tuần trước), số thứ tự tiếp tục theo tuần đã chọn",
+    "thisWeek": "Về tuần này"
   },
   "rules": {
     "title": "Thư viện quy tắc SN",

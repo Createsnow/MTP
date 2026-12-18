@@ -280,5 +280,7 @@ E = {
 "REPORT_RN_OPTION_CODE": ("Locations and modes must be 1–{max} uppercase letters or digits", "Vị trí và chế độ phải gồm 1–{max} chữ in hoa hoặc chữ số"),
 "REPORT_RN_OPTION_EXISTS": ("Option “{value}” already exists (a disabled one can be enabled again)", "Tùy chọn “{value}” đã tồn tại (mục đã ngừng có thể bật lại)"),
 "REPORT_RN_QTY": ("Quantity must be a whole number from 1 to {max}", "Số lượng phải là số nguyên từ 1 đến {max}"),
+"REPORT_RN_YEAR": ("Year must be {min}–{max} (2 digits)", "Năm phải từ {min} đến {max} (2 chữ số)"),
+"REPORT_RN_WEEK": ("Week must be 1–{max} ({year} has {max} weeks)", "Tuần phải từ 1 đến {max} (năm {year} có {max} tuần)"),
 "REPORT_RN_DELETE_COUNT": ("Select the records to delete (at most {max} at a time)", "Hãy chọn bản ghi cần xóa (mỗi lần tối đa {max})"),
 }

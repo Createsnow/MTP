@@ -1799,8 +1799,8 @@
     "optionOff": "停用",
     "optionOffHint": "（已停用）",
     "fixed": "固定",
-    "auto": "自动",
-    "weekText": "第 {week} 周 · {year} 年"
+    "ywTip": "默认本周（组织所在时区，ISO 周）；可改成别的年、周（如补录上周），流水号按所选周接着排",
+    "thisWeek": "回到本周"
   },
   "rules": {
     "title": "SN 规则库",

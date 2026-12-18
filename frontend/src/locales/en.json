@@ -1799,8 +1799,8 @@
     "optionOff": "Disabled",
     "optionOffHint": " (disabled)",
     "fixed": "Fixed",
-    "auto": "Auto",
-    "weekText": "Week {week} · {year}"
+    "ywTip": "Defaults to this week (organization time zone, ISO week); change it to another year or week (e.g. to backfill last week) and serials continue in that week",
+    "thisWeek": "This week"
   },
   "rules": {
     "title": "SN rule library",

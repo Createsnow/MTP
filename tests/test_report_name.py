@@ -231,3 +231,38 @@ def test_rn_concurrent_same_location_no_duplicate(app_client, w, api, sql):
         want = sum(1 + i % 3 for i in range(10)) if loc == "AD" else 10
         assert serials == list(range(1, want + 1)), (loc, serials)
     assert sql.count("SELECT COUNT(DISTINCT report_name) FROM rpt_rn_report") == 19 + 10
+
+
+def test_rn_year_week_editable(w, api, sql, monkeypatch):
+    """年、周可手动改：默认当周；改了按「位置 + 所选年 + 周」各自排号；周不能超过该年的 ISO 周数；痕迹注明手动指定。"""
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    monkeypatch.setattr(rn.util, "now", lambda: datetime(2026, 12, 16, 2))  # 当周：2026 年第 51 周
+    assert _one(_add(api, op, org, "AD"))["report_name"] == "AD-ENT-SM-51-26-1"
+
+    def add_yw(year, week, qty=None):
+        body = m(factory_code=org, location="AD", mode_type="SM", idem_key=uid("k"), year=year, week=week)
+        if qty is not None:
+            body["qty"] = qty
+        return api.post(BASE, body, op)
+
+    # 补录上一周（年 2 位）：那一周从 1 起；同一周接着排
+    assert [x["report_name"] for x in ok(add_yw(26, 50, 2))["items"]] == ["AD-ENT-SM-50-26-1", "AD-ENT-SM-50-26-2"]
+    assert _one(add_yw(2026, 50))["serial_no"] == 3
+    # 改成当周与不传一样，接着当周的号
+    assert _one(add_yw(26, 51))["report_name"] == "AD-ENT-SM-51-26-2"
+    # 2026 年有 53 周，2027 年只有 52 周
+    assert _one(add_yw(26, 53))["report_name"] == "AD-ENT-SM-53-26-1"
+    assert add_yw(27, 53).code == "REPORT_RN_WEEK"
+    assert add_yw(26, 0).code == "REPORT_RN_WEEK"
+    assert add_yw(1999, 10).code == "REPORT_RN_YEAR"
+    assert add_yw(2100, 10).code == "REPORT_RN_YEAR"
+    # 预览用：某位置某周已排到的流水号
+    assert ok(api.get(f"{BASE}/seq" + q(location="AD", year=26, week=50), op))["last_no"] == 3
+    assert ok(api.get(f"{BASE}/seq" + q(location="ad", year=2026, week=52), op))["last_no"] == 0
+    # 痕迹注明手动指定（当周的不注明）
+    infos = [
+        r["detail"]
+        for r in sql.all("SELECT detail FROM sn_audit WHERE action = 'REPORT_RN_CREATE' AND result = 'OK' ORDER BY id")
+    ]
+    assert ["手动指定年周" in (d or "") for d in infos] == [False, True, True, False, True]

@@ -263,5 +263,7 @@
   "REPORT_RN_OPTION_CODE": "Locations and modes must be 1–{max} uppercase letters or digits",
   "REPORT_RN_OPTION_EXISTS": "Option “{value}” already exists (a disabled one can be enabled again)",
   "REPORT_RN_QTY": "Quantity must be a whole number from 1 to {max}",
+  "REPORT_RN_YEAR": "Year must be {min}–{max} (2 digits)",
+  "REPORT_RN_WEEK": "Week must be 1–{max} ({year} has {max} weeks)",
   "REPORT_RN_DELETE_COUNT": "Select the records to delete (at most {max} at a time)"
 }

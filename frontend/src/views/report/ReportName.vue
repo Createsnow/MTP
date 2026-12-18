@@ -35,12 +35,17 @@
           <el-tooltip :content="t('rn.qtyTip', { max: QTY_MAX })" placement="top"><span>{{ t("rn.qty") }}</span></el-tooltip>
           <el-input-number v-model="form.qty" :min="1" :max="QTY_MAX" :step="1" step-strictly controls-position="right" class="w-qty" />
         </label>
-        <label v-if="curFactory" class="fld">
-          <span>{{ t("rn.week") }} / {{ t("rn.year") }}</span>
-          <el-tooltip :content="t('rn.auto')" placement="top">
-            <b class="fixed-val num">{{ t("rn.weekText", { week: curFactory.week, year: yy(curFactory.year) }) }}</b>
+        <div v-if="curFactory" class="fld yw" :class="{ manual: manualYW }">
+          <el-tooltip :content="t('rn.ywTip')" placement="top"><span>{{ t("rn.week") }}</span></el-tooltip>
+          <el-input-number :model-value="pickWeek" :min="1" :max="weeksIn(pickYear)" :step="1" step-strictly controls-position="right"
+            class="w-wk" @update:model-value="(v?: number) => setYW(pickYear, v)" />
+          <span>{{ t("rn.year") }}</span>
+          <el-input-number :model-value="pickYear % 100" :min="YEAR_MIN % 100" :max="YEAR_MAX % 100" :step="1" step-strictly
+            controls-position="right" class="w-yr" @update:model-value="(v?: number) => setYW(v == null ? pickYear : 2000 + v, pickWeek)" />
+          <el-tooltip v-if="manualYW" :content="t('rn.thisWeek')" placement="top">
+            <el-button link type="warning" class="back-wk" :aria-label="t('rn.thisWeek')" @click="manualYW = false"><el-icon :size="16"><RefreshLeft /></el-icon></el-button>
           </el-tooltip>
-        </label>
+        </div>
         <div class="preview" :class="{ empty: !previewName }">
           <template v-if="previewName">
             <el-tooltip :content="t('rn.nextTip')" placement="top"><span class="muted">{{ t("rn.next") }}</span></el-tooltip>
@@ -240,13 +245,49 @@ const qty = computed(() => Math.min(QTY_MAX, Math.max(1, Math.floor(form.qty || 
 const enabledLocations = computed(() => opts.value.locations.filter((o) => o.enabled));
 const enabledModes = computed(() => opts.value.modes.filter((o) => o.enabled));
 const curFactory = computed(() => opts.value.factories.find((f) => f.code === form.factory_code));
-/** 预览将生成的名称（不占号）：本周这个位置已排到的流水号 + 1 起，共 qty 个 */
+
+// 年、周：默认组织时区的当周（ISO 周），可手动改（补录别的周）；改过的高亮，可「回到本周」；不记在本机
+const YEAR_MIN = 2000;
+const YEAR_MAX = 2099;
+/** 这一年有几个 ISO 周：1 月 1 日是周四，或闰年且 1 月 1 日是周三，为 53 周 */
+function weeksIn(year: number): number {
+  const d = new Date(Date.UTC(year, 0, 1)).getUTCDay();
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  return d === 4 || (leap && d === 3) ? 53 : 52;
+}
+const manualYW = ref(false);
+const manual = reactive({ year: 0, week: 0 });
+const pickYear = computed(() => (manualYW.value ? manual.year : curFactory.value?.year || 0));
+const pickWeek = computed(() => (manualYW.value ? manual.week : curFactory.value?.week || 0));
+function setYW(year: number, week?: number) {
+  const fac = curFactory.value;
+  if (!fac) return;
+  const y = Math.min(YEAR_MAX, Math.max(YEAR_MIN, year));
+  const w = Math.min(weeksIn(y), Math.max(1, week || 1));
+  manual.year = y;
+  manual.week = w;
+  // 改回当周就等于没改
+  manualYW.value = !(y === fac.year && w === fac.week);
+}
+/** 手动改了年 / 周时，那一周这个位置已排到的流水号（向后端查，不占号） */
+const otherSeq = ref<{ key: string; last_no: number } | null>(null);
+const ywKey = computed(() => `${form.location}|${pickYear.value}|${pickWeek.value}`);
+async function loadOtherSeq() {
+  if (!manualYW.value || !form.location) return;
+  const key = ywKey.value;
+  const r = await api.rnSeq({ location: form.location, year: pickYear.value, week: pickWeek.value });
+  if (key === ywKey.value) otherSeq.value = { key, last_no: r.last_no };
+}
+watch([ywKey, manualYW], loadOtherSeq);
+
+/** 预览将生成的名称（不占号）：所选周这个位置已排到的流水号 + 1 起，共 qty 个 */
 const previewPrefix = computed(() => {
   const fac = curFactory.value;
   if (!fac || !form.location || !form.mode_type) return "";
-  return `${form.location}-${opts.value.file_type}-${form.mode_type}-${fac.week}-${yy(fac.year)}-`;
+  return `${form.location}-${opts.value.file_type}-${form.mode_type}-${pickWeek.value}-${yy(pickYear.value)}-`;
 });
 const nextSerial = computed(() => {
+  if (manualYW.value) return (otherSeq.value?.key === ywKey.value ? otherSeq.value.last_no : 0) + 1;
   const fac = curFactory.value;
   const s = fac && opts.value.seq.find((x) => x.location === form.location && x.year === fac.year && x.week === fac.week);
   return (s?.last_no || 0) + 1;
@@ -273,6 +314,8 @@ async function generate() {
       location: form.location,
       mode_type: form.mode_type,
       qty: qty.value,
+      // 没改年 / 周时不传，由后端取组织时区的当周（页面开着跨了周也不会用旧的周）
+      ...(manualYW.value ? { year: pickYear.value, week: pickWeek.value } : {}),
       idem_key: form.idem_key,
     });
     // 成功后才换新的幂等键：请求失败（含超时）时再点一次用的还是同一个键，后端返回原来那一批，不会多排号
@@ -363,7 +406,7 @@ async function loadOptions() {
   opts.value = await api.rnOptions();
 }
 async function reload() {
-  await Promise.all([loadOptions(), load()]);
+  await Promise.all([loadOptions(), load(), loadOtherSeq()]);
 }
 
 /** 删除（单行或勾选的多行）：打删除标记，列表、查询、导出不再显示；名称与流水号不回收 */
@@ -456,15 +499,18 @@ usePageRefresh(reload);
 .small { font-size: 12px; }
 
 /* 新增行：需求表里蓝色为手动选取（工厂位置、模式类型），其余自动 */
-.entry { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 16px; border-color: var(--el-color-primary-light-7); }
+.entry { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 16px; border-color: var(--el-color-primary-light-7); }
 .fld { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--el-text-color-regular); white-space: nowrap; }
 .fld.pick :deep(.el-select__wrapper) { background: var(--el-color-primary-light-9); }
 .fixed-val { color: var(--el-text-color-primary); padding: 4px 10px; border-radius: 6px; background: var(--el-fill-color-light); font-weight: 600; }
 .w-org { width: 200px; }
-.w-opt { width: 96px; }
-.w-qty { width: 84px; }
+.w-opt { width: 84px; }
+.w-qty { width: 78px; }
+.w-wk, .w-yr { width: 82px; }
+.yw.manual :deep(.el-input__wrapper) { background: var(--el-color-warning-light-9); box-shadow: 0 0 0 1px var(--el-color-warning) inset; }
+.back-wk { margin-left: -6px; }
 .preview {
-  flex: 1; min-width: 220px; display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 8px;
+  flex: 1; min-width: 200px; display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 8px;
   background: var(--el-color-primary-light-9); white-space: nowrap; overflow: hidden;
 }
 .preview b { font-size: 16px; color: var(--el-color-primary); }

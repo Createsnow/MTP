@@ -43,6 +43,11 @@ def rn_options(cu: UserDep) -> dict:
     return report_name.options(cu)
 
 
+@router.get("/seq", summary="某工厂位置某年（2 位或 4 位）某周已排到的流水号（改了年 / 周时预览下一个名称用，不占号）")
+def rn_seq(cu: UserDep, location: str | None = None, year: OptInt = None, week: OptInt = None) -> dict:
+    return report_name.seq(location, year, week)
+
+
 @router.post("/options", summary="新增下拉选项（kind = location 工厂位置 / mode 模式类型；所有页面账户）")
 def rn_option_add(body: RnOptionIn, cu: UserDep) -> dict:
     return report_name.add_option(cu, body.kind, body.code)
@@ -65,8 +70,8 @@ def rn_export(cu: UserDep, f: FilterDep):
 
 @router.post(
     "",
-    summary="生成报告名称（qty 个，1～50，连续流水号）：周、年取组织时区的当天，周流水号按「工厂位置 + 年 + 周」"
-    "在行锁内自增；带幂等键，重复提交返回原来那一批",
+    summary="生成报告名称（qty 个，1～50，连续流水号）：周、年默认取组织时区的当天，可传 year、week 手动指定，"
+    "周流水号按「工厂位置 + 年 + 周」在行锁内自增；带幂等键，重复提交返回原来那一批",
 )
 def rn_create(body: RnCreateIn, cu: UserDep) -> dict:
     return report_name.create(cu, body.model_dump())
