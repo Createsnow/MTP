@@ -255,5 +255,11 @@
   "REPORT_PLT_DATE": "The pallet entry date must be a valid date (yyyy-MM-dd)",
   "REPORT_PLT_BATCH_NOT_FOUND": "This pallet batch does not exist or has been voided; please refresh",
   "REPORT_PLT_VOID_NOT_LAST": "Only the latest pallet batch (batch {batch}) can be voided, to keep this PI’s pallet numbers continuous",
-  "REPORT_PLT_VOID_NOT_LAST_CUSTOMER": "With customer-wide numbering only the customer’s latest pallet batch can be voided ({pi} batch {batch}), so the pallet numbers stay continuous"
+  "REPORT_PLT_VOID_NOT_LAST_CUSTOMER": "With customer-wide numbering only the customer’s latest pallet batch can be voided ({pi} batch {batch}), so the pallet numbers stay continuous",
+  "REPORT_RN_FACTORY": "Organization “{factory}” does not exist or is not one of your authorized organizations; pick one from the list",
+  "REPORT_RN_OPTION": "List option “{value}” does not exist or is disabled; pick one from the list",
+  "REPORT_RN_NAME_DUP": "Report name {name} already exists; refresh and try again",
+  "REPORT_RN_NOT_FOUND": "This report name does not exist or has been voided; please refresh",
+  "REPORT_RN_OPTION_CODE": "Locations and modes must be 1–{max} uppercase letters or digits",
+  "REPORT_RN_OPTION_EXISTS": "Option “{value}” already exists (a disabled one can be enabled again)"
 }

@@ -532,3 +532,54 @@ export interface PltGenResult {
   /** 本批填写时间早于上一批时为上一批的填写时间（按补录处理） */
   earlier_than: string | null;
 }
+
+// ---------------------------------------------------------------- 登记管理 · 报告命名排号（2026-12-18）
+
+export interface RnOption {
+  code: string;
+  enabled: boolean;
+}
+export interface RnFactory {
+  code: string;
+  name: string;
+  /** 组织时区的当天所在 ISO 周的年（4 位）、周 */
+  year: number;
+  week: number;
+}
+export interface RnOptions {
+  factories: RnFactory[];
+  all_factories: { code: string; name: string }[];
+  locations: RnOption[];
+  modes: RnOption[];
+  file_type: string;
+  /** 当前周各位置已排到的流水号（只供预览，不占号） */
+  seq: { location: string; year: number; week: number; last_no: number }[];
+  years: number[];
+}
+export interface RnItem {
+  id: number;
+  report_name: string;
+  serial_no: number;
+  factory_code: string;
+  factory_name: string;
+  location: string;
+  file_type: string;
+  mode_type: string;
+  week: number;
+  /** 2 位年 */
+  year: number;
+  year_full: number;
+  status: "valid" | "voided";
+  created_by: string;
+  created_name: string;
+  created_at: string;
+  voided_by: string | null;
+  voided_name: string | null;
+  voided_at: string | null;
+}
+export interface RnPage {
+  items: RnItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}

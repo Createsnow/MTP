@@ -5,6 +5,7 @@ M = {
 "nav.register": ("SN号登记", "SN registration", "Đăng ký SN"),
 "nav.box0832Register": ("0832箱号", "0832 cartons", "Số thùng 0832"),
 "nav.palletRegister": ("托号登记", "Pallet registration", "Đăng ký số pallet"),
+"nav.reportName": ("报告命名排号", "Report naming", "Đặt tên báo cáo"),
 # ---------- SN号登记：灵活使用（2026-12-15）：按列筛选、视图（列显示 / 列宽 / 紧凑行）、勾选批量、从 Excel 粘贴、键盘
 "register.hdrTip": ("右键列名（或点 ▾）：插入、重命名、移动、删除列", "Right-click the column name (or click ▾): insert, rename, move or delete columns", "Nhấp phải tên cột (hoặc bấm ▾): chèn, đổi tên, di chuyển, xóa cột"),
 "register.sortAsc": ("升序", "Sort ascending", "Tăng dần"),

@@ -255,5 +255,11 @@
   "REPORT_PLT_DATE": "Thời gian điền của pallet phải là ngày hợp lệ (yyyy-MM-dd)",
   "REPORT_PLT_BATCH_NOT_FOUND": "Lô pallet này không tồn tại hoặc đã bị hủy, vui lòng làm mới",
   "REPORT_PLT_VOID_NOT_LAST": "Chỉ hủy được lô pallet mới nhất (lô {batch}) để số pallet của PI này liên tục",
-  "REPORT_PLT_VOID_NOT_LAST_CUSTOMER": "Khi đánh số liên tục theo khách hàng, chỉ hủy được lô pallet mới nhất của khách ({pi} lô {batch}) để số pallet liên tục"
+  "REPORT_PLT_VOID_NOT_LAST_CUSTOMER": "Khi đánh số liên tục theo khách hàng, chỉ hủy được lô pallet mới nhất của khách ({pi} lô {batch}) để số pallet liên tục",
+  "REPORT_RN_FACTORY": "Tổ chức “{factory}” không tồn tại hoặc không thuộc tổ chức được cấp quyền; hãy chọn trong danh sách",
+  "REPORT_RN_OPTION": "Tùy chọn “{value}” không tồn tại hoặc đã ngừng dùng; hãy chọn trong danh sách",
+  "REPORT_RN_NAME_DUP": "Tên báo cáo {name} đã tồn tại; hãy làm mới rồi thử lại",
+  "REPORT_RN_NOT_FOUND": "Tên báo cáo này không tồn tại hoặc đã hủy; hãy làm mới",
+  "REPORT_RN_OPTION_CODE": "Vị trí và chế độ phải gồm 1–{max} chữ in hoa hoặc chữ số",
+  "REPORT_RN_OPTION_EXISTS": "Tùy chọn “{value}” đã tồn tại (mục đã ngừng có thể bật lại)"
 }

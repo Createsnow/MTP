@@ -9,6 +9,9 @@ import type {
   PltGenResult,
   PltOverview,
   PltPi,
+  RnItem,
+  RnOptions,
+  RnPage,
 } from "@/types/api";
 
 type Q = Record<string, unknown>;
@@ -250,6 +253,16 @@ export const api = {
   pltClose: (pi: string) => post<PltPi>(`/report/pallet/${enc(pi)}/close`),
   pltReopen: (pi: string) => post<PltPi>(`/report/pallet/${enc(pi)}/reopen`),
   pltDeletePi: (pi: string) => post(`/report/pallet/${enc(pi)}/delete`),
+
+  // ---------------- 登记管理 · 报告命名排号（2026-12-18）：名称 = 位置-文件类型-模式-周-年-周流水号；流水号按位置 + 年 + 周自增
+  rnOptions: () => get<RnOptions>("/report/report-name/options"),
+  rnList: (params: Q) => get<RnPage>("/report/report-name", params),
+  /** 新增：周、年、流水号由后端计算，创建人取登录账户；idem_key 防重复提交（重复时返回原记录） */
+  rnCreate: (data: { factory_code: string; location: string; mode_type: string; idem_key: string }) =>
+    post<{ item: RnItem; duplicate: boolean }>("/report/report-name", data),
+  rnVoid: (id: number) => post<RnItem>(`/report/report-name/${id}/void`),
+  rnOptionAdd: (kind: string, code: string) => post("/report/report-name/options", { kind, code }),
+  rnOptionState: (kind: string, code: string, enabled: boolean) => post("/report/report-name/options/state", { kind, code, enabled }),
   /** xlsx 直接作请求体（与 SN 导入相同） */
   registerImport: (file: Blob, file_name: string) =>
     http.post<any, any>("/report/register/import", file, {
@@ -281,6 +294,8 @@ export const urls = {
   /** 0832托号登记导出（2026-12-17，同 0832箱号登记）：pi_no 为一张 PI，不传为全部 PI；site 为一个生产部门，不传为全部 */
   pltExport: (piNo?: string, site?: string) =>
     withQuery(`${base}/report/pallet/export`, { pi_no: piNo, site_code: site || undefined }),
+  /** 报告命名排号导出（2026-12-18）：按当前筛选 */
+  rnExport: (params: Q) => withQuery(`${base}/report/report-name/export`, params),
   rankExport: (params: Q) => withQuery(`${base}/dashboard/rank/export`, params),
   /** 预演的重号明细（xlsx，只对发起人有效，2026-12-15） */
   genDupExport: (token: string) => withQuery(`${base}/generate/dups-export`, { token }),

@@ -8,6 +8,9 @@
   各自从 1 起、只在本 PI 内连续，编号规则 SN_PLT0832_* 与箱号的各自独立，托号与箱号互不关联；接口沿用 /api/report/pallet
   （routes/pallet.py、services/pallet.py、services/pallet_rule.py）。原托号登记（装托单、箱号段、托盘重量）已移除。
   与 app/modules/pallet（托号管理模块模板，默认不启用）无关。
+- 报告命名排号（2026-12-18）：给电子档测试报告排名称「工厂位置-产品文件类型-模式类型-周-年-周流水号」
+  （表 rpt_rn_option、rpt_rn_seq、rpt_rn_report，V3 增量脚本）；周流水号按工厂位置 + 年 + 周从 1 自增，名称不可重复；
+  接口 /api/report/report-name（routes/report_name.py、services/report_name.py）。
 - SN 报表（执行订单批次数排行榜）：2026-12-09 移除（页面、接口 /api/report/sn* 一并去掉）。
 
 边界（pyproject.toml 的 import-linter 契约 report）：不引用其他业务模块的代码；其他模块的数据只用 SQL 读

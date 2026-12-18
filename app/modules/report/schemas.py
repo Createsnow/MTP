@@ -118,3 +118,31 @@ class PltBatchIn(In):
     fill_date: str | None = None
     qty: str | None = None
     idem_key: str | None = None
+
+
+# ---------------------------------------------------------------- 报告命名排号（2026-12-18）
+
+
+class RnCreateIn(In):
+    """新增一个报告名称：组织（授权组织之一）、工厂位置、模式类型（都从下拉选）、幂等键（页面每次提交生成）。
+    产品文件类型固定、周 / 年取组织时区的当天、周流水号由系统在行锁内自增、创建人取登录账户，都不收。"""
+
+    factory_code: str | None = None
+    location: str | None = None
+    mode_type: str | None = None
+    idem_key: str | None = None
+
+
+class RnOptionIn(In):
+    """下拉选项：kind = location（工厂位置）/ mode（模式类型）；code 为 1～8 位大写字母或数字。"""
+
+    kind: str | None = None
+    code: str | None = None
+
+
+class RnOptionStateIn(In):
+    """启用 / 停用一个下拉选项。"""
+
+    kind: str | None = None
+    code: str | None = None
+    enabled: bool = True

@@ -371,6 +371,13 @@ class ErrorCode(Enum):
         409,
         "按客户连续编号时只能作废客户的最新一批托号（{pi} 第 {batch} 批），以保证托号连续",
     )
+    # 登记管理 · 报告命名排号（2026-12-18）
+    REPORT_RN_FACTORY = (400, "组织「{factory}」不存在或不在您的授权组织内，请从下拉中选择")
+    REPORT_RN_OPTION = (400, "下拉选项「{value}」不存在或已停用，请从下拉中选择")
+    REPORT_RN_NAME_DUP = (409, "报告名称 {name} 已存在，请刷新后重试")
+    REPORT_RN_NOT_FOUND = (404, "这条报告名称不存在或已作废，请刷新")
+    REPORT_RN_OPTION_CODE = (400, "工厂位置、模式类型须为 1～{max} 位大写字母或数字")
+    REPORT_RN_OPTION_EXISTS = (409, "选项「{value}」已存在（停用的可重新启用）")
 
     @property
     def status(self) -> int:

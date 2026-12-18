@@ -429,6 +429,8 @@ RELEASED_MIGRATIONS = {
     # 前缀历史水位 + 前缀历史用量（2026-12-14）：正式库只从测试库带规则、不带号时防重，规则库显示测试库的用量
     # （运维手册 4.4）
     "V2__prefix_floor.sql": 1492095834,
+    # 登记管理 · 报告命名排号（2026-12-18）：只新建三张 rpt_rn_ 表并写入默认下拉选项，在用的测试库启动时自动执行
+    "V3__report_name.sql": 5155948,
 }
 
 
@@ -496,9 +498,9 @@ def test_migration_flyway_checksum():
     ):
         assert f"CREATE TABLE {table}" in text, table
     # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：
-    # V1 的 55 张 + V2 的 2 张
+    # V1 的 55 张 + V2 的 2 张 + V3 的 3 张（报告命名排号，2026-12-18）
     tables = schema_tables()
-    assert len(tables) == len(set(tables)) == 57, tables
+    assert len(tables) == len(set(tables)) == 60, tables
     for table in tables:
         assert create_statement(table).startswith(f"CREATE TABLE {table} "), table
     assert "ADDED_TABLES" not in ours["V1__init.sql"].text() and "补建" not in ours["V1__init.sql"].text()

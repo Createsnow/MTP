@@ -10,7 +10,7 @@ const BEFORE = [
   ["nav.groupSn", ["/generate", "/sn-import", "/allocate", "/transfer", "/query", "/rules"]],
   // 2026-12-08 新增报表管理（模块 report），放在 SN 管理之后；已有菜单组与页面顺序不变
   // 2026-12-09 改为登记管理：SN号登记（原登记表）、0832箱号、托号登记（后两项建设中）；SN 报表移除
-  ["nav.groupReport", ["/report/register", "/report/box0832", "/report/pallet"]],
+  ["nav.groupReport", ["/report/register", "/report/box0832", "/report/pallet", "/report/report-name"]],
   ["nav.groupBox", ["/box/generate", "/box/transfer", "/box/query", "/box/rules"]],
   ["nav.groupPallet", ["/pallet/generate", "/pallet/transfer", "/pallet/query"]],
   ["nav.groupLog", ["/audit"]],

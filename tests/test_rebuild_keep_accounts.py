@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(not mysql_available(), reason="MySQL 不可用")
 NOW = "2026-11-01 00:00:00"
 
 #: 登记管理的表：SN号登记 5 张 + 0832箱号登记 2 张（2026-12-15）+ 0832托号登记 2 张（2026-12-17，复制 0832箱号登记，
-#: 都在 V1），重建时都搬数据
+#: 都在 V1）+ 报告命名排号 3 张（2026-12-18，V3），重建时都搬数据
 RPT = [
     "rpt_box_batch",
     "rpt_box_pi",
@@ -27,6 +27,10 @@ RPT = [
     "rpt_register_col",
     "rpt_register_commit",
     "rpt_register_release",
+    # 报告命名排号（2026-12-18，V3）
+    "rpt_rn_option",
+    "rpt_rn_report",
+    "rpt_rn_seq",
 ]
 
 
@@ -41,8 +45,13 @@ def _history(c) -> None:
 
 
 def _rows(c, table: str) -> list[tuple]:
-    # 按主键排（rpt_box_pi、rpt_plt_pi 的主键是 pi_no，其他登记表是 id）
-    key = "pi_no" if table in ("rpt_box_pi", "rpt_plt_pi") else "id"
+    # 按主键排（rpt_box_pi、rpt_plt_pi 的主键是 pi_no；报告命名排号的选项、计数器是联合主键；其他登记表是 id）
+    key = {
+        "rpt_box_pi": "pi_no",
+        "rpt_plt_pi": "pi_no",
+        "rpt_rn_option": "kind, code",
+        "rpt_rn_seq": "location, year_no, week_no",
+    }.get(table, "id")
     c.execute(f"SELECT * FROM `{table}` ORDER BY {key}")
     return [tuple(r.values()) for r in c.fetchall()]
 
@@ -294,7 +303,8 @@ def report_cur():
         c.execute(f"USE {REBUILD_DB}")
         for m in migrations():
             for s in m.statements():
-                if not s.startswith("CREATE TABLE rpt_"):
+                # 登记表都不建（V3 报告命名排号的默认下拉选项 INSERT INTO rpt_rn_option 也跳过）
+                if not s.startswith(("CREATE TABLE rpt_", "INSERT INTO rpt_")):
                     c.execute(s)
         c.execute(OLD_REGISTER)
         c.execute("CREATE TABLE rpt_old (id INT PRIMARY KEY) ENGINE=InnoDB")

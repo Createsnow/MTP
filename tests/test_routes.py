@@ -123,6 +123,19 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/pallet/{pi_no}/delete", "plt_pi_delete"),
         )
     ),
+    # 登记管理 · 报告命名排号（2026-12-18）：只在 /api/report/report-name 下，不碰已有接口与 MES 接口
+    *(
+        (p, f"app.modules.report.routes.report_name.{fn}")
+        for p, fn in (
+            ("/api/report/report-name/options", "rn_options"),
+            ("/api/report/report-name/options", "rn_option_add"),
+            ("/api/report/report-name/options/state", "rn_option_state"),
+            ("/api/report/report-name", "rn_list"),
+            ("/api/report/report-name/export", "rn_export"),
+            ("/api/report/report-name", "rn_create"),
+            ("/api/report/report-name/{rid}/void", "rn_void"),
+        )
+    ),
     # 首页 SN 生成排行榜（2026-12-09，只读，非 MES 接口）
     ("/api/dashboard/rank", "app.modules.dashboard.routes.dashboard.dashboard_rank"),
     # 首页管理看板（2026-12-10，只读，非 MES 接口）：生成趋势、各组织状况、排行导出

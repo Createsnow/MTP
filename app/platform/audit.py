@@ -108,6 +108,10 @@ REPORT_PLT_PI_CLOSE = "REPORT_PLT_PI_CLOSE"
 REPORT_PLT_PI_REOPEN = "REPORT_PLT_PI_REOPEN"
 REPORT_PLT_GENERATE = "REPORT_PLT_GENERATE"
 REPORT_PLT_VOID = "REPORT_PLT_VOID"
+# 登记管理 · 报告命名排号（2026-12-18）
+REPORT_RN_CREATE = "REPORT_RN_CREATE"
+REPORT_RN_VOID = "REPORT_RN_VOID"
+REPORT_RN_OPTION = "REPORT_RN_OPTION"
 OTHER = "OTHER"
 
 
@@ -318,6 +322,9 @@ _PATH_ACTIONS = (
     (r"/api/report/pallet/[^/]+/reopen", REPORT_PLT_PI_REOPEN),
     (r"/api/report/pallet/[^/]+/delete", REPORT_PLT_PI_DELETE),
     (r"/api/report/pallet", REPORT_PLT_PI_CREATE),
+    (r"/api/report/report-name/\d+/void", REPORT_RN_VOID),
+    (r"/api/report/report-name/options(/.*)?", REPORT_RN_OPTION),
+    (r"/api/report/report-name", REPORT_RN_CREATE),
     (r"/api/mes/v1/batches/next", SN_PULL),
     (r"/api/mes/v1/receipts", SN_RECEIPT),
     (r"/api/mes/v1/.*", SN_READ),
