@@ -259,7 +259,9 @@
   "REPORT_RN_FACTORY": "Organization “{factory}” does not exist or is not one of your authorized organizations; pick one from the list",
   "REPORT_RN_OPTION": "List option “{value}” does not exist or is disabled; pick one from the list",
   "REPORT_RN_NAME_DUP": "Report name {name} already exists; refresh and try again",
-  "REPORT_RN_NOT_FOUND": "This report name does not exist or has been voided; please refresh",
+  "REPORT_RN_NOT_FOUND": "The selected report names do not exist or have been deleted; please refresh",
   "REPORT_RN_OPTION_CODE": "Locations and modes must be 1–{max} uppercase letters or digits",
-  "REPORT_RN_OPTION_EXISTS": "Option “{value}” already exists (a disabled one can be enabled again)"
+  "REPORT_RN_OPTION_EXISTS": "Option “{value}” already exists (a disabled one can be enabled again)",
+  "REPORT_RN_QTY": "Quantity must be a whole number from 1 to {max}",
+  "REPORT_RN_DELETE_COUNT": "Select the records to delete (at most {max} at a time)"
 }

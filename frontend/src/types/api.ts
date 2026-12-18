@@ -569,13 +569,9 @@ export interface RnItem {
   /** 2 位年 */
   year: number;
   year_full: number;
-  status: "valid" | "voided";
   created_by: string;
   created_name: string;
   created_at: string;
-  voided_by: string | null;
-  voided_name: string | null;
-  voided_at: string | null;
 }
 export interface RnPage {
   items: RnItem[];

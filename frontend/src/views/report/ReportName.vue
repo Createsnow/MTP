@@ -5,7 +5,7 @@
       <el-button :loading="exporting" :disabled="!state.total" @click="exportXlsx"><el-icon><Download /></el-icon><span>{{ t("common.export") }}</span></el-button>
     </PageHead>
 
-    <!-- 第一行：新增（选组织、工厂位置、模式类型，其余自动），右侧预览将生成的名称 -->
+    <!-- 第一行：生成（选组织、工厂位置、模式类型、数量，其余自动），右侧预览将生成的名称 -->
     <div class="surface entry">
       <template v-if="opts.factories.length">
         <label class="fld">
@@ -31,6 +31,10 @@
             <el-option v-for="o in enabledModes" :key="o.code" :value="o.code" :label="o.code" />
           </el-select>
         </label>
+        <label class="fld pick">
+          <el-tooltip :content="t('rn.qtyTip', { max: QTY_MAX })" placement="top"><span>{{ t("rn.qty") }}</span></el-tooltip>
+          <el-input-number v-model="form.qty" :min="1" :max="QTY_MAX" :step="1" step-strictly controls-position="right" class="w-qty" />
+        </label>
         <label v-if="curFactory" class="fld">
           <span>{{ t("rn.week") }} / {{ t("rn.year") }}</span>
           <el-tooltip :content="t('rn.auto')" placement="top">
@@ -41,24 +45,31 @@
           <template v-if="previewName">
             <el-tooltip :content="t('rn.nextTip')" placement="top"><span class="muted">{{ t("rn.next") }}</span></el-tooltip>
             <b class="mono">{{ previewName }}</b>
+            <template v-if="qty > 1">
+              <el-tooltip :content="previewLast" placement="top"><b class="mono">～ {{ nextSerial + qty - 1 }}</b></el-tooltip>
+            </template>
           </template>
           <span v-else>{{ t("rn.pickAll") }}</span>
         </div>
         <el-button type="primary" class="gen-btn" :loading="busy === 'gen'" :disabled="!previewName" @click="generate">
-          <el-icon><Plus /></el-icon><span>{{ t("rn.add") }}</span>
+          <el-icon><Plus /></el-icon><span>{{ qty > 1 ? t("rn.addMany", { n: qty }) : t("rn.add") }}</span>
         </el-button>
       </template>
       <span v-else class="muted">{{ t("rn.noFactory") }}</span>
     </div>
 
-    <!-- 刚生成的名称：大字显示、一键复制 -->
-    <div v-if="lastItem" class="surface last">
+    <!-- 刚生成的名称：一个时大字显示；多个时逐个列出，可单个复制或「复制全部」（每行一个） -->
+    <div v-if="lastItems.length" class="surface last">
       <el-icon class="ok"><CircleCheckFilled /></el-icon>
-      <span class="muted">{{ t("rn.last") }}</span>
-      <b class="mono big">{{ lastItem.report_name }}</b>
-      <el-button size="small" @click="copyName(lastItem.report_name)"><el-icon><DocumentCopy /></el-icon><span>{{ t("rn.copy") }}</span></el-button>
-      <span class="grow" />
-      <el-button link @click="lastItem = null"><el-icon><Close /></el-icon></el-button>
+      <span class="muted">{{ t("rn.last") }}<template v-if="lastItems.length > 1"> · {{ t("rn.count", { n: lastItems.length }) }}</template></span>
+      <b v-if="lastItems.length === 1" class="mono big">{{ lastItems[0].report_name }}</b>
+      <div v-else class="last-list">
+        <span v-for="x in lastItems" :key="x.id" class="chip mono click" :title="t('rn.copy')" @click="copyName(x.report_name)">{{ x.report_name }}</span>
+      </div>
+      <el-button v-if="lastItems.length === 1" size="small" @click="copyName(lastItems[0].report_name)"><el-icon><DocumentCopy /></el-icon><span>{{ t("rn.copy") }}</span></el-button>
+      <el-button v-else size="small" type="success" plain @click="copyAll"><el-icon><DocumentCopy /></el-icon><span>{{ t("rn.copyAll") }}</span></el-button>
+      <span v-if="lastItems.length === 1" class="grow" />
+      <el-button link @click="lastItems = []"><el-icon><Close /></el-icon></el-button>
     </div>
 
     <!-- 主体：查询条件 + 列表 -->
@@ -81,13 +92,17 @@
         </el-select>
         <el-input-number v-model="f.week" :min="1" :max="53" :placeholder="t('rn.weekPh')" controls-position="right" class="w-week" @change="load(1)" />
         <el-input v-model="f.keyword" :placeholder="t('rn.keyword')" clearable prefix-icon="Search" class="w-kw" @keyup.enter="load(1)" @clear="load(1)" />
-        <el-checkbox v-model="f.with_voided" @change="load(1)">{{ t("rn.withVoided") }}</el-checkbox>
         <el-button type="primary" @click="load(1)">{{ t("common.search") }}</el-button>
         <el-button @click="reset">{{ t("common.reset") }}</el-button>
+        <span class="grow" />
+        <el-button type="danger" plain :disabled="!selected.length" :loading="busy === 'del'" @click="removeRows(selected)">
+          <el-icon><Delete /></el-icon><span>{{ t("rn.batchDelete", { n: selected.length }) }}</span>
+        </el-button>
       </div>
       <div v-loading="loading" class="fill-body">
-        <el-table :data="state.items" size="small" height="100%" border :row-class-name="rowClass"
-          :empty-text="filtered ? t('rn.emptyFilter') : t('rn.empty')">
+        <el-table ref="tableRef" :data="state.items" size="small" height="100%" border row-key="id"
+          :empty-text="filtered ? t('rn.emptyFilter') : t('rn.empty')" @selection-change="(rows: RnItem[]) => (selected = rows)">
+          <el-table-column type="selection" width="40" align="center" />
           <el-table-column :label="t('rn.seq')" width="56" align="center">
             <template #default="{ $index }"><span class="num muted">{{ (state.page - 1) * state.pageSize + $index + 1 }}</span></template>
           </el-table-column>
@@ -96,11 +111,8 @@
           </el-table-column>
           <el-table-column :label="t('rn.name')" min-width="190">
             <template #default="{ row }">
-              <span class="chip mono" :class="{ gone: row.status !== 'valid' }">{{ row.report_name }}</span>
-              <el-tooltip v-if="row.status !== 'valid'" :content="t('rn.voidedInfo', { who: who(row.voided_name, row.voided_by), time: fmt(row.voided_at) })" placement="top">
-                <el-tag size="small" type="info" class="void-tag">{{ t("rn.voidedTag") }}</el-tag>
-              </el-tooltip>
-              <el-button v-else link size="small" class="copy-btn" @click="copyName(row.report_name)"><el-icon><DocumentCopy /></el-icon></el-button>
+              <span class="chip mono">{{ row.report_name }}</span>
+              <el-button link size="small" class="copy-btn" @click="copyName(row.report_name)"><el-icon><DocumentCopy /></el-icon></el-button>
             </template>
           </el-table-column>
           <el-table-column :label="t('rn.creator')" min-width="120" show-overflow-tooltip>
@@ -121,7 +133,7 @@
           </el-table-column>
           <el-table-column :label="t('common.actions')" width="64" align="center" fixed="right">
             <template #default="{ row }">
-              <el-button v-if="row.status === 'valid'" link type="danger" size="small" :loading="busy === `void${row.id}`" @click="voidRow(row)">{{ t("rn.void") }}</el-button>
+              <el-button link type="danger" size="small" :disabled="!!busy" @click="removeRows([row])">{{ t("rn.delete") }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -159,16 +171,18 @@
 /**
  * 登记管理 · 报告命名排号（2026-12-18，按需求表「数据报告命名排号」）：
  * - 名称 = 工厂位置-产品文件类型-模式类型-周-年-周流水号（如 AD-ENT-SM-51-26-1）；
- * - 新增行：组织（只绑一个时自动带出）、工厂位置、模式类型从下拉选；产品文件类型固定；周、年按组织时区的当天自动取；
- *   周流水号由后端在行锁内自增（按工厂位置 + 周，每周从 1 起），页面只预览；生成后自动复制到剪贴板；
- * - 每次「生成名称」带幂等键：网络重试、连点不会多排一个号（成功后才换新键）；
- * - 列表按组织、工厂位置、产品文件类型、模式类型、年、周筛选（需求表黄色列），可导出；作废只标记，名称不回收；
+ * - 生成行：组织（只绑一个时自动带出）、工厂位置、模式类型从下拉选，数量 1～50（一次连续排多个）；产品文件类型固定；
+ *   周、年按组织时区的当天自动取；周流水号由后端在行锁内自增（按工厂位置 + 周，每周从 1 起），页面只预览；
+ *   生成后自动复制到剪贴板（多个时每行一个）；
+ * - 每次「生成名称」带幂等键：网络重试、连点不会多排号（成功后才换新键）；
+ * - 列表按组织、工厂位置、产品文件类型、模式类型、年、周筛选（需求表黄色列），可导出；
+ *   可勾选批量删除（或单行删除）：删除后列表、查询、导出都不再显示，名称与流水号不回收；
  * - 下拉选项（工厂位置、模式类型）所有账户都可在「选项设置」里维护（只增不删，可停用）。
  * 所有页面账户都可用，与号池、MES 接口无关。
  */
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessage, ElMessageBox, type TableInstance } from "element-plus";
 import { api, urls } from "@/api";
 import type { RnItem, RnOption, RnOptions } from "@/types/api";
 import { useTime } from "@/composables/useTime";
@@ -196,7 +210,10 @@ const busy = ref("");
 const yy = (y: number) => String(y % 100).padStart(2, "0");
 const who = (name: string | null, no: string | null) => (name && name !== no ? `${name}（${no}）` : no || name || "—");
 
-// ---------------------------------------------------------------- 新增
+// ---------------------------------------------------------------- 生成
+
+/** 一次最多生成几个（与后端 QTY_MAX 一致） */
+const QTY_MAX = 50;
 
 function newKey(): string {
   const c = globalThis.crypto as Crypto | undefined;
@@ -216,19 +233,27 @@ const form = reactive({
   factory_code: saved.factory_code || "",
   location: saved.location || "",
   mode_type: saved.mode_type || "",
+  qty: 1 as number | undefined,
   idem_key: newKey(),
 });
+const qty = computed(() => Math.min(QTY_MAX, Math.max(1, Math.floor(form.qty || 1))));
 const enabledLocations = computed(() => opts.value.locations.filter((o) => o.enabled));
 const enabledModes = computed(() => opts.value.modes.filter((o) => o.enabled));
 const curFactory = computed(() => opts.value.factories.find((f) => f.code === form.factory_code));
-/** 预览下一个名称（不占号）：本周这个位置已排到的流水号 + 1 */
-const previewName = computed(() => {
+/** 预览将生成的名称（不占号）：本周这个位置已排到的流水号 + 1 起，共 qty 个 */
+const previewPrefix = computed(() => {
   const fac = curFactory.value;
   if (!fac || !form.location || !form.mode_type) return "";
-  const s = opts.value.seq.find((x) => x.location === form.location && x.year === fac.year && x.week === fac.week);
-  return `${form.location}-${opts.value.file_type}-${form.mode_type}-${fac.week}-${yy(fac.year)}-${(s?.last_no || 0) + 1}`;
+  return `${form.location}-${opts.value.file_type}-${form.mode_type}-${fac.week}-${yy(fac.year)}-`;
 });
-const lastItem = ref<RnItem | null>(null);
+const nextSerial = computed(() => {
+  const fac = curFactory.value;
+  const s = fac && opts.value.seq.find((x) => x.location === form.location && x.year === fac.year && x.week === fac.week);
+  return (s?.last_no || 0) + 1;
+});
+const previewName = computed(() => (previewPrefix.value ? previewPrefix.value + nextSerial.value : ""));
+const previewLast = computed(() => (previewPrefix.value ? previewPrefix.value + (nextSerial.value + qty.value - 1) : ""));
+const lastItems = ref<RnItem[]>([]);
 
 /** 选项载入后：所选不在（已停用、还没选）时取第一个 */
 function fixPick() {
@@ -247,16 +272,19 @@ async function generate() {
       factory_code: form.factory_code,
       location: form.location,
       mode_type: form.mode_type,
+      qty: qty.value,
       idem_key: form.idem_key,
     });
-    // 成功后才换新的幂等键：请求失败（含超时）时再点一次用的还是同一个键，后端返回原记录，不会多排一个号
+    // 成功后才换新的幂等键：请求失败（含超时）时再点一次用的还是同一个键，后端返回原来那一批，不会多排号
     form.idem_key = newKey();
     localStorage.setItem(LAST_KEY, JSON.stringify({ factory_code: form.factory_code, location: form.location, mode_type: form.mode_type }));
-    const name = r.item.report_name;
-    lastItem.value = r.item;
+    lastItems.value = r.items;
+    const names = r.items.map((x) => x.report_name);
+    const name = names.length > 1 ? `${names[0]} ～ ${names[names.length - 1]}` : names[0];
+    const copied = await copyText(names.join("\n"));
     if (r.duplicate) ElMessage.info(t("rn.duplicate", { name }));
-    else if (await copyText(name)) ElMessage.success(t("rn.generated", { name }));
-    else ElMessage.success(t("rn.generatedNoCopy", { name }));
+    else if (names.length > 1) ElMessage.success(t(copied ? "rn.generatedMany" : "rn.generatedManyNoCopy", { n: names.length }));
+    else ElMessage.success(t(copied ? "rn.generated" : "rn.generatedNoCopy", { name }));
     await reload();
   } finally {
     busy.value = "";
@@ -265,6 +293,11 @@ async function generate() {
 
 async function copyName(name: string) {
   if (await copyText(name)) ElMessage.success(t("rn.copied", { text: name }));
+  else ElMessage.error(t("common.copyFailed"));
+}
+async function copyAll() {
+  const names = lastItems.value.map((x) => x.report_name);
+  if (await copyText(names.join("\n"))) ElMessage.success(t("rn.copiedAll", { n: names.length }));
   else ElMessage.error(t("common.copyFailed"));
 }
 
@@ -278,7 +311,6 @@ const blankFilter = () => ({
   year: undefined as number | undefined,
   week: undefined as number | undefined,
   keyword: "",
-  with_voided: false,
 });
 const f = reactive(blankFilter());
 const state = reactive({ items: [] as RnItem[], total: 0, page: 1, pageSize: 20 });
@@ -296,7 +328,8 @@ const yearOptions = computed(() => {
   for (const x of opts.value.factories) s.add(x.year);
   return [...s].sort((a, b) => b - a);
 });
-const rowClass = ({ row }: { row: RnItem }) => (row.status === "valid" ? "" : "voided-row");
+const tableRef = ref<TableInstance>();
+const selected = ref<RnItem[]>([]);
 const params = () => ({
   factory_code: f.factory_code,
   location: f.location,
@@ -305,7 +338,6 @@ const params = () => ({
   year: f.year,
   week: f.week ?? undefined,
   keyword: f.keyword.trim(),
-  with_voided: f.with_voided ? "true" : undefined,
 });
 
 async function load(page = state.page) {
@@ -334,21 +366,26 @@ async function reload() {
   await Promise.all([loadOptions(), load()]);
 }
 
-async function voidRow(row: RnItem) {
+/** 删除（单行或勾选的多行）：打删除标记，列表、查询、导出不再显示；名称与流水号不回收 */
+async function removeRows(rows: RnItem[]) {
+  if (!rows.length || busy.value) return;
+  const msg = rows.length === 1 ? t("rn.deleteConfirm", { name: rows[0].report_name }) : t("rn.deleteConfirmMany", { n: rows.length });
   try {
-    await ElMessageBox.confirm(t("rn.voidConfirm", { name: row.report_name }), t("rn.voidTitle"), {
+    await ElMessageBox.confirm(msg, t("rn.deleteTitle"), {
       type: "warning",
-      confirmButtonText: t("rn.void"),
+      confirmButtonText: t("rn.delete"),
       confirmButtonClass: "el-button--danger",
     });
   } catch {
     return;
   }
-  busy.value = `void${row.id}`;
+  busy.value = "del";
   try {
-    await api.rnVoid(row.id);
-    ElMessage.warning(t("rn.voided", { name: row.report_name }));
-    if (lastItem.value?.id === row.id) lastItem.value = null;
+    const r = await api.rnDelete(rows.map((x) => x.id));
+    ElMessage.success(r.skipped ? t("rn.deletedSkipped", { n: r.deleted, skipped: r.skipped }) : t("rn.deleted", { n: r.deleted }));
+    const gone = new Set(rows.map((x) => x.id));
+    lastItems.value = lastItems.value.filter((x) => !gone.has(x.id));
+    tableRef.value?.clearSelection();
     await reload();
   } finally {
     busy.value = "";
@@ -425,11 +462,12 @@ usePageRefresh(reload);
 .fixed-val { color: var(--el-text-color-primary); padding: 4px 10px; border-radius: 6px; background: var(--el-fill-color-light); font-weight: 600; }
 .w-org { width: 200px; }
 .w-opt { width: 96px; }
+.w-qty { width: 84px; }
 .preview {
-  flex: 1; min-width: 220px; display: flex; align-items: baseline; gap: 10px; padding: 6px 12px; border-radius: 8px;
+  flex: 1; min-width: 220px; display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 8px;
   background: var(--el-color-primary-light-9); white-space: nowrap; overflow: hidden;
 }
-.preview b { font-size: 18px; color: var(--el-color-primary); }
+.preview b { font-size: 16px; color: var(--el-color-primary); }
 .preview.empty { background: var(--el-fill-color-light); color: var(--el-text-color-secondary); }
 .gen-btn { min-width: 120px; }
 
@@ -437,6 +475,9 @@ usePageRefresh(reload);
 .last { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-color: var(--el-color-success-light-5); background: var(--el-color-success-light-9); }
 .last .ok { color: var(--el-color-success); font-size: 20px; }
 .last .big { font-size: 22px; letter-spacing: 0.5px; }
+.last-list { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; max-height: 96px; overflow: auto; }
+.last-list .chip { background: #fff; border: 1px solid var(--el-color-success-light-5); }
+.click { cursor: pointer; }
 
 /* 列表 */
 .w-f-org { width: 160px !important; }
@@ -444,10 +485,7 @@ usePageRefresh(reload);
 .w-week { width: 100px; }
 .w-kw { width: 170px !important; }
 .chip { display: inline-block; padding: 1px 8px; border-radius: 6px; background: var(--el-fill-color); }
-.chip.gone { text-decoration: line-through; color: var(--el-text-color-secondary); }
-.void-tag { margin-left: 6px; }
 .copy-btn { margin-left: 4px; }
-:deep(.voided-row) { color: var(--el-text-color-placeholder); }
 :deep(.nowrap .cell) { white-space: nowrap; }
 
 /* 选项设置 */

@@ -1,5 +1,5 @@
 """登记管理 · 报告命名排号（2026-12-18）：给电子档测试报告排名称（位置-文件类型-模式-周-年-周流水号）。
-所有页面账户都可查看、新增（组织限授权组织）、维护下拉选项。每步留操作痕迹。
+所有页面账户都可查看、生成（可批量；组织限授权组织）、删除（可批量）、维护下拉选项。每步留操作痕迹。
 只在 /api/report/report-name 下，与号池、MES 接口无关。"""
 
 from __future__ import annotations
@@ -9,9 +9,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 
 from app.api.deps import UserDep, download
-from app.modules.report.schemas import RnCreateIn, RnOptionIn, RnOptionStateIn
+from app.modules.report.schemas import RnCreateIn, RnDeleteIn, RnOptionIn, RnOptionStateIn
 from app.modules.report.services import register, report_name
-from app.schemas.common import Flag, OptInt
+from app.schemas.common import OptInt
 
 router = APIRouter(prefix="/report/report-name", tags=["report"])
 
@@ -24,15 +24,13 @@ def _filter(
     year: OptInt = None,
     week: OptInt = None,
     keyword: str | None = None,
-    with_voided: Flag = None,
 ) -> report_name.Filter:
-    return report_name.Filter(factory_code, location, file_type, mode_type, year, week, keyword, bool(with_voided))
+    return report_name.Filter(factory_code, location, file_type, mode_type, year, week, keyword)
 
 
 FilterDep = Annotated[report_name.Filter, Depends(_filter)]
 _FILTER_DOC = (
-    "按组织、工厂位置、产品文件类型、模式类型、年（2 位或 4 位）、周筛选；keyword 搜名称、创建人；"
-    "with_voided=true 含已作废"
+    "按组织、工厂位置、产品文件类型、模式类型、年（2 位或 4 位）、周筛选；keyword 搜名称、创建人；已删除的不在内"
 )
 
 
@@ -67,13 +65,16 @@ def rn_export(cu: UserDep, f: FilterDep):
 
 @router.post(
     "",
-    summary="新增报告名称：周、年取组织时区的当天，周流水号按「工厂位置 + 年 + 周」在行锁内自增；带幂等键，"
-    "重复提交返回原记录",
+    summary="生成报告名称（qty 个，1～50，连续流水号）：周、年取组织时区的当天，周流水号按「工厂位置 + 年 + 周」"
+    "在行锁内自增；带幂等键，重复提交返回原来那一批",
 )
 def rn_create(body: RnCreateIn, cu: UserDep) -> dict:
     return report_name.create(cu, body.model_dump())
 
 
-@router.post("/{rid}/void", summary="作废：只标记，名称与流水号不回收、不再使用")
-def rn_void(rid: int, cu: UserDep) -> dict:
-    return report_name.void(cu, rid)
+@router.post(
+    "/batch-delete",
+    summary="删除（可批量，一次最多 500 条）：打删除标记，页面、查询、导出不再显示；名称与流水号不回收",
+)
+def rn_delete(body: RnDeleteIn, cu: UserDep) -> dict:
+    return report_name.delete(cu, body.ids)

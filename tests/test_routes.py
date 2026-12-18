@@ -133,7 +133,7 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/report-name", "rn_list"),
             ("/api/report/report-name/export", "rn_export"),
             ("/api/report/report-name", "rn_create"),
-            ("/api/report/report-name/{rid}/void", "rn_void"),
+            ("/api/report/report-name/batch-delete", "rn_delete"),
         )
     ),
     # 首页 SN 生成排行榜（2026-12-09，只读，非 MES 接口）

@@ -276,7 +276,9 @@ E = {
 "REPORT_RN_FACTORY": ("Organization “{factory}” does not exist or is not one of your authorized organizations; pick one from the list", "Tổ chức “{factory}” không tồn tại hoặc không thuộc tổ chức được cấp quyền; hãy chọn trong danh sách"),
 "REPORT_RN_OPTION": ("List option “{value}” does not exist or is disabled; pick one from the list", "Tùy chọn “{value}” không tồn tại hoặc đã ngừng dùng; hãy chọn trong danh sách"),
 "REPORT_RN_NAME_DUP": ("Report name {name} already exists; refresh and try again", "Tên báo cáo {name} đã tồn tại; hãy làm mới rồi thử lại"),
-"REPORT_RN_NOT_FOUND": ("This report name does not exist or has been voided; please refresh", "Tên báo cáo này không tồn tại hoặc đã hủy; hãy làm mới"),
+"REPORT_RN_NOT_FOUND": ("The selected report names do not exist or have been deleted; please refresh", "Tên báo cáo đã chọn không tồn tại hoặc đã bị xóa; hãy làm mới"),
 "REPORT_RN_OPTION_CODE": ("Locations and modes must be 1–{max} uppercase letters or digits", "Vị trí và chế độ phải gồm 1–{max} chữ in hoa hoặc chữ số"),
 "REPORT_RN_OPTION_EXISTS": ("Option “{value}” already exists (a disabled one can be enabled again)", "Tùy chọn “{value}” đã tồn tại (mục đã ngừng có thể bật lại)"),
+"REPORT_RN_QTY": ("Quantity must be a whole number from 1 to {max}", "Số lượng phải là số nguyên từ 1 đến {max}"),
+"REPORT_RN_DELETE_COUNT": ("Select the records to delete (at most {max} at a time)", "Hãy chọn bản ghi cần xóa (mỗi lần tối đa {max})"),
 }

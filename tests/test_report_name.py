@@ -4,7 +4,8 @@
 - 周流水号按「工厂位置 + 年 + 周」各自从 1 起自增，每周从 1 开始（与模式类型、组织无关）；名称不可重复；
 - 周、年取组织时区的当天（ISO 周）；创建人取登录账户（需求表的「填写人-厂区」列不要）；
 - 组织限登录账户的授权组织；工厂位置、模式类型须是启用的下拉选项（所有页面账户都可维护，只增不删）；
-- 幂等键：重复提交返回原记录；作废只标记，名称与流水号不回收；并发排号不撞号、不跳号；每步留操作痕迹。
+- 批量生成（1～50 个，连续流水号）；幂等键：重复提交返回原来那一批；
+- 删除（可批量）：页面、查询、导出不再显示，名称与流水号不回收；并发排号不撞号、不跳号；每步留操作痕迹。
 """
 
 from __future__ import annotations
@@ -38,8 +39,17 @@ def _emp() -> str:
     return "R" + uid("").replace("-", "")[:10]
 
 
-def _add(api, tok, org, loc, mode="SM", key=None):
-    return api.post(BASE, m(factory_code=org, location=loc, mode_type=mode, idem_key=key or uid("k")), tok)
+def _add(api, tok, org, loc, mode="SM", key=None, qty=None):
+    body = m(factory_code=org, location=loc, mode_type=mode, idem_key=key or uid("k"))
+    if qty is not None:
+        body["qty"] = qty
+    return api.post(BASE, body, tok)
+
+
+def _one(res) -> dict:
+    items = ok(res)["items"]
+    assert len(items) == 1
+    return items[0]
 
 
 def test_week_of_iso_and_name():
@@ -67,9 +77,9 @@ def test_rn_serial_per_location_and_week_like_requirement(w, api, sql, monkeypat
     assert opts["file_type"] == "ENT" and "filler" not in opts.body
 
     monkeypatch.setattr(rn.util, "now", lambda: datetime(2026, 12, 16, 2))  # 东八区 12-16，第 51 周
-    names = [ok(_add(api, op, org, loc))["item"]["report_name"] for loc in ("AD", "AD", "81", "82", "81")]
+    names = [_one(_add(api, op, org, loc))["report_name"] for loc in ("AD", "AD", "81", "82", "81")]
     monkeypatch.setattr(rn.util, "now", lambda: datetime(2026, 12, 23, 2))  # 第 52 周：每周从 1 开始
-    names += [ok(_add(api, op, org, loc))["item"]["report_name"] for loc in ("AD", "81")]
+    names += [_one(_add(api, op, org, loc))["report_name"] for loc in ("AD", "81")]
     assert names == [
         "AD-ENT-SM-51-26-1",
         "AD-ENT-SM-51-26-2",
@@ -80,7 +90,7 @@ def test_rn_serial_per_location_and_week_like_requirement(w, api, sql, monkeypat
         "81-ENT-SM-52-26-1",
     ]
     # 模式类型不分开计数：同一位置同一周接着排
-    assert ok(_add(api, op, org, "AD", "MM"))["item"]["report_name"] == "AD-ENT-MM-52-26-2"
+    assert _one(_add(api, op, org, "AD", "MM"))["report_name"] == "AD-ENT-MM-52-26-2"
 
     row = sql.one("SELECT * FROM rpt_rn_report WHERE report_name = 'AD-ENT-SM-51-26-1'")
     assert "filler" not in row and row["created_by"] == emp and row["factory_code"] == org
@@ -101,32 +111,64 @@ def test_rn_serial_per_location_and_week_like_requirement(w, api, sql, monkeypat
     assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_RN_CREATE' AND result = 'OK'") == 8
 
 
-def test_rn_idempotent_void_not_reused_and_export(w, api, sql):
+def test_rn_batch_generate_idempotent(w, api, sql):
+    """批量生成：一次 n 个，同一位置同一周连续排号；重复提交返回原来那一批，不再排号；数量须为 1～50。"""
     org = w.org(uid("O")[:10])
     op = w.user(_emp(), "operator", org)
+    _one(_add(api, op, org, "AD"))
     key = uid("k")
-    first = ok(_add(api, op, org, "82", key=key))
-    again = ok(_add(api, op, org, "82", key=key))
-    assert first["duplicate"] is False and again["duplicate"] is True
-    assert again["item"]["id"] == first["item"]["id"]
-    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report") == 1
+    first = ok(_add(api, op, org, "AD", key=key, qty=5))
+    assert first["duplicate"] is False
+    assert [x["serial_no"] for x in first["items"]] == [2, 3, 4, 5, 6]
+    assert all(x["report_name"].endswith(f"-{x['serial_no']}") for x in first["items"])
+    again = ok(_add(api, op, org, "AD", key=key, qty=5))
+    assert again["duplicate"] is True and [x["id"] for x in again["items"]] == [x["id"] for x in first["items"]]
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report") == 6
+    # 别的位置不受影响；下一批接着排
+    assert [x["serial_no"] for x in ok(_add(api, op, org, "81", qty=2))["items"]] == [1, 2]
+    assert _one(_add(api, op, org, "AD"))["serial_no"] == 7
+    # 一批只记一条痕迹（名称范围 + 数量）
+    a = sql.one("SELECT * FROM sn_audit WHERE action = 'REPORT_RN_CREATE' AND request_no = %s", key)
+    assert a["qty"] == 5 and a["start_sn"].endswith("-2") and a["end_sn"].endswith("-6") and a["batch_no"] == "2-6"
+    for bad in (0, 51, -1, "x", 2.5):
+        assert _add(api, op, org, "AD", qty=bad).code in ("REPORT_RN_QTY", "VALIDATION"), bad
+    assert _add(api, op, org, "AD", qty=51).code == "REPORT_RN_QTY"
+    assert _add(api, op, org, "AD", key="k" * 57).code == "VALIDATION"
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report") == 9
+    # 最多 50 个
+    assert len(ok(_add(api, op, org, "82", qty=50))["items"]) == 50
 
-    # 作废：只标记，名称与流水号不回收，下一个照常接着排
-    voided = ok(api.post(f"{BASE}/{first['item']['id']}/void", {}, op))
-    assert voided["status"] == "voided"
-    assert api.post(f"{BASE}/{first['item']['id']}/void", {}, op).code == "REPORT_RN_NOT_FOUND"
-    nxt = ok(_add(api, op, org, "82"))["item"]
-    assert nxt["serial_no"] == 2 and nxt["report_name"].endswith("-2")
-    assert ok(api.get(BASE, op))["total"] == 1
-    assert ok(api.get(BASE + q(with_voided="true"), op))["total"] == 2
-    assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_RN_VOID' AND result = 'OK'") == 1
 
-    res = api.call("GET", BASE + "/export" + q(with_voided="true"), None, op)
+def test_rn_batch_delete_hidden_not_reused_and_export(w, api, sql):
+    """删除（可批量）：页面、查询、导出都不再显示；库里留行打标记；名称与流水号不回收；已删的跳过。"""
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    items = ok(_add(api, op, org, "82", qty=4))["items"]
+    ids = [x["id"] for x in items]
+    got = ok(api.post(f"{BASE}/batch-delete", m(ids=ids[:2]), op))
+    assert got["deleted"] == 2 and got["skipped"] == 0
+    # 再删：已删的跳过，只删还在的
+    got = ok(api.post(f"{BASE}/batch-delete", m(ids=ids[1:3]), op))
+    assert got["deleted"] == 1 and got["skipped"] == 1 and got["names"] == [items[2]["report_name"]]
+    assert api.post(f"{BASE}/batch-delete", m(ids=ids[:3]), op).code == "REPORT_RN_NOT_FOUND"
+    assert api.post(f"{BASE}/batch-delete", m(ids=[]), op).code == "REPORT_RN_DELETE_COUNT"
+    assert api.post(f"{BASE}/batch-delete", m(ids=list(range(1, 502))), op).code == "REPORT_RN_DELETE_COUNT"
+
+    page = ok(api.get(BASE, op))
+    assert page["total"] == 1 and page["items"][0]["id"] == ids[3]
+    # 库里留行、打删除标记（删除人记下）
+    gone = sql.one("SELECT * FROM rpt_rn_report WHERE id = %s", ids[0])
+    assert gone["status"] == 0 and gone["voided_by"] and gone["voided_at"] is not None
+    # 名称与流水号不回收：下一个接着排 5
+    nxt = _one(_add(api, op, org, "82"))
+    assert nxt["serial_no"] == 5
+    assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_RN_DELETE' AND result = 'OK'") == 3
+
+    res = api.call("GET", BASE + "/export", None, op)
     assert res.status == 200
     rows = xlsx_rows(res.raw)
-    assert rows[0][:5] == ["序号", "周流水号", "电子档测试报告名称", "创建人", "创建时间"]
-    assert [r[2] for r in rows[1:]] == [first["item"]["report_name"], nxt["report_name"]]
-    assert [r[-1] for r in rows[1:]] == ["已作废", "有效"]
+    assert rows[0] == list(rn.EXPORT_HEADERS)
+    assert [r[2] for r in rows[1:]] == [items[3]["report_name"], nxt["report_name"]]
 
 
 def test_rn_rejects_other_org_and_bad_options(w, api):
@@ -151,13 +193,13 @@ def test_rn_options_managed_by_any_account(w, api, admin):
     assert api.post(f"{BASE}/options", m(kind="location", code="83"), admin).code == "REPORT_RN_OPTION_EXISTS"
     assert api.post(f"{BASE}/options", m(kind="location", code="8-3"), admin).code == "REPORT_RN_OPTION_CODE"
     assert api.post(f"{BASE}/options", m(kind="other", code="X"), admin).code == "VALIDATION"
-    assert ok(_add(api, op, org, "83"))["item"]["report_name"].startswith("83-ENT-SM-")
+    assert _one(_add(api, op, org, "83"))["report_name"].startswith("83-ENT-SM-")
     # 停用后不能再选，已登记的照常查得到；可重新启用
     ok(api.post(f"{BASE}/options/state", m(kind="location", code="83", enabled=False), admin))
     assert _add(api, op, org, "83").code == "REPORT_RN_OPTION"
     assert ok(api.get(BASE + q(location="83"), op))["total"] == 1
     ok(api.post(f"{BASE}/options/state", m(kind="location", code="83", enabled=True), admin))
-    assert ok(_add(api, op, org, "83"))["item"]["serial_no"] == 2
+    assert _one(_add(api, op, org, "83"))["serial_no"] == 2
 
 
 def test_rn_concurrent_same_location_no_duplicate(app_client, w, api, sql):
@@ -169,7 +211,9 @@ def test_rn_concurrent_same_location_no_duplicate(app_client, w, api, sql):
 
     def run(loc: str, i: int) -> None:
         try:
-            rn.create(cu, m(factory_code=org, location=loc, mode_type="SM", idem_key=f"c-{loc}-{i}"))
+            # AD 一次 1～3 个（批量），81 一次 1 个
+            qty = 1 + i % 3 if loc == "AD" else 1
+            rn.create(cu, m(factory_code=org, location=loc, mode_type="SM", qty=qty, idem_key=f"c-{loc}-{i}"))
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 
@@ -184,5 +228,6 @@ def test_rn_concurrent_same_location_no_duplicate(app_client, w, api, sql):
             r["serial_no"]
             for r in sql.all("SELECT serial_no FROM rpt_rn_report WHERE location = %s ORDER BY serial_no", loc)
         ]
-        assert serials == list(range(1, 11)), (loc, serials)
-    assert sql.count("SELECT COUNT(DISTINCT report_name) FROM rpt_rn_report") == 20
+        want = sum(1 + i % 3 for i in range(10)) if loc == "AD" else 10
+        assert serials == list(range(1, want + 1)), (loc, serials)
+    assert sql.count("SELECT COUNT(DISTINCT report_name) FROM rpt_rn_report") == 19 + 10

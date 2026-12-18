@@ -258,9 +258,10 @@ export const api = {
   rnOptions: () => get<RnOptions>("/report/report-name/options"),
   rnList: (params: Q) => get<RnPage>("/report/report-name", params),
   /** 新增：周、年、流水号由后端计算，创建人取登录账户；idem_key 防重复提交（重复时返回原记录） */
-  rnCreate: (data: { factory_code: string; location: string; mode_type: string; idem_key: string }) =>
-    post<{ item: RnItem; duplicate: boolean }>("/report/report-name", data),
-  rnVoid: (id: number) => post<RnItem>(`/report/report-name/${id}/void`),
+  rnCreate: (data: { factory_code: string; location: string; mode_type: string; qty: number; idem_key: string }) =>
+    post<{ items: RnItem[]; duplicate: boolean }>("/report/report-name", data),
+  rnDelete: (ids: number[]) =>
+    post<{ deleted: number; skipped: number; names: string[] }>("/report/report-name/batch-delete", { ids }),
   rnOptionAdd: (kind: string, code: string) => post("/report/report-name/options", { kind, code }),
   rnOptionState: (kind: string, code: string, enabled: boolean) => post("/report/report-name/options/state", { kind, code, enabled }),
   /** xlsx 直接作请求体（与 SN 导入相同） */

@@ -259,7 +259,9 @@
   "REPORT_RN_FACTORY": "Tổ chức “{factory}” không tồn tại hoặc không thuộc tổ chức được cấp quyền; hãy chọn trong danh sách",
   "REPORT_RN_OPTION": "Tùy chọn “{value}” không tồn tại hoặc đã ngừng dùng; hãy chọn trong danh sách",
   "REPORT_RN_NAME_DUP": "Tên báo cáo {name} đã tồn tại; hãy làm mới rồi thử lại",
-  "REPORT_RN_NOT_FOUND": "Tên báo cáo này không tồn tại hoặc đã hủy; hãy làm mới",
+  "REPORT_RN_NOT_FOUND": "Tên báo cáo đã chọn không tồn tại hoặc đã bị xóa; hãy làm mới",
   "REPORT_RN_OPTION_CODE": "Vị trí và chế độ phải gồm 1–{max} chữ in hoa hoặc chữ số",
-  "REPORT_RN_OPTION_EXISTS": "Tùy chọn “{value}” đã tồn tại (mục đã ngừng có thể bật lại)"
+  "REPORT_RN_OPTION_EXISTS": "Tùy chọn “{value}” đã tồn tại (mục đã ngừng có thể bật lại)",
+  "REPORT_RN_QTY": "Số lượng phải là số nguyên từ 1 đến {max}",
+  "REPORT_RN_DELETE_COUNT": "Hãy chọn bản ghi cần xóa (mỗi lần tối đa {max})"
 }

@@ -4,10 +4,13 @@
   工厂位置（下拉，可自定义：AD / 81 / 82 …）、模式类型（文员下拉：SM / MM …）由页面选；
   产品文件类型固定 ENT；周、年取「组织」时区的当天（ISO 周，年取 ISO 周所属年的后 2 位）；
   周流水号按「工厂位置 + 年 + 周」各自从 1 起、系统自增，每周从 1 开始（与模式类型、组织无关）。
-- 名称不可重复：流水号在计数器行锁内自增（rpt_rn_seq FOR UPDATE，同一位置同一周串行、不同位置 / 不同周互不阻塞），
+- 名称不可重复：流水号在计数器行锁内自增（rpt_rn_seq 行锁，同一位置同一周串行、不同位置 / 不同周互不阻塞），
   唯一键 (report_name)、(location, year_no, week_no, serial_no) 是最后一道闸。
-- 幂等：页面每次提交带 idem_key，重复提交（连点、网络重试）返回原记录，不会多排一个号。
-- 作废：只标记作废（不删行），名称和流水号不回收、不再使用（保证名称不重复，已发出的名称不会被别的报告占用）。
+- 批量生成（2026-12-18）：一次 1～QTY_MAX 个，同一位置同一周连续排号（计数器一次加 n，一个事务）。
+- 幂等：页面每次提交带 idem_key，重复提交（连点、网络重试）返回原来那一批，不会多排号。
+  一批里第 1 条的幂等键就是 idem_key，第 i 条（i ≥ 2）为 idem_key#i（库里每行的幂等键唯一）。
+- 删除（可批量，2026-12-18 由「作废」改为「删除」）：页面、查询、导出都不再显示；库里留行、打删除标记（status = 0，
+  删除人 / 时间记在 voided_by / voided_name / voided_at），名称和流水号不回收、不再使用（名称永不重复）。
 - 组织：登录账户的授权组织（系统管理员为全部已启用组织）；只绑一个组织时页面自动带出。
   创建人 / 创建时间取登录态与服务器时间（需求表的「填写人-厂区」列不要，2026-12-18 确认）。
 - 下拉选项（rpt_rn_option）：所有页面账户都可新增、停用 / 启用（只增不删）；
@@ -36,8 +39,13 @@ KINDS = {LOCATION: "工厂位置", MODE: "模式类型"}
 #: 选项值：大写字母、数字，1～8 位（写进报告名称，不能带「-」）
 CODE_MAX = 8
 CODE_RE = re.compile(rf"^[A-Z0-9]{{1,{CODE_MAX}}}$")
-IDEM_MAX = 64
-VALID, VOIDED = 1, 0
+#: 页面传来的幂等键最长 56 位（批次里后面几条要加「#i」，库里列宽 64）
+IDEM_MAX = 56
+#: 一次最多生成几个名称；一次最多删除几条
+QTY_MAX = 50
+DELETE_MAX = 500
+#: status：1 有效 / 0 已删除（列名沿用 V1 的 voided_*）
+VALID, DELETED = 1, 0
 
 EXPORT_HEADERS = [
     "序号",
@@ -51,7 +59,6 @@ EXPORT_HEADERS = [
     "模式类型",
     "周",
     "年",
-    "状态",
 ]
 
 
@@ -140,8 +147,6 @@ class Filter:
     year: int | None = None
     week: int | None = None
     keyword: str | None = None
-    #: 含已作废（默认只看有效的）
-    with_voided: bool = False
 
 
 def _where(f: Filter) -> tuple[str, list]:
@@ -167,9 +172,9 @@ def _where(f: Filter) -> tuple[str, list]:
     if kw:
         sql += " AND (report_name LIKE %s OR created_name LIKE %s OR created_by LIKE %s)"
         args += [util.like_any(kw)] * 3
-    if not f.with_voided:
-        sql += " AND status = %s"
-        args.append(VALID)
+    # 已删除的不显示、不导出
+    sql += " AND status = %s"
+    args.append(VALID)
     return sql, args
 
 
@@ -186,13 +191,9 @@ def _row_json(r: dict) -> dict:
         "week": r["week_no"],
         "year": r["year_no"] % 100,
         "year_full": r["year_no"],
-        "status": "valid" if r["status"] == VALID else "voided",
         "created_by": r["created_by"],
         "created_name": r["created_name"],
         "created_at": util.fmt(r["created_at"]),
-        "voided_by": r["voided_by"],
-        "voided_name": r["voided_name"],
-        "voided_at": util.fmt(r["voided_at"]),
     }
 
 
@@ -225,46 +226,69 @@ def _enabled_option(kind: str, raw: str | None) -> str:
     return code
 
 
+def _qty(v: object) -> int:
+    t = util.trim(None if v is None else str(v)) or "1"
+    if not re.fullmatch(r"\d{1,3}", t) or not 1 <= int(t) <= QTY_MAX:
+        raise biz(ErrorCode.REPORT_RN_QTY, max=QTY_MAX)
+    return int(t)
+
+
+def _idem_keys(key: str, n: int) -> list[str]:
+    """一批 n 条各自的幂等键：第 1 条为 key，第 i 条为 key#i。"""
+    return [key] + [f"{key}#{i}" for i in range(2, n + 1)]
+
+
+def _same_batch(key: str) -> list[dict]:
+    """重复提交：同一幂等键已生成的那一批（按流水号；已删除的也算，不再生成）。"""
+    like = key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "#%"
+    return db.all(
+        "SELECT * FROM rpt_rn_report WHERE idem_key = %s OR idem_key LIKE %s ORDER BY serial_no, id", key, like
+    )
+
+
 def create(cu: CurrentUser, body: dict) -> dict:
-    """新增一个报告名称：校验组织、位置、模式 → 锁「位置 + 年 + 周」的计数器行 → 流水号 + 1 → 写记录（一个事务）。
-    返回 {item, duplicate}：duplicate 为重复提交（返回原记录，不再排号）。"""
+    """生成报告名称（可批量）：校验组织、位置、模式、数量 → 「位置 + 年 + 周」的计数器一次加 n（行锁）→ 写 n 条记录
+    （一个事务）。返回 {items, duplicate}：items 按流水号排列；duplicate 为重复提交（返回原来那一批，不再排号）。"""
     code = util.trim(body.get("factory_code"))
     fac = next((f for f in _factories(cu) if f["factory_code"] == code), None)
     if fac is None:
         raise biz(ErrorCode.REPORT_RN_FACTORY, factory=util.cut(code, 40) or "—")
     location = _enabled_option(LOCATION, body.get("location"))
     mode = _enabled_option(MODE, body.get("mode_type"))
+    qty = _qty(body.get("qty"))
     key = _idem(body.get("idem_key"))
     try:
-        return _create(cu, fac, location, mode, key)
+        return _create(cu, fac, location, mode, qty, key)
     except Exception as e:
-        # 两个相同的请求同时到：后一个在幂等键上撞了，返回先到的那个
+        # 两个相同的请求同时到：后一个在幂等键上撞了，返回先到的那一批
         if is_duplicate(e):
-            again = db.one("SELECT * FROM rpt_rn_report WHERE idem_key = %s", key)
-            if again is not None:
-                return {"item": _row_json(again), "duplicate": True}
+            again = _same_batch(key)
+            if again:
+                return {"items": [_row_json(r) for r in again], "duplicate": True}
         raise
 
 
-def _create(cu: CurrentUser, fac: dict, location: str, mode: str, key: str) -> dict:
+def _create(cu: CurrentUser, fac: dict, location: str, mode: str, qty: int, key: str) -> dict:
     with db.tx():
-        same = db.one("SELECT * FROM rpt_rn_report WHERE idem_key = %s", key)
-        if same is not None:
-            return {"item": _row_json(same), "duplicate": True}
+        same = _same_batch(key)
+        if same:
+            return {"items": [_row_json(r) for r in same], "duplicate": True}
         now = util.now()
         year, week = week_of(int(fac["tz_offset_min"]), now)
-        # 计数器加一：一条语句建行或加一，直接拿到这一行的排他锁（到事务结束）。
+        # 计数器加 n：一条语句建行或加 n，直接拿到这一行的排他锁（到事务结束）。
         # 不用「INSERT IGNORE + SELECT FOR UPDATE」：并发时先拿共享锁再升级排他锁会互相死锁
         db.exec(
-            "INSERT INTO rpt_rn_seq(location, year_no, week_no, last_no, updated_at) VALUES (%s,%s,%s,1,%s) "
-            "ON DUPLICATE KEY UPDATE last_no = last_no + 1, updated_at = %s",
+            "INSERT INTO rpt_rn_seq(location, year_no, week_no, last_no, updated_at) VALUES (%s,%s,%s,%s,%s) "
+            "ON DUPLICATE KEY UPDATE last_no = last_no + %s, updated_at = %s",
             location,
             year,
             week,
+            qty,
             now,
+            qty,
             now,
         )
-        serial = int(
+        last = int(
             db.scalar(
                 "SELECT last_no FROM rpt_rn_seq WHERE location = %s AND year_no = %s AND week_no = %s",
                 location,
@@ -272,75 +296,84 @@ def _create(cu: CurrentUser, fac: dict, location: str, mode: str, key: str) -> d
                 week,
             )
         )
-        name = build_name(location, FILE_TYPE, mode, week, year, serial)
-        if db.exists("SELECT 1 FROM rpt_rn_report WHERE report_name = %s", name):
-            raise biz(ErrorCode.REPORT_RN_NAME_DUP, name=name)
+        serials = list(range(last - qty + 1, last + 1))
+        names = [build_name(location, FILE_TYPE, mode, week, year, n) for n in serials]
+        marks = ",".join(["%s"] * qty)
+        hit = db.scalar(f"SELECT report_name FROM rpt_rn_report WHERE report_name IN ({marks}) LIMIT 1", *names)
+        if hit is not None:
+            raise biz(ErrorCode.REPORT_RN_NAME_DUP, name=hit)
+        keys = _idem_keys(key, qty)
+        fac_name = util.cut(fac["factory_name"] or "", 128)
+        op_name = util.cut(cu.name or "", 64)
+        rows = [
+            (name, fac["factory_code"], fac_name, location, FILE_TYPE, mode, year, week, n, VALID, k)
+            + (cu.emp_no, op_name, now)
+            for name, n, k in zip(names, serials, keys, strict=True)
+        ]
         try:
-            new_id = db.insert(
+            db.exec_many(
                 "INSERT INTO rpt_rn_report(report_name, factory_code, factory_name, location, file_type, mode_type, "
                 "year_no, week_no, serial_no, status, idem_key, created_by, created_name, created_at) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                name,
-                fac["factory_code"],
-                util.cut(fac["factory_name"] or "", 128),
-                location,
-                FILE_TYPE,
-                mode,
-                year,
-                week,
-                serial,
-                VALID,
-                key,
-                cu.emp_no,
-                util.cut(cu.name or "", 64),
-                now,
+                rows,
             )
         except Exception as e:
             if is_duplicate(e) and "uk_rpt_rn_idem" not in str(e):
-                raise biz(ErrorCode.REPORT_RN_NAME_DUP, name=name) from None
+                raise biz(ErrorCode.REPORT_RN_NAME_DUP, name=names[0]) from None
             raise
+        span = names[0] if qty == 1 else f"{names[0]} ～ {names[-1]}"
         audit.record(
             cu,
             audit.entry(audit.REPORT_RN_CREATE)
             .factory(fac["factory_code"])
-            .range(name, name)
-            .count(1)
-            .batch(str(serial))
+            .range(names[0], names[-1])
+            .count(qty)
+            .batch(str(serials[0]) if qty == 1 else f"{serials[0]}-{serials[-1]}")
             .request(key)
             .info(
-                f"新增报告名称 {name}（{location} 第 {week} 周 / {year} 年 第 {serial} 号，"
+                f"生成报告名称 {span}（共 {qty} 个；{location} 第 {week} 周 / {year} 年，"
                 f"{fac['factory_name'] or fac['factory_code']}）"
             ),
         )
-        row = db.one("SELECT * FROM rpt_rn_report WHERE id = %s", new_id)
-    return {"item": _row_json(row), "duplicate": False}
+        out = db.all(f"SELECT * FROM rpt_rn_report WHERE idem_key IN ({marks}) ORDER BY serial_no", *keys)
+    return {"items": [_row_json(r) for r in out], "duplicate": False}
 
 
-def void(cu: CurrentUser, rid: int) -> dict:
-    """作废：只标记，名称与流水号不回收（下一个照常接着排，名称永不重复）。"""
+def delete(cu: CurrentUser, ids: list[int] | None) -> dict:
+    """删除（可批量）：打删除标记，页面、查询、导出不再显示；名称与流水号不回收（下一个照常接着排，名称永不重复）。
+    已被别人删掉的跳过（不报错）；一条都没删成时报 REPORT_RN_NOT_FOUND。每删一条记一条操作痕迹（与删除同一事务）。"""
+    want = sorted({int(i) for i in ids or []})
+    if not want or len(want) > DELETE_MAX:
+        raise biz(ErrorCode.REPORT_RN_DELETE_COUNT, max=DELETE_MAX)
     with db.tx():
-        r = db.one("SELECT * FROM rpt_rn_report WHERE id = %s FOR UPDATE", rid)
-        if r is None or r["status"] != VALID:
+        rows = db.all(
+            f"SELECT * FROM rpt_rn_report WHERE id IN ({','.join(['%s'] * len(want))}) AND status = %s "
+            "ORDER BY id FOR UPDATE",
+            *want,
+            VALID,
+        )
+        if not rows:
             raise biz(ErrorCode.REPORT_RN_NOT_FOUND)
+        got = [r["id"] for r in rows]
         db.exec(
-            "UPDATE rpt_rn_report SET status = %s, voided_by = %s, voided_name = %s, voided_at = %s WHERE id = %s",
-            VOIDED,
+            "UPDATE rpt_rn_report SET status = %s, voided_by = %s, voided_name = %s, voided_at = %s "
+            f"WHERE id IN ({','.join(['%s'] * len(got))})",
+            DELETED,
             cu.emp_no,
             util.cut(cu.name or "", 64),
             util.now(),
-            rid,
+            *got,
         )
-        audit.record(
-            cu,
-            audit.entry(audit.REPORT_RN_VOID)
-            .factory(r["factory_code"])
-            .range(r["report_name"], r["report_name"])
-            .count(1)
-            .status("有效", "已作废")
-            .info(f"作废报告名称 {r['report_name']}（名称与流水号不回收）"),
-        )
-        r = db.one("SELECT * FROM rpt_rn_report WHERE id = %s", rid)
-    return _row_json(r)
+        for r in rows:
+            audit.record(
+                cu,
+                audit.entry(audit.REPORT_RN_DELETE)
+                .factory(r["factory_code"])
+                .range(r["report_name"], r["report_name"])
+                .count(1)
+                .info(f"删除报告名称 {r['report_name']}（名称与流水号不回收）"),
+            )
+    return {"deleted": len(rows), "skipped": len(want) - len(rows), "names": [r["report_name"] for r in rows]}
 
 
 def _kind(v: str | None) -> str:
@@ -427,7 +460,6 @@ def _export_rows(f: Filter, tz_offset_min: int) -> Iterator[list]:
             r["mode_type"],
             r["week_no"],
             f"{r['year_no'] % 100:02d}",
-            "有效" if r["status"] == VALID else "已作废",
         ]
 
 
