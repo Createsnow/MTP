@@ -143,6 +143,10 @@ def dbs(w, sql):
         # 测试库号池的自增值：删掉的号的 id 不能再给新号（复制的行比它小，单独对齐）
         cur.execute(f"SELECT MAX(id) + 1 n FROM {SRC}.sn_item_deleted")
         cur.execute(f"ALTER TABLE {SRC}.sn_item AUTO_INCREMENT = {int(cur.fetchone()['n'])}")
+        # 测试期删过规则：规则、规则版本的自增值比现有最大 id 大（删掉的 id 正式库也不能再给新规则、新版本）
+        for t in ("sn_rule", "sn_rule_version"):
+            cur.execute(f"SELECT MAX(id) + 10 n FROM {SRC}.{t}")
+            cur.execute(f"ALTER TABLE {SRC}.{t} AUTO_INCREMENT = {int(cur.fetchone()['n'])}")
     # 目标库 = 正式库首次启动、从金蝶同步组织后：有系统管理员，组织没有 MES 配置
     with c.cursor() as cur:
         cur.execute(f"INSERT INTO {DST}.sn_user SELECT * FROM {SRC}.sn_user WHERE role = 'admin'")
@@ -277,6 +281,10 @@ def test_go_live_accounts_then_sn(dbs):
         "SELECT auto_increment FROM information_schema.tables WHERE table_schema = %s AND table_name = 'sn_item'",
         DST,
     ) > one(c, f"SELECT id FROM {DST}.sn_item_deleted")
+    # 规则、规则版本的自增值对齐测试库：测试期删掉的规则 id 正式库不再复用
+    for t in ("sn_rule", "sn_rule_version"):
+        ai = "SELECT auto_increment FROM information_schema.tables WHERE table_schema = %s AND table_name = %s"
+        assert one(c, ai, DST, t) >= one(c, ai, SRC, t) > one(c, f"SELECT MAX(id) + 1 FROM {SRC}.{t}"), t
     # 核对可以单独再跑（正式库出号前确认测试库没再出号）
     r = go("sn", "verify")
     assert r.returncode == 0 and "核对通过" in r.stdout, r.stdout

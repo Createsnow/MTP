@@ -43,13 +43,13 @@ WHERE p.id IS NULL OR NOT (p.sn <=> t.sn AND p.status <=> t.status AND p.rev <=>
                            AND p.mes_holder <=> t.mes_holder AND p.delivery_batch_no <=> t.delivery_batch_no)
 HAVING COUNT(*) > 0;
 
--- 4d. 正式库号池、SN 导入的自增值不低于测试库（新号不占用删过的号的 id；run 的自增值一步出错时也报这项）
+-- 4d. 正式库号池、SN 导入、规则、规则版本的自增值不低于测试库（新号、新规则不占用删过的 id；run 的自增值一步出错时也报这项）
 SET SESSION information_schema_stats_expiry = 0;
 SELECT '4d', CONCAT(p.table_name, ' 自增值 ', IFNULL(p.auto_increment, 1), ' 低于测试库的 ', t.auto_increment,
                     '：按运维手册 4.4.4 改自增值')
 FROM information_schema.tables t
 JOIN information_schema.tables p ON p.table_schema = '__DST__' AND p.table_name = t.table_name
-WHERE t.table_schema = '__SRC__' AND t.table_name IN ('sn_item', 'sn_import_item')
+WHERE t.table_schema = '__SRC__' AND t.table_name IN ('sn_item', 'sn_import_item', 'sn_rule', 'sn_rule_version')
   AND IFNULL(p.auto_increment, 1) < IFNULL(t.auto_increment, 1);
 
 -- 4e. 正式库批次号当天序号不低于测试库（有行：测试库在 run 之后又建过批次，或 run 没执行完）。正式库自己建批次后
