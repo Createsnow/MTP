@@ -373,10 +373,10 @@ class ErrorCode(Enum):
     )
     # 登记管理 · 报告命名排号（2026-12-18）
     REPORT_RN_FACTORY = (400, "组织「{factory}」不存在或不在您的授权组织内，请从下拉中选择")
-    REPORT_RN_OPTION = (400, "下拉选项「{value}」不存在或已停用，请从下拉中选择")
+    REPORT_RN_OPTION = (400, "选项「{value}」不存在或已停用，请在「选项设置」里启用或换一个")
     REPORT_RN_NAME_DUP = (409, "报告名称 {name} 已存在，请刷新后重试")
     REPORT_RN_NOT_FOUND = (404, "所选的报告名称不存在或已被删除，请刷新")
-    REPORT_RN_OPTION_CODE = (400, "工厂位置、模式类型须为 1～{max} 位大写字母或数字")
+    REPORT_RN_OPTION_CODE = (400, "工厂位置、产品文件类型、模式类型须为 1～{max} 位大写字母或数字")
     REPORT_RN_OPTION_EXISTS = (409, "选项「{value}」已存在（停用的可重新启用）")
     REPORT_RN_QTY = (400, "生成数量须为 1～{max} 的整数")
     REPORT_RN_YEAR = (400, "年须为 {min}～{max}（2 位）")

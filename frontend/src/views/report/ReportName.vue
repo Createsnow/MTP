@@ -15,20 +15,12 @@
           </el-select>
           <b v-else class="fixed-val">{{ curFactory?.name || curFactory?.code }}</b>
         </label>
-        <label class="fld pick">
-          <span>{{ t("rn.location") }}</span>
-          <el-select v-model="form.location" class="w-opt" :placeholder="t('rn.location')">
-            <el-option v-for="o in enabledLocations" :key="o.code" :value="o.code" :label="o.code" />
-          </el-select>
-        </label>
-        <label class="fld">
-          <span>{{ t("rn.fileType") }}</span>
-          <el-tooltip :content="t('rn.fixed')" placement="top"><b class="fixed-val mono">{{ opts.file_type }}</b></el-tooltip>
-        </label>
-        <label class="fld pick">
-          <span>{{ t("rn.mode") }}</span>
-          <el-select v-model="form.mode_type" class="w-opt" :placeholder="t('rn.mode')">
-            <el-option v-for="o in enabledModes" :key="o.code" :value="o.code" :label="o.code" />
+        <!-- 工厂位置、产品文件类型、模式类型：下拉选，或直接输入（新值生成时自动加进下拉） -->
+        <label v-for="p in PICKS" :key="p.field" class="fld pick">
+          <el-tooltip :content="t('rn.pickTip')" placement="top"><span>{{ t(p.label) }}</span></el-tooltip>
+          <el-select :model-value="form[p.field]" class="w-opt" :placeholder="t(p.label)" filterable allow-create default-first-option
+            :reserve-keyword="false" @update:model-value="(v: string) => setPick(p.field, v)">
+            <el-option v-for="o in p.list()" :key="o.code" :value="o.code" :label="o.code" />
           </el-select>
         </label>
         <label class="fld pick">
@@ -87,7 +79,7 @@
           <el-option v-for="o in opts.locations" :key="o.code" :value="o.code" :label="o.code + (o.enabled ? '' : t('rn.optionOffHint'))" />
         </el-select>
         <el-select v-model="f.file_type" :placeholder="t('rn.fileTypeAll')" clearable class="w-f" @change="load(1)">
-          <el-option :value="opts.file_type" :label="opts.file_type" />
+          <el-option v-for="o in opts.file_types" :key="o.code" :value="o.code" :label="o.code + (o.enabled ? '' : t('rn.optionOffHint'))" />
         </el-select>
         <el-select v-model="f.mode_type" :placeholder="t('rn.modeAll')" clearable class="w-f" @change="load(1)">
           <el-option v-for="o in opts.modes" :key="o.code" :value="o.code" :label="o.code + (o.enabled ? '' : t('rn.optionOffHint'))" />
@@ -150,7 +142,7 @@
     </div>
 
     <!-- 下拉选项设置（所有账户） -->
-    <el-dialog v-model="optDlg" :title="t('rn.optionsTitle')" width="560px" append-to-body>
+    <el-dialog v-model="optDlg" :title="t('rn.optionsTitle')" width="720px" append-to-body>
       <p class="muted help">{{ t("rn.optionsHelp") }}</p>
       <div class="opt-cols">
         <div v-for="k in KINDS" :key="k.kind" class="opt-col">
@@ -160,7 +152,7 @@
             <el-switch :model-value="o.enabled" size="small" :loading="busy === `opt${k.kind}${o.code}`" @change="(v: string | number | boolean) => toggleOption(k.kind, o.code, !!v)" />
           </div>
           <div class="opt-add">
-            <el-input v-model="newOpt[k.kind]" size="small" :placeholder="t('rn.optionPh')" maxlength="8" @keyup.enter="addOption(k.kind)" />
+            <el-input v-model="newOpt[k.kind]" size="small" :placeholder="t('rn.optionPh', { x: k.sample })" maxlength="8" @keyup.enter="addOption(k.kind)" />
             <el-button size="small" :loading="busy === `add${k.kind}`" @click="addOption(k.kind)">{{ t("rn.optionAdd") }}</el-button>
           </div>
         </div>
@@ -176,13 +168,14 @@
 /**
  * 登记管理 · 报告命名排号（2026-12-18，按需求表「数据报告命名排号」）：
  * - 名称 = 工厂位置-产品文件类型-模式类型-周-年-周流水号（如 AD-ENT-SM-51-26-1）；
- * - 生成行：组织（只绑一个时自动带出）、工厂位置、模式类型从下拉选，数量 1～50（一次连续排多个）；产品文件类型固定；
+ * - 生成行：组织（只绑一个时自动带出）；工厂位置、产品文件类型（默认 ENT）、模式类型下拉选或直接输入
+ *   （新值生成时自动加进下拉）；数量 1～50（一次连续排多个）；
  *   周、年按组织时区的当天自动取；周流水号由后端在行锁内自增（按工厂位置 + 周，每周从 1 起），页面只预览；
  *   生成后自动复制到剪贴板（多个时每行一个）；
  * - 每次「生成名称」带幂等键：网络重试、连点不会多排号（成功后才换新键）；
  * - 列表按组织、工厂位置、产品文件类型、模式类型、年、周筛选（需求表黄色列），可导出；
  *   可勾选批量删除（或单行删除）：删除后列表、查询、导出都不再显示，名称与流水号不回收；
- * - 下拉选项（工厂位置、模式类型）所有账户都可在「选项设置」里维护（只增不删，可停用）。
+ * - 下拉选项（工厂位置、产品文件类型、模式类型）所有账户都可在「选项设置」里维护（只增不删，可停用）。
  * 所有页面账户都可用，与号池、MES 接口无关。
  */
 import { computed, onMounted, reactive, ref, watch } from "vue";
@@ -204,6 +197,7 @@ const opts = ref<RnOptions>({
   all_factories: [],
   locations: [],
   modes: [],
+  file_types: [],
   file_type: "ENT",
   seq: [],
   years: [],
@@ -212,6 +206,7 @@ const loading = ref(false);
 const exporting = ref(false);
 const busy = ref("");
 
+const CODE_RE = /^[A-Z0-9]{1,8}$/;
 const yy = (y: number) => String(y % 100).padStart(2, "0");
 const who = (name: string | null, no: string | null) => (name && name !== no ? `${name}（${no}）` : no || name || "—");
 
@@ -237,6 +232,7 @@ const saved = (() => {
 const form = reactive({
   factory_code: saved.factory_code || "",
   location: saved.location || "",
+  file_type: saved.file_type || "",
   mode_type: saved.mode_type || "",
   qty: 1 as number | undefined,
   idem_key: newKey(),
@@ -244,6 +240,22 @@ const form = reactive({
 const qty = computed(() => Math.min(QTY_MAX, Math.max(1, Math.floor(form.qty || 1))));
 const enabledLocations = computed(() => opts.value.locations.filter((o) => o.enabled));
 const enabledModes = computed(() => opts.value.modes.filter((o) => o.enabled));
+const enabledFileTypes = computed(() => opts.value.file_types.filter((o) => o.enabled));
+type PickField = "location" | "file_type" | "mode_type";
+const PICKS: { field: PickField; label: string; list: () => RnOption[] }[] = [
+  { field: "location", label: "rn.location", list: () => enabledLocations.value },
+  { field: "file_type", label: "rn.fileType", list: () => enabledFileTypes.value },
+  { field: "mode_type", label: "rn.mode", list: () => enabledModes.value },
+];
+/** 下拉选或直接输入：转大写；须为 1～8 位大写字母或数字（写进名称），否则不改并提示 */
+function setPick(field: PickField, v: string) {
+  const code = (v || "").trim().toUpperCase();
+  if (!CODE_RE.test(code)) {
+    ElMessage.error(t("rn.optionCode"));
+    return;
+  }
+  form[field] = code;
+}
 const curFactory = computed(() => opts.value.factories.find((f) => f.code === form.factory_code));
 
 // 年、周：默认组织时区的当周（ISO 周），可手动改（补录别的周）；改过的高亮，可「回到本周」；不记在本机
@@ -284,7 +296,8 @@ watch([ywKey, manualYW], loadOtherSeq);
 const previewPrefix = computed(() => {
   const fac = curFactory.value;
   if (!fac || !form.location || !form.mode_type) return "";
-  return `${form.location}-${opts.value.file_type}-${form.mode_type}-${pickWeek.value}-${yy(pickYear.value)}-`;
+  if (!form.file_type) return "";
+  return `${form.location}-${form.file_type}-${form.mode_type}-${pickWeek.value}-${yy(pickYear.value)}-`;
 });
 const nextSerial = computed(() => {
   if (manualYW.value) return (otherSeq.value?.key === ywKey.value ? otherSeq.value.last_no : 0) + 1;
@@ -296,12 +309,15 @@ const previewName = computed(() => (previewPrefix.value ? previewPrefix.value + 
 const previewLast = computed(() => (previewPrefix.value ? previewPrefix.value + (nextSerial.value + qty.value - 1) : ""));
 const lastItems = ref<RnItem[]>([]);
 
-/** 选项载入后：所选不在（已停用、还没选）时取第一个 */
+/** 选项载入后：组织不在授权内时取第一个；位置、文件类型、模式还没选或已停用时取第一个（直接输入的新值保留） */
 function fixPick() {
   const pick = (cur: string, list: { code: string }[]) => (list.some((x) => x.code === cur) ? cur : list[0]?.code || "");
+  const keep = (cur: string, all: RnOption[], enabled: RnOption[], dflt?: string) =>
+    cur && !all.some((x) => x.code === cur && !x.enabled) ? cur : (dflt && enabled.some((x) => x.code === dflt) ? dflt : enabled[0]?.code || "");
   form.factory_code = pick(form.factory_code, opts.value.factories);
-  form.location = pick(form.location, enabledLocations.value);
-  form.mode_type = pick(form.mode_type, enabledModes.value);
+  form.location = keep(form.location, opts.value.locations, enabledLocations.value);
+  form.file_type = keep(form.file_type, opts.value.file_types, enabledFileTypes.value, opts.value.file_type);
+  form.mode_type = keep(form.mode_type, opts.value.modes, enabledModes.value);
 }
 watch(opts, fixPick);
 
@@ -312,6 +328,7 @@ async function generate() {
     const r = await api.rnCreate({
       factory_code: form.factory_code,
       location: form.location,
+      file_type: form.file_type,
       mode_type: form.mode_type,
       qty: qty.value,
       // 没改年 / 周时不传，由后端取组织时区的当周（页面开着跨了周也不会用旧的周）
@@ -320,7 +337,8 @@ async function generate() {
     });
     // 成功后才换新的幂等键：请求失败（含超时）时再点一次用的还是同一个键，后端返回原来那一批，不会多排号
     form.idem_key = newKey();
-    localStorage.setItem(LAST_KEY, JSON.stringify({ factory_code: form.factory_code, location: form.location, mode_type: form.mode_type }));
+    const last = { factory_code: form.factory_code, location: form.location, file_type: form.file_type, mode_type: form.mode_type };
+    localStorage.setItem(LAST_KEY, JSON.stringify(last));
     lastItems.value = r.items;
     const names = r.items.map((x) => x.report_name);
     const name = names.length > 1 ? `${names[0]} ～ ${names[names.length - 1]}` : names[0];
@@ -449,15 +467,16 @@ async function exportXlsx() {
 // ---------------------------------------------------------------- 选项设置
 
 const optDlg = ref(false);
-const newOpt = reactive<Record<string, string>>({ location: "", mode: "" });
-const KINDS: { kind: string; label: string; list: () => RnOption[] }[] = [
-  { kind: "location", label: "rn.location", list: () => opts.value.locations },
-  { kind: "mode", label: "rn.mode", list: () => opts.value.modes },
+const newOpt = reactive<Record<string, string>>({ location: "", file: "", mode: "" });
+const KINDS: { kind: string; label: string; sample: string; list: () => RnOption[] }[] = [
+  { kind: "location", label: "rn.location", sample: "83", list: () => opts.value.locations },
+  { kind: "file", label: "rn.fileType", sample: "RPT", list: () => opts.value.file_types },
+  { kind: "mode", label: "rn.mode", sample: "QC", list: () => opts.value.modes },
 ];
-const CODE_RE = /^[A-Z0-9]{1,8}$/;
 
 function openOptions() {
   newOpt.location = "";
+  newOpt.file = "";
   newOpt.mode = "";
   optDlg.value = true;
 }
@@ -471,7 +490,7 @@ async function addOption(kind: string) {
   try {
     await api.rnOptionAdd(kind, code);
     newOpt[kind] = "";
-    ElMessage.success(t("rn.optionAdded", { kind: t(kind === "mode" ? "rn.mode" : "rn.location"), code }));
+    ElMessage.success(t("rn.optionAdded", { kind: t(KINDS.find((k) => k.kind === kind)?.label || "rn.location"), code }));
     await loadOptions();
   } finally {
     busy.value = "";
@@ -536,7 +555,7 @@ usePageRefresh(reload);
 
 /* 选项设置 */
 .help { margin: 0 0 12px; }
-.opt-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.opt-cols { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
 .opt-col h4 { margin: 0 0 8px; font-size: 14px; }
 .opt-row { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border-bottom: 1px solid var(--app-line); }
 .opt-row .off { color: var(--el-text-color-placeholder); text-decoration: line-through; }

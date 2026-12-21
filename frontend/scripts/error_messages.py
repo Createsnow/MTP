@@ -274,10 +274,10 @@ E = {
 "REPORT_PLT_VOID_NOT_LAST_CUSTOMER": ("With customer-wide numbering only the customer’s latest pallet batch can be voided ({pi} batch {batch}), so the pallet numbers stay continuous", "Khi đánh số liên tục theo khách hàng, chỉ hủy được lô pallet mới nhất của khách ({pi} lô {batch}) để số pallet liên tục"),
 # 登记管理 · 报告命名排号（2026-12-18）
 "REPORT_RN_FACTORY": ("Organization “{factory}” does not exist or is not one of your authorized organizations; pick one from the list", "Tổ chức “{factory}” không tồn tại hoặc không thuộc tổ chức được cấp quyền; hãy chọn trong danh sách"),
-"REPORT_RN_OPTION": ("List option “{value}” does not exist or is disabled; pick one from the list", "Tùy chọn “{value}” không tồn tại hoặc đã ngừng dùng; hãy chọn trong danh sách"),
+"REPORT_RN_OPTION": ("Option “{value}” does not exist or is disabled; enable it under Options or use another", "Tùy chọn “{value}” không tồn tại hoặc đã ngừng dùng; hãy bật lại trong Tùy chọn hoặc dùng giá trị khác"),
 "REPORT_RN_NAME_DUP": ("Report name {name} already exists; refresh and try again", "Tên báo cáo {name} đã tồn tại; hãy làm mới rồi thử lại"),
 "REPORT_RN_NOT_FOUND": ("The selected report names do not exist or have been deleted; please refresh", "Tên báo cáo đã chọn không tồn tại hoặc đã bị xóa; hãy làm mới"),
-"REPORT_RN_OPTION_CODE": ("Locations and modes must be 1–{max} uppercase letters or digits", "Vị trí và chế độ phải gồm 1–{max} chữ in hoa hoặc chữ số"),
+"REPORT_RN_OPTION_CODE": ("Locations, file types and modes must be 1–{max} uppercase letters or digits", "Vị trí, loại tệp và chế độ phải gồm 1–{max} chữ in hoa hoặc chữ số"),
 "REPORT_RN_OPTION_EXISTS": ("Option “{value}” already exists (a disabled one can be enabled again)", "Tùy chọn “{value}” đã tồn tại (mục đã ngừng có thể bật lại)"),
 "REPORT_RN_QTY": ("Quantity must be a whole number from 1 to {max}", "Số lượng phải là số nguyên từ 1 đến {max}"),
 "REPORT_RN_YEAR": ("Year must be {min}–{max} (2 digits)", "Năm phải từ {min} đến {max} (2 chữ số)"),

@@ -124,12 +124,14 @@ class PltBatchIn(In):
 
 
 class RnCreateIn(In):
-    """生成报告名称：组织（授权组织之一）、工厂位置、模式类型（都从下拉选）、数量（1～50，不传为 1）、
-    幂等键（页面每次提交生成，≤ 56 位）。产品文件类型固定、周 / 年默认取组织时区的当天（可手动指定）、
-    周流水号由系统在行锁内自增、创建人取登录账户，都不收。"""
+    """生成报告名称：组织（授权组织之一）、工厂位置、产品文件类型、模式类型（下拉选或直接输入，新值自动加进下拉）、
+    数量（1～50，不传为 1）、幂等键（页面每次提交生成，≤ 56 位）。周 / 年默认取组织时区的当天（可手动指定）、
+    周流水号由系统在行锁内自增、创建人取登录账户。"""
 
     factory_code: str | None = None
     location: str | None = None
+    #: 产品文件类型：下拉选或直接输入，不传为 ENT
+    file_type: str | None = None
     mode_type: str | None = None
     qty: int | None = None
     #: 手动指定年（2 位或 4 位）、周；都不传取组织时区的当周
@@ -145,7 +147,7 @@ class RnDeleteIn(In):
 
 
 class RnOptionIn(In):
-    """下拉选项：kind = location（工厂位置）/ mode（模式类型）；code 为 1～8 位大写字母或数字。"""
+    """下拉选项：kind = location（工厂位置）/ file（产品文件类型）/ mode（模式类型）；code 为 1～8 位大写字母或数字。"""
 
     kind: str | None = None
     code: str | None = None

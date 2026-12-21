@@ -28,7 +28,7 @@ def _clean_rn(app_client):
     with raw_conn() as c, c.cursor() as cur:
         cur.execute("DELETE FROM rpt_rn_report")
         cur.execute("DELETE FROM rpt_rn_seq")
-        cur.execute("DELETE FROM rpt_rn_option WHERE code NOT IN ('AD', '81', '82', 'SM', 'MM')")
+        cur.execute("DELETE FROM rpt_rn_option WHERE code NOT IN ('AD', '81', '82', 'SM', 'MM', 'ENT')")
         cur.execute("UPDATE rpt_rn_option SET enabled = 1")
     yield
     with raw_conn() as c, c.cursor() as cur:
@@ -175,8 +175,10 @@ def test_rn_rejects_other_org_and_bad_options(w, api):
     mine, other = w.org(uid("O")[:10]), w.org(uid("O")[:10])
     op = w.user(_emp(), "operator", mine)
     assert _add(api, op, other, "AD").code == "REPORT_RN_FACTORY"
-    assert _add(api, op, mine, "ZZ").code == "REPORT_RN_OPTION"
-    assert _add(api, op, mine, "AD", "XX").code == "REPORT_RN_OPTION"
+    # 直接输入的值须为 1～8 位大写字母或数字（写进名称，不能带「-」）；不合格的不加进下拉
+    assert _add(api, op, mine, "Z-Z").code == "REPORT_RN_OPTION_CODE"
+    assert _add(api, op, mine, "AD", "").code == "REPORT_RN_OPTION_CODE"
+    assert _add(api, op, mine, "ABCDEFGHI").code == "REPORT_RN_OPTION_CODE"
     assert api.post(BASE, m(factory_code=mine, location="AD", mode_type="SM", idem_key="bad key!"), op).code == (
         "VALIDATION"
     )
@@ -266,3 +268,34 @@ def test_rn_year_week_editable(w, api, sql, monkeypatch):
         for r in sql.all("SELECT detail FROM sn_audit WHERE action = 'REPORT_RN_CREATE' AND result = 'OK' ORDER BY id")
     ]
     assert ["手动指定年周" in (d or "") for d in infos] == [False, True, True, False, True]
+
+
+def test_rn_options_typed_or_picked(w, api, sql):
+    """工厂位置、产品文件类型、模式类型可下拉选、也可直接输入：新值（转大写）自动加进下拉并留痕迹；停用的不能用；
+    产品文件类型不传为 ENT，默认选项 ENT 首次用到时自动补上。"""
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    opts = ok(api.get(f"{BASE}/options", op))
+    assert opts["file_type"] == "ENT" and [o["code"] for o in opts["file_types"]] == ["ENT"]
+    # 不传文件类型：ENT
+    assert _one(_add(api, op, org, "AD"))["report_name"].startswith("AD-ENT-SM-")
+    # 直接输入新值（小写转大写）：位置 a9、文件类型 rpt、模式 qc
+    body = m(factory_code=org, location="a9", file_type="rpt", mode_type="qc", idem_key=uid("k"))
+    got = _one(api.post(BASE, body, op))
+    assert got["report_name"].startswith("A9-RPT-QC-") and got["serial_no"] == 1 and got["file_type"] == "RPT"
+    opts = ok(api.get(f"{BASE}/options", op))
+    assert "A9" in [o["code"] for o in opts["locations"]]
+    assert [o["code"] for o in opts["file_types"]] == ["ENT", "RPT"]
+    assert "QC" in [o["code"] for o in opts["modes"]]
+    typed = "SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_RN_OPTION' AND detail LIKE '%%生成时输入%%'"
+    assert sql.count(typed) == 3
+    # 再输一次同样的值：直接用，不重复加
+    body = m(factory_code=org, location="A9", file_type="RPT", mode_type="QC", idem_key=uid("k"))
+    assert _one(api.post(BASE, body, op))["serial_no"] == 2
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_option WHERE kind = 'file' AND code = 'RPT'") == 1
+    # 停用的不能用（输入或下拉都一样），按文件类型筛选
+    ok(api.post(f"{BASE}/options/state", m(kind="file", code="RPT", enabled=False), op))
+    body = m(factory_code=org, location="AD", file_type="RPT", mode_type="SM", idem_key=uid("k"))
+    assert api.post(BASE, body, op).code == "REPORT_RN_OPTION"
+    assert ok(api.get(BASE + q(file_type="RPT"), op))["total"] == 2
+    assert ok(api.get(BASE + q(file_type="ENT"), op))["total"] == 1

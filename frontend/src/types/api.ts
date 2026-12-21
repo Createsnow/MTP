@@ -551,6 +551,8 @@ export interface RnOptions {
   all_factories: { code: string; name: string }[];
   locations: RnOption[];
   modes: RnOption[];
+  file_types: RnOption[];
+  /** 默认的产品文件类型（ENT） */
   file_type: string;
   /** 当前周各位置已排到的流水号（只供预览，不占号） */
   seq: { location: string; year: number; week: number; last_no: number }[];

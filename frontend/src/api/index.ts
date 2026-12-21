@@ -260,7 +260,7 @@ export const api = {
   /** 新增：周、年、流水号由后端计算，创建人取登录账户；idem_key 防重复提交（重复时返回原记录） */
   rnSeq: (params: { location: string; year: number; week: number }) =>
     get<{ location: string; year: number; week: number; last_no: number }>("/report/report-name/seq", params),
-  rnCreate: (data: { factory_code: string; location: string; mode_type: string; qty: number; year?: number; week?: number; idem_key: string }) =>
+  rnCreate: (data: { factory_code: string; location: string; file_type: string; mode_type: string; qty: number; year?: number; week?: number; idem_key: string }) =>
     post<{ items: RnItem[]; duplicate: boolean }>("/report/report-name", data),
   rnDelete: (ids: number[]) =>
     post<{ deleted: number; skipped: number; names: string[] }>("/report/report-name/batch-delete", { ids }),

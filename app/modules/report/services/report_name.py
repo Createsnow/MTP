@@ -1,8 +1,9 @@
 """登记管理 · 报告命名排号（2026-12-18，按需求表「数据报告命名排号」）：给电子档测试报告排名称。
 
 - 名称 = 工厂位置-产品文件类型-模式类型-周-年-周流水号，如 AD-ENT-SM-51-26-1：
-  工厂位置（下拉，可自定义：AD / 81 / 82 …）、模式类型（文员下拉：SM / MM …）由页面选；
-  产品文件类型固定 ENT；周、年默认取「组织」时区的当天（ISO 周，年取 ISO 周所属年的后 2 位），
+  工厂位置（AD / 81 / 82 …）、产品文件类型（默认 ENT）、模式类型（SM / MM …）可下拉选、也可直接输入
+  （2026-12-18：输入的新值自动加进下拉；停用的不能用；产品文件类型原固定 ENT，改为同样可选可填）；
+  周、年默认取「组织」时区的当天（ISO 周，年取 ISO 周所属年的后 2 位），
   可手动改（2026-12-18：年 YEAR_MIN～YEAR_MAX，周 1～该年的 ISO 周数 52 / 53），改了的在操作痕迹里注明；
   周流水号按「工厂位置 + 年 + 周」各自从 1 起、系统自增，每周从 1 开始（与模式类型、组织无关）。
 - 名称不可重复：流水号在计数器行锁内自增（rpt_rn_seq 行锁，同一位置同一周串行、不同位置 / 不同周互不阻塞），
@@ -14,7 +15,8 @@
   删除人 / 时间记在 voided_by / voided_name / voided_at），名称和流水号不回收、不再使用（名称永不重复）。
 - 组织：登录账户的授权组织（系统管理员为全部已启用组织）；只绑一个组织时页面自动带出。
   创建人 / 创建时间取登录态与服务器时间（需求表的「填写人-厂区」列不要，2026-12-18 确认）。
-- 下拉选项（rpt_rn_option）：所有页面账户都可新增、停用 / 启用（只增不删）；
+- 下拉选项（rpt_rn_option，kind = location / file / mode）：所有页面账户都可新增、停用 / 启用（只增不删）；
+  产品文件类型的默认 ENT 不在 V1 的默认数据里，首次用到时自动补上（不改 V1）；
   停用的不能再新增，已登记的照常显示、筛选。
 - 所有页面账户都可查看全部记录（不按授权组织过滤，可按组织筛选）。每次写都留操作痕迹（sn_audit，与写入同一事务）。
   与号池、MES 接口无关：不读写 SN 的表。
@@ -29,14 +31,15 @@ from datetime import date, datetime, timedelta
 
 from app.core import utils as util
 from app.core.errors import ErrorCode, biz
+from app.core.exceptions import BizError
 from app.core.security import CurrentUser
 from app.db.session import db, is_duplicate
 from app.platform import audit, files
 
-#: 产品文件类型（需求表：固定）
+#: 产品文件类型的默认值（需求表原为固定 ENT）
 FILE_TYPE = "ENT"
-LOCATION, MODE = "location", "mode"
-KINDS = {LOCATION: "工厂位置", MODE: "模式类型"}
+LOCATION, FILE, MODE = "location", "file", "mode"
+KINDS = {LOCATION: "工厂位置", FILE: "产品文件类型", MODE: "模式类型"}
 #: 选项值：大写字母、数字，1～8 位（写进报告名称，不能带「-」）
 CODE_MAX = 8
 CODE_RE = re.compile(rf"^[A-Z0-9]{{1,{CODE_MAX}}}$")
@@ -128,6 +131,25 @@ def _factories(cu: CurrentUser) -> list[dict]:
     )
 
 
+_defaults_ok = False
+
+
+def _ensure_defaults() -> None:
+    """产品文件类型的默认选项 ENT：V1 的默认数据里没有（加了会改 V1 的校验和），首次用到时补上；
+    已有（含已停用）不动。"""
+    global _defaults_ok
+    if _defaults_ok:
+        return
+    db.exec(
+        "INSERT IGNORE INTO rpt_rn_option(kind, code, enabled, sort_no, created_by, created_at) "
+        "VALUES (%s, %s, 1, 1, 'system', %s)",
+        FILE,
+        FILE_TYPE,
+        util.now(),
+    )
+    _defaults_ok = True
+
+
 def _options(kind: str | None = None) -> list[dict]:
     sql, args = "SELECT kind, code, enabled, sort_no FROM rpt_rn_option", []
     if kind:
@@ -143,6 +165,7 @@ def _opt_json(r: dict) -> dict:
 def options(cu: CurrentUser) -> dict:
     """页面下拉与预览：可登记的组织（各带当前周、年）、工厂位置、模式类型、产品文件类型、
     当前周各位置已排到的流水号（预览下一个名称用，不占号）、已有记录的年份（筛选用）。"""
+    _ensure_defaults()
     facs = []
     weeks: set[tuple[int, int]] = set()
     for f in _factories(cu):
@@ -164,6 +187,8 @@ def options(cu: CurrentUser) -> dict:
         "all_factories": [{"code": r["factory_code"], "name": r["factory_name"] or r["factory_code"]} for r in used],
         "locations": [_opt_json(r) for r in opts if r["kind"] == LOCATION],
         "modes": [_opt_json(r) for r in opts if r["kind"] == MODE],
+        "file_types": [_opt_json(r) for r in opts if r["kind"] == FILE],
+        # 默认的产品文件类型
         "file_type": FILE_TYPE,
         "seq": seq,
         "years": [int(y) for y in db.column("SELECT DISTINCT year_no FROM rpt_rn_report ORDER BY year_no DESC")],
@@ -253,9 +278,22 @@ def _idem(v: str | None) -> str:
     return s
 
 
-def _enabled_option(kind: str, raw: str | None) -> str:
-    code = util.trim(raw).upper()
+def _use_option(cu: CurrentUser, kind: str, raw: str | None, default: str | None = None) -> str:
+    """生成时用到的选项：下拉选的或直接输入的（转大写）。已有且启用 → 用；已停用 → 报错；
+    还没有 → 校验格式后自动加进下拉（留痕迹），再用。"""
+    code = util.trim(raw).upper() or (default or "")
+    if not CODE_RE.match(code):
+        raise biz(ErrorCode.REPORT_RN_OPTION_CODE, max=CODE_MAX)
     r = db.one("SELECT enabled FROM rpt_rn_option WHERE kind = %s AND code = %s", kind, code)
+    if r is None:
+        try:
+            add_option(cu, kind, code, via="生成时输入")
+            return code
+        except BizError as e:
+            # 别人同时加了同一个：按已有的再看一次是否启用
+            if e.code != ErrorCode.REPORT_RN_OPTION_EXISTS.name:
+                raise
+            r = db.one("SELECT enabled FROM rpt_rn_option WHERE kind = %s AND code = %s", kind, code)
     if r is None or not r["enabled"]:
         raise biz(ErrorCode.REPORT_RN_OPTION, value=util.cut(code, 20) or "—")
     return code
@@ -288,13 +326,15 @@ def create(cu: CurrentUser, body: dict) -> dict:
     fac = next((f for f in _factories(cu) if f["factory_code"] == code), None)
     if fac is None:
         raise biz(ErrorCode.REPORT_RN_FACTORY, factory=util.cut(code, 40) or "—")
-    location = _enabled_option(LOCATION, body.get("location"))
-    mode = _enabled_option(MODE, body.get("mode_type"))
     qty = _qty(body.get("qty"))
     yw = _year_week(body)
     key = _idem(body.get("idem_key"))
+    _ensure_defaults()
+    location = _use_option(cu, LOCATION, body.get("location"))
+    file_type = _use_option(cu, FILE, body.get("file_type"), FILE_TYPE)
+    mode = _use_option(cu, MODE, body.get("mode_type"))
     try:
-        return _create(cu, fac, location, mode, qty, key, yw)
+        return _create(cu, fac, location, file_type, mode, qty, key, yw)
     except Exception as e:
         # 两个相同的请求同时到：后一个在幂等键上撞了，返回先到的那一批
         if is_duplicate(e):
@@ -305,7 +345,14 @@ def create(cu: CurrentUser, body: dict) -> dict:
 
 
 def _create(
-    cu: CurrentUser, fac: dict, location: str, mode: str, qty: int, key: str, yw: tuple[int, int] | None
+    cu: CurrentUser,
+    fac: dict,
+    location: str,
+    file_type: str,
+    mode: str,
+    qty: int,
+    key: str,
+    yw: tuple[int, int] | None,
 ) -> dict:
     with db.tx():
         same = _same_batch(key)
@@ -337,7 +384,7 @@ def _create(
             )
         )
         serials = list(range(last - qty + 1, last + 1))
-        names = [build_name(location, FILE_TYPE, mode, week, year, n) for n in serials]
+        names = [build_name(location, file_type, mode, week, year, n) for n in serials]
         marks = ",".join(["%s"] * qty)
         hit = db.scalar(f"SELECT report_name FROM rpt_rn_report WHERE report_name IN ({marks}) LIMIT 1", *names)
         if hit is not None:
@@ -346,7 +393,7 @@ def _create(
         fac_name = util.cut(fac["factory_name"] or "", 128)
         op_name = util.cut(cu.name or "", 64)
         rows = [
-            (name, fac["factory_code"], fac_name, location, FILE_TYPE, mode, year, week, n, VALID, k)
+            (name, fac["factory_code"], fac_name, location, file_type, mode, year, week, n, VALID, k)
             + (cu.emp_no, op_name, now)
             for name, n, k in zip(names, serials, keys, strict=True)
         ]
@@ -424,8 +471,8 @@ def _kind(v: str | None) -> str:
     return k
 
 
-def add_option(cu: CurrentUser, kind_raw: str | None, code_raw: str | None) -> dict:
-    """新增下拉选项（所有页面账户）：排在同类的最后。"""
+def add_option(cu: CurrentUser, kind_raw: str | None, code_raw: str | None, via: str = "") -> dict:
+    """新增下拉选项（所有页面账户；在「选项设置」里加，或生成时直接输入新值）：排在同类的最后。"""
     kind = _kind(kind_raw)
     code = util.trim(code_raw).upper()
     if not CODE_RE.match(code):
@@ -448,7 +495,8 @@ def add_option(cu: CurrentUser, kind_raw: str | None, code_raw: str | None) -> d
             if is_duplicate(e):
                 raise biz(ErrorCode.REPORT_RN_OPTION_EXISTS, value=code) from None
             raise
-        audit.record(cu, audit.entry(audit.REPORT_RN_OPTION).info(f"报告命名排号：新增{KINDS[kind]} {code}"))
+        note = f"（{via}）" if via else ""
+        audit.record(cu, audit.entry(audit.REPORT_RN_OPTION).info(f"报告命名排号：新增{KINDS[kind]} {code}{note}"))
     return {"kind": kind, "code": code, "enabled": True}
 
 

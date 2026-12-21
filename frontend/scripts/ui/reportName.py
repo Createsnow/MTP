@@ -3,11 +3,11 @@
 M = {
 "rn.title": ("报告命名排号", "Report naming", "Đặt tên báo cáo"),
 "rn.desc": (
-    "给电子档测试报告排名称：工厂位置-产品文件类型-模式类型-周-年-周流水号（如 AD-ENT-SM-51-26-1）。工厂位置、模式类型从下拉选；产品文件类型固定；"
+    "给电子档测试报告排名称：工厂位置-产品文件类型-模式类型-周-年-周流水号（如 AD-ENT-SM-51-26-1）。工厂位置、产品文件类型（默认 ENT）、模式类型可从下拉选，也可直接输入；"
     "周、年取组织所在时区的当天（ISO 周）；周流水号按「工厂位置 + 周」由系统自增，每周从 1 开始；一次可生成多个（连续流水号）；名称不可重复，删除后也不回收。创建人、创建时间自动记为登录账户与当前时间，每步留操作痕迹。",
-    "Names electronic test reports as location-file type-mode-week-year-weekly serial (e.g. AD-ENT-SM-51-26-1). Pick the location and mode from the lists; the file type is fixed; "
+    "Names electronic test reports as location-file type-mode-week-year-weekly serial (e.g. AD-ENT-SM-51-26-1). Pick the location, file type (default ENT) and mode from the lists or type them in; "
     "week and year come from today in the organization’s time zone (ISO week); the weekly serial is assigned by the system per location and week, restarting at 1 every week; several can be generated at once (consecutive serials); names never repeat, even after deletion. Creator and time are taken from the logged-in account; every step is logged.",
-    "Đặt tên báo cáo thử nghiệm điện tử: vị trí nhà máy-loại tệp-chế độ-tuần-năm-số thứ tự tuần (ví dụ AD-ENT-SM-51-26-1). Chọn vị trí và chế độ trong danh sách; loại tệp cố định; "
+    "Đặt tên báo cáo thử nghiệm điện tử: vị trí nhà máy-loại tệp-chế độ-tuần-năm-số thứ tự tuần (ví dụ AD-ENT-SM-51-26-1). Chọn vị trí, loại tệp (mặc định ENT) và chế độ trong danh sách hoặc nhập trực tiếp; "
     "tuần, năm lấy theo ngày hiện tại ở múi giờ của tổ chức (tuần ISO); số thứ tự do hệ thống tăng theo vị trí và tuần, mỗi tuần bắt đầu lại từ 1; có thể tạo nhiều tên một lần (số thứ tự liên tiếp); tên không bao giờ trùng, kể cả sau khi xóa. Người tạo, thời gian lấy theo tài khoản đăng nhập; mỗi bước đều được ghi vết.",
 ),
 "rn.seq": ("序号", "No.", "STT"),
@@ -67,17 +67,21 @@ M = {
 "rn.options": ("选项设置", "Options", "Tùy chọn"),
 "rn.optionsTitle": ("报告命名排号 · 下拉选项", "Report naming · list options", "Đặt tên báo cáo · tùy chọn danh sách"),
 "rn.optionsHelp": (
-    "工厂位置、模式类型会写进报告名称：只能是 1～8 位大写字母或数字。选项只增不删：停用后新增时不能再选，已登记的名称照常显示、筛选。",
-    "Locations and modes are written into report names: 1–8 uppercase letters or digits. Options are never deleted: a disabled one can no longer be picked for new names, existing names still show and filter.",
-    "Vị trí và chế độ được ghi vào tên báo cáo: 1–8 chữ in hoa hoặc chữ số. Tùy chọn không xóa: mục ngừng dùng không chọn được khi tạo mới, tên đã có vẫn hiển thị và lọc được.",
+    "工厂位置、产品文件类型、模式类型会写进报告名称：只能是 1～8 位大写字母或数字；生成时直接输入的新值也会自动加到这里。选项只增不删：停用后新增时不能再选，已登记的名称照常显示、筛选。",
+    "Locations, file types and modes are written into report names: 1–8 uppercase letters or digits; new values typed when generating are added here automatically. Options are never deleted: a disabled one can no longer be picked for new names, existing names still show and filter.",
+    "Vị trí, loại tệp và chế độ được ghi vào tên báo cáo: 1–8 chữ in hoa hoặc chữ số; giá trị mới nhập khi tạo tên cũng tự động được thêm vào đây. Tùy chọn không xóa: mục ngừng dùng không chọn được khi tạo mới, tên đã có vẫn hiển thị và lọc được.",
 ),
 "rn.optionAdd": ("添加", "Add", "Thêm"),
-"rn.optionPh": ("如 83", "e.g. 83", "ví dụ 83"),
+"rn.optionPh": ("如 {x}", "e.g. {x}", "ví dụ {x}"),
 "rn.optionAdded": ("已添加{kind} {code}", "Added {kind} {code}", "Đã thêm {kind} {code}"),
 "rn.optionCode": ("须为 1～8 位大写字母或数字", "Must be 1–8 uppercase letters or digits", "Phải gồm 1–8 chữ in hoa hoặc chữ số"),
 "rn.optionOff": ("停用", "Disabled", "Ngừng dùng"),
 "rn.optionOffHint": ("（已停用）", " (disabled)", " (ngừng dùng)"),
-"rn.fixed": ("固定", "Fixed", "Cố định"),
+"rn.pickTip": (
+    "可从下拉选，也可直接输入（1～8 位大写字母或数字）；输入的新值生成时自动加进下拉",
+    "Pick from the list or type a value (1–8 uppercase letters or digits); a new value is added to the list when you generate",
+    "Chọn trong danh sách hoặc nhập trực tiếp (1–8 chữ in hoa hoặc chữ số); giá trị mới được thêm vào danh sách khi tạo tên",
+),
 "rn.ywTip": (
     "默认本周（组织所在时区，ISO 周）；可改成别的年、周（如补录上周），流水号按所选周接着排",
     "Defaults to this week (organization time zone, ISO week); change it to another year or week (e.g. to backfill last week) and serials continue in that week",
