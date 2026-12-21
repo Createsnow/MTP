@@ -2,7 +2,8 @@
 
 - 名称 = 工厂位置-产品文件类型-模式类型-周-年-周流水号，如 AD-ENT-SM-51-26-1：
   工厂位置（AD / 81 / 82 …）、产品文件类型（默认 ENT）、模式类型（SM / MM …）可下拉选、也可直接输入
-  （2026-12-18：输入的新值自动加进下拉；停用的不能用；产品文件类型原固定 ENT，改为同样可选可填）；
+  （2026-12-18：输入的新值自动加进下拉；停用的不能用；产品文件类型原固定 ENT，改为同样可选可填；
+  2026-12-21：可填任意字符，原样保留、区分大小写，1～CODE_MAX 个字符、不能有换行等控制字符，名称不超过 NAME_MAX）；
   周、年默认取「组织」时区的当天（ISO 周，年取 ISO 周所属年的后 2 位），
   可手动改（2026-12-18：年 YEAR_MIN～YEAR_MAX，周 1～该年的 ISO 周数 52 / 53），改了的在操作痕迹里注明；
   周流水号按「工厂位置 + 年 + 周」各自从 1 起、系统自增，每周从 1 开始（与模式类型、组织无关）。
@@ -25,6 +26,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -40,9 +42,11 @@ from app.platform import audit, files
 FILE_TYPE = "ENT"
 LOCATION, FILE, MODE = "location", "file", "mode"
 KINDS = {LOCATION: "工厂位置", FILE: "产品文件类型", MODE: "模式类型"}
-#: 选项值：大写字母、数字，1～8 位（写进报告名称，不能带「-」）
-CODE_MAX = 8
-CODE_RE = re.compile(rf"^[A-Z0-9]{{1,{CODE_MAX}}}$")
+#: 选项值（2026-12-21：可填任意字符，原样保留、不转大写）：1～16 个字符（V1 里这几列宽 16），
+#: 不能有换行、制表符等控制字符（批量生成时按每行一个复制）；首尾空格去掉
+CODE_MAX = 16
+#: 报告名称最长（V1 里 report_name 列宽 64）
+NAME_MAX = 64
 #: 页面传来的幂等键最长 56 位（批次里后面几条要加「#i」，库里列宽 64）
 IDEM_MAX = 56
 #: 一次最多生成几个名称；一次最多删除几条
@@ -53,18 +57,18 @@ YEAR_MIN, YEAR_MAX = 2000, 2099
 #: status：1 有效 / 0 已删除（列名沿用 V1 的 voided_*）
 VALID, DELETED = 1, 0
 
+#: 导出列：与页面列表同一顺序（2026-12-21 确认；页面不显示组织列，导出也不含）
 EXPORT_HEADERS = [
     "序号",
-    "周流水号",
-    "电子档测试报告名称",
-    "创建人",
-    "创建时间",
-    "组织",
     "工厂位置",
     "产品文件类型",
     "模式类型",
     "周",
     "年",
+    "周流水号",
+    "电子档测试报告名称",
+    "创建人",
+    "创建时间",
 ]
 
 
@@ -102,9 +106,17 @@ def _year_week(body: dict) -> tuple[int, int] | None:
     return y, w
 
 
+def _code(raw: str | None) -> str:
+    """选项值：去掉首尾空格后原样保留（可填任意字符、区分大小写）；1～CODE_MAX 个字符，不能有换行、制表符等控制字符。"""
+    code = util.trim(raw)
+    if not code or len(code) > CODE_MAX or any(unicodedata.category(c).startswith("C") for c in code):
+        raise biz(ErrorCode.REPORT_RN_OPTION_CODE, max=CODE_MAX)
+    return code
+
+
 def seq(location: str | None, year: int | None, week: int | None) -> dict:
     """某位置某年某周已排到的流水号（页面改了年 / 周时预览下一个名称用，不占号）。"""
-    loc = util.trim(location).upper()
+    loc = util.trim(location)
     y = (year or 0) + 2000 if 0 <= (year or 0) < 100 else int(year or 0)
     last = db.scalar(
         "SELECT last_no FROM rpt_rn_seq WHERE location = %s AND year_no = %s AND week_no = %s", loc, y, week or 0
@@ -279,11 +291,9 @@ def _idem(v: str | None) -> str:
 
 
 def _use_option(cu: CurrentUser, kind: str, raw: str | None, default: str | None = None) -> str:
-    """生成时用到的选项：下拉选的或直接输入的（转大写）。已有且启用 → 用；已停用 → 报错；
-    还没有 → 校验格式后自动加进下拉（留痕迹），再用。"""
-    code = util.trim(raw).upper() or (default or "")
-    if not CODE_RE.match(code):
-        raise biz(ErrorCode.REPORT_RN_OPTION_CODE, max=CODE_MAX)
+    """生成时用到的选项：下拉选的或直接输入的（原样保留）。已有且启用 → 用；已停用 → 报错；
+    还没有 → 校验后自动加进下拉（留痕迹），再用。"""
+    code = _code(util.trim(raw) or default)
     r = db.one("SELECT enabled FROM rpt_rn_option WHERE kind = %s AND code = %s", kind, code)
     if r is None:
         try:
@@ -385,6 +395,9 @@ def _create(
         )
         serials = list(range(last - qty + 1, last + 1))
         names = [build_name(location, file_type, mode, week, year, n) for n in serials]
+        if len(names[-1]) > NAME_MAX:
+            # 事务回滚，计数器不动
+            raise biz(ErrorCode.REPORT_RN_NAME_LONG, name=names[-1], max=NAME_MAX)
         marks = ",".join(["%s"] * qty)
         hit = db.scalar(f"SELECT report_name FROM rpt_rn_report WHERE report_name IN ({marks}) LIMIT 1", *names)
         if hit is not None:
@@ -474,9 +487,7 @@ def _kind(v: str | None) -> str:
 def add_option(cu: CurrentUser, kind_raw: str | None, code_raw: str | None, via: str = "") -> dict:
     """新增下拉选项（所有页面账户；在「选项设置」里加，或生成时直接输入新值）：排在同类的最后。"""
     kind = _kind(kind_raw)
-    code = util.trim(code_raw).upper()
-    if not CODE_RE.match(code):
-        raise biz(ErrorCode.REPORT_RN_OPTION_CODE, max=CODE_MAX)
+    code = _code(code_raw)
     with db.tx():
         if db.exists("SELECT 1 FROM rpt_rn_option WHERE kind = %s AND code = %s FOR UPDATE", kind, code):
             raise biz(ErrorCode.REPORT_RN_OPTION_EXISTS, value=code)
@@ -503,7 +514,7 @@ def add_option(cu: CurrentUser, kind_raw: str | None, code_raw: str | None, via:
 def set_option(cu: CurrentUser, kind_raw: str | None, code_raw: str | None, enabled: bool) -> dict:
     """停用 / 启用下拉选项（所有页面账户）；已是目标状态时不改、不记痕迹。"""
     kind = _kind(kind_raw)
-    code = util.trim(code_raw).upper()
+    code = util.trim(code_raw)
     with db.tx():
         r = db.one("SELECT enabled FROM rpt_rn_option WHERE kind = %s AND code = %s FOR UPDATE", kind, code)
         if r is None:
@@ -539,16 +550,15 @@ def _export_rows(f: Filter, tz_offset_min: int) -> Iterator[list]:
     for i, r in enumerate(rows, 1):
         yield [
             i,
-            r["serial_no"],
-            r["report_name"],
-            f"{r['created_name']}（{r['created_by']}）" if r["created_name"] else r["created_by"],
-            _local(r["created_at"], tz_offset_min),
-            r["factory_name"] or r["factory_code"],
             r["location"],
             r["file_type"],
             r["mode_type"],
             r["week_no"],
             f"{r['year_no'] % 100:02d}",
+            r["serial_no"],
+            r["report_name"],
+            f"{r['created_name']}（{r['created_by']}）" if r["created_name"] else r["created_by"],
+            _local(r["created_at"], tz_offset_min),
         ]
 
 

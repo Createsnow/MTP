@@ -18,7 +18,7 @@
         <!-- 工厂位置、产品文件类型、模式类型：下拉选，或直接输入（新值生成时自动加进下拉） -->
         <label v-for="p in PICKS" :key="p.field" class="fld pick">
           <el-tooltip :content="t('rn.pickTip')" placement="top"><span>{{ t(p.label) }}</span></el-tooltip>
-          <el-select :model-value="form[p.field]" class="w-opt" :placeholder="t(p.label)" filterable allow-create default-first-option
+          <el-select :model-value="form[p.field]" class="w-opt" :style="{ width: `${selWidth(form[p.field])}px` }" :placeholder="t(p.label)" filterable allow-create default-first-option
             :reserve-keyword="false" @update:model-value="(v: string) => setPick(p.field, v)">
             <el-option v-for="o in p.list()" :key="o.code" :value="o.code" :label="o.code" />
           </el-select>
@@ -38,7 +38,9 @@
             <el-button link type="warning" class="back-wk" :aria-label="t('rn.thisWeek')" @click="manualYW = false"><el-icon :size="16"><RefreshLeft /></el-icon></el-button>
           </el-tooltip>
         </div>
-        <div class="preview" :class="{ empty: !previewName }">
+        <!-- 预览与「生成」按钮放一起：一行放不下时一起换到下一行 -->
+        <div class="gen-group" :style="{ minWidth: `${previewWidth + 140}px` }">
+          <div class="preview" :class="{ empty: !previewName }" :title="previewName">
           <template v-if="previewName">
             <el-tooltip :content="t('rn.nextTip')" placement="top"><span class="muted">{{ t("rn.next") }}</span></el-tooltip>
             <b class="mono">{{ previewName }}</b>
@@ -51,6 +53,7 @@
         <el-button type="primary" class="gen-btn" :loading="busy === 'gen'" :disabled="!previewName" @click="generate">
           <el-icon><Plus /></el-icon><span>{{ qty > 1 ? t("rn.addMany", { n: qty }) : t("rn.add") }}</span>
         </el-button>
+        </div>
       </template>
       <span v-else class="muted">{{ t("rn.noFactory") }}</span>
     </div>
@@ -100,13 +103,21 @@
         <el-table ref="tableRef" :data="state.items" size="small" height="100%" border row-key="id"
           :empty-text="filtered ? t('rn.emptyFilter') : t('rn.empty')" @selection-change="(rows: RnItem[]) => (selected = rows)">
           <el-table-column type="selection" width="40" align="center" />
+          <!-- 列顺序（2026-12-21 确认）：序号、工厂位置、产品文件类型、模式类型、周、年、周流水号、名称、创建人、创建时间、操作 -->
           <el-table-column :label="t('rn.seq')" width="56" align="center">
             <template #default="{ $index }"><span class="num muted">{{ (state.page - 1) * state.pageSize + $index + 1 }}</span></template>
+          </el-table-column>
+          <el-table-column :label="t('rn.location')" min-width="90" align="center" prop="location" show-overflow-tooltip />
+          <el-table-column :label="t('rn.fileType')" min-width="100" align="center" prop="file_type" show-overflow-tooltip />
+          <el-table-column :label="t('rn.mode')" min-width="90" align="center" prop="mode_type" show-overflow-tooltip />
+          <el-table-column :label="t('rn.week')" width="56" align="center" prop="week" />
+          <el-table-column :label="t('rn.year')" width="56" align="center">
+            <template #default="{ row }">{{ yy(row.year_full) }}</template>
           </el-table-column>
           <el-table-column :label="t('rn.serial')" width="76" align="center">
             <template #default="{ row }"><span class="num">{{ row.serial_no }}</span></template>
           </el-table-column>
-          <el-table-column :label="t('rn.name')" min-width="190">
+          <el-table-column :label="t('rn.name')" min-width="240">
             <template #default="{ row }">
               <span class="chip mono">{{ row.report_name }}</span>
               <el-button link size="small" class="copy-btn" @click="copyName(row.report_name)"><el-icon><DocumentCopy /></el-icon></el-button>
@@ -117,16 +128,6 @@
           </el-table-column>
           <el-table-column :label="t('rn.createdAt')" width="168" class-name="nowrap">
             <template #default="{ row }"><span class="num">{{ fmt(row.created_at) }}</span></template>
-          </el-table-column>
-          <el-table-column :label="t('rn.org')" min-width="100" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.factory_name || row.factory_code }}</template>
-          </el-table-column>
-          <el-table-column :label="t('rn.location')" width="80" align="center" prop="location" />
-          <el-table-column :label="t('rn.fileType')" width="96" align="center" prop="file_type" />
-          <el-table-column :label="t('rn.mode')" width="80" align="center" prop="mode_type" />
-          <el-table-column :label="t('rn.week')" width="56" align="center" prop="week" />
-          <el-table-column :label="t('rn.year')" width="56" align="center">
-            <template #default="{ row }">{{ yy(row.year_full) }}</template>
           </el-table-column>
           <el-table-column :label="t('common.actions')" width="64" align="center" fixed="right">
             <template #default="{ row }">
@@ -152,7 +153,7 @@
             <el-switch :model-value="o.enabled" size="small" :loading="busy === `opt${k.kind}${o.code}`" @change="(v: string | number | boolean) => toggleOption(k.kind, o.code, !!v)" />
           </div>
           <div class="opt-add">
-            <el-input v-model="newOpt[k.kind]" size="small" :placeholder="t('rn.optionPh', { x: k.sample })" maxlength="8" @keyup.enter="addOption(k.kind)" />
+            <el-input v-model="newOpt[k.kind]" size="small" :placeholder="t('rn.optionPh', { x: k.sample })" maxlength="16" @keyup.enter="addOption(k.kind)" />
             <el-button size="small" :loading="busy === `add${k.kind}`" @click="addOption(k.kind)">{{ t("rn.optionAdd") }}</el-button>
           </div>
         </div>
@@ -206,7 +207,12 @@ const loading = ref(false);
 const exporting = ref(false);
 const busy = ref("");
 
-const CODE_RE = /^[A-Z0-9]{1,8}$/;
+/** 选项值（可填任意字符，原样保留）：去首尾空格后 1～16 个字符，不能有换行、制表符等控制字符（与后端一致） */
+const CODE_MAX = 16;
+/** 按内容估算宽度（中文等宽字约 1 个字号，其余约 0.6 个字号），让长值、长名称不被截断；放不下时整行换行 */
+const textWidth = (s: string, font: number) => [...s].reduce((w, c) => w + (c.charCodeAt(0) > 0x2e80 ? font : font * 0.6), 0);
+const selWidth = (v: string) => Math.min(220, Math.max(84, Math.ceil(textWidth(v || "", 14) + 52)));
+const okCode = (s: string) => [...s].length >= 1 && [...s].length <= CODE_MAX && !/\p{C}/u.test(s);
 const yy = (y: number) => String(y % 100).padStart(2, "0");
 const who = (name: string | null, no: string | null) => (name && name !== no ? `${name}（${no}）` : no || name || "—");
 
@@ -247,10 +253,10 @@ const PICKS: { field: PickField; label: string; list: () => RnOption[] }[] = [
   { field: "file_type", label: "rn.fileType", list: () => enabledFileTypes.value },
   { field: "mode_type", label: "rn.mode", list: () => enabledModes.value },
 ];
-/** 下拉选或直接输入：转大写；须为 1～8 位大写字母或数字（写进名称），否则不改并提示 */
+/** 下拉选或直接输入：原样保留（去首尾空格）；不合格的不改并提示 */
 function setPick(field: PickField, v: string) {
-  const code = (v || "").trim().toUpperCase();
-  if (!CODE_RE.test(code)) {
+  const code = (v || "").trim();
+  if (!okCode(code)) {
     ElMessage.error(t("rn.optionCode"));
     return;
   }
@@ -307,6 +313,11 @@ const nextSerial = computed(() => {
 });
 const previewName = computed(() => (previewPrefix.value ? previewPrefix.value + nextSerial.value : ""));
 const previewLast = computed(() => (previewPrefix.value ? previewPrefix.value + (nextSerial.value + qty.value - 1) : ""));
+const previewWidth = computed(() => {
+  const n = previewName.value;
+  const tail = qty.value > 1 ? ` ～ ${nextSerial.value + qty.value - 1}` : "";
+  return Math.max(200, Math.ceil(textWidth(n + tail, 16) + 90));
+});
 const lastItems = ref<RnItem[]>([]);
 
 /** 选项载入后：组织不在授权内时取第一个；位置、文件类型、模式还没选或已停用时取第一个（直接输入的新值保留） */
@@ -481,8 +492,8 @@ function openOptions() {
   optDlg.value = true;
 }
 async function addOption(kind: string) {
-  const code = (newOpt[kind] || "").trim().toUpperCase();
-  if (!CODE_RE.test(code)) {
+  const code = (newOpt[kind] || "").trim();
+  if (!okCode(code)) {
     ElMessage.error(t("rn.optionCode"));
     return;
   }
@@ -529,11 +540,12 @@ usePageRefresh(reload);
 .yw.manual :deep(.el-input__wrapper) { background: var(--el-color-warning-light-9); box-shadow: 0 0 0 1px var(--el-color-warning) inset; }
 .back-wk { margin-left: -6px; }
 .preview {
-  flex: 1; min-width: 200px; display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 8px;
+  flex: 1; display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 8px;
   background: var(--el-color-primary-light-9); white-space: nowrap; overflow: hidden;
 }
 .preview b { font-size: 16px; color: var(--el-color-primary); }
 .preview.empty { background: var(--el-fill-color-light); color: var(--el-text-color-secondary); }
+.gen-group { flex: 1; display: flex; align-items: center; gap: 10px; }
 .gen-btn { min-width: 120px; }
 
 /* 刚生成 */
@@ -561,6 +573,6 @@ usePageRefresh(reload);
 .opt-row .off { color: var(--el-text-color-placeholder); text-decoration: line-through; }
 .opt-add { display: flex; gap: 6px; margin-top: 10px; }
 @media (max-width: 1199px) {
-  .preview { flex-basis: 100%; order: 9; }
+  .gen-group { flex-basis: 100%; order: 9; }
 }
 </style>

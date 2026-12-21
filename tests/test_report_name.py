@@ -167,18 +167,21 @@ def test_rn_batch_delete_hidden_not_reused_and_export(w, api, sql):
     res = api.call("GET", BASE + "/export", None, op)
     assert res.status == 200
     rows = xlsx_rows(res.raw)
-    assert rows[0] == list(rn.EXPORT_HEADERS)
-    assert [r[2] for r in rows[1:]] == [items[3]["report_name"], nxt["report_name"]]
+    # 与页面列表同一顺序（2026-12-21 确认）
+    head = ["序号", "工厂位置", "产品文件类型", "模式类型", "周", "年", "周流水号", "电子档测试报告名称", "创建人"]
+    assert rows[0] == [*head, "创建时间"]
+    assert [r[7] for r in rows[1:]] == [items[3]["report_name"], nxt["report_name"]]
 
 
 def test_rn_rejects_other_org_and_bad_options(w, api):
     mine, other = w.org(uid("O")[:10]), w.org(uid("O")[:10])
     op = w.user(_emp(), "operator", mine)
     assert _add(api, op, other, "AD").code == "REPORT_RN_FACTORY"
-    # 直接输入的值须为 1～8 位大写字母或数字（写进名称，不能带「-」）；不合格的不加进下拉
-    assert _add(api, op, mine, "Z-Z").code == "REPORT_RN_OPTION_CODE"
+    # 直接输入的值可为任意字符，但须 1～16 个、不能有换行 / 制表符；不合格的不加进下拉
     assert _add(api, op, mine, "AD", "").code == "REPORT_RN_OPTION_CODE"
-    assert _add(api, op, mine, "ABCDEFGHI").code == "REPORT_RN_OPTION_CODE"
+    assert _add(api, op, mine, "A" * 17).code == "REPORT_RN_OPTION_CODE"
+    assert _add(api, op, mine, "A\nB").code == "REPORT_RN_OPTION_CODE"
+    assert _add(api, op, mine, "A\tB").code == "REPORT_RN_OPTION_CODE"
     assert api.post(BASE, m(factory_code=mine, location="AD", mode_type="SM", idem_key="bad key!"), op).code == (
         "VALIDATION"
     )
@@ -193,7 +196,7 @@ def test_rn_options_managed_by_any_account(w, api, admin):
     ok(api.post(f"{BASE}/options/state", m(kind="mode", code="MM", enabled=False), aud))
     ok(api.post(f"{BASE}/options/state", m(kind="mode", code="MM", enabled=True), aud))
     assert api.post(f"{BASE}/options", m(kind="location", code="83"), admin).code == "REPORT_RN_OPTION_EXISTS"
-    assert api.post(f"{BASE}/options", m(kind="location", code="8-3"), admin).code == "REPORT_RN_OPTION_CODE"
+    assert api.post(f"{BASE}/options", m(kind="location", code="8\n3"), admin).code == "REPORT_RN_OPTION_CODE"
     assert api.post(f"{BASE}/options", m(kind="other", code="X"), admin).code == "VALIDATION"
     assert _one(_add(api, op, org, "83"))["report_name"].startswith("83-ENT-SM-")
     # 停用后不能再选，已登记的照常查得到；可重新启用
@@ -271,7 +274,7 @@ def test_rn_year_week_editable(w, api, sql, monkeypatch):
 
 
 def test_rn_options_typed_or_picked(w, api, sql):
-    """工厂位置、产品文件类型、模式类型可下拉选、也可直接输入：新值（转大写）自动加进下拉并留痕迹；停用的不能用；
+    """工厂位置、产品文件类型、模式类型可下拉选、也可直接输入：新值（原样保留）自动加进下拉并留痕迹；停用的不能用；
     产品文件类型不传为 ENT，默认选项 ENT 首次用到时自动补上。"""
     org = w.org(uid("O")[:10])
     op = w.user(_emp(), "operator", org)
@@ -279,8 +282,8 @@ def test_rn_options_typed_or_picked(w, api, sql):
     assert opts["file_type"] == "ENT" and [o["code"] for o in opts["file_types"]] == ["ENT"]
     # 不传文件类型：ENT
     assert _one(_add(api, op, org, "AD"))["report_name"].startswith("AD-ENT-SM-")
-    # 直接输入新值（小写转大写）：位置 a9、文件类型 rpt、模式 qc
-    body = m(factory_code=org, location="a9", file_type="rpt", mode_type="qc", idem_key=uid("k"))
+    # 直接输入新值（原样保留、去首尾空格）：位置 A9、文件类型 RPT、模式 QC
+    body = m(factory_code=org, location=" A9 ", file_type="RPT", mode_type="QC", idem_key=uid("k"))
     got = _one(api.post(BASE, body, op))
     assert got["report_name"].startswith("A9-RPT-QC-") and got["serial_no"] == 1 and got["file_type"] == "RPT"
     opts = ok(api.get(f"{BASE}/options", op))
@@ -299,3 +302,40 @@ def test_rn_options_typed_or_picked(w, api, sql):
     assert api.post(BASE, body, op).code == "REPORT_RN_OPTION"
     assert ok(api.get(BASE + q(file_type="RPT"), op))["total"] == 2
     assert ok(api.get(BASE + q(file_type="ENT"), op))["total"] == 1
+
+
+def test_rn_options_any_characters(w, api, sql):
+    """可填任意字符（2026-12-21）：中文、小写、「-」、空格都原样写进名称；区分大小写（ad 与 AD 各自排号）；
+    名称超过 64 个字符的不生成、不占号；「-」拼出的名称撞了已有的，不重复生成。"""
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+
+    def add(loc, ft, mode, qty=None):
+        body = m(factory_code=org, location=loc, file_type=ft, mode_type=mode, idem_key=uid("k"))
+        if qty is not None:
+            body["qty"] = qty
+        return api.post(BASE, body, op)
+
+    got = _one(add("深汕 A栋", "报告/v2", "qc_1"))
+    assert got["report_name"] == f"深汕 A栋-报告/v2-qc_1-{got['week']}-{got['year']:02d}-1"
+    assert got["location"] == "深汕 A栋" and got["file_type"] == "报告/v2" and got["mode_type"] == "qc_1"
+    opts = ok(api.get(f"{BASE}/options", op))
+    assert "深汕 A栋" in [o["code"] for o in opts["locations"]] and "报告/v2" in [o["code"] for o in opts["file_types"]]
+    # 区分大小写：ad 与 AD 是两个位置，各自从 1 起
+    assert _one(add("ad", "ENT", "SM"))["serial_no"] == 1
+    assert _one(add("AD", "ENT", "SM"))["serial_no"] == 1
+    assert ok(api.get(BASE + q(location="ad"), op))["total"] == 1
+    # 预览用的流水号也区分大小写
+    got = ok(api.get(f"{BASE}/seq" + q(location="深汕 A栋", year=got["year_full"], week=got["week"]), op))
+    assert got["last_no"] == 1
+    # 16 个字符的三项 + 50 个：名称最长 16*3 + 「-」5 个 + 周年 4 + 流水号 2 = 59，不超 64
+    long16 = "长" * 16
+    assert len(ok(add(long16, long16, long16, 50))["items"]) == 50
+    # 名称超过 64 个字符（流水号到 1 亿：50 + 「-周-年-」7 + 9 = 66）：不生成、不占号
+    sql.exec("UPDATE rpt_rn_seq SET last_no = 99999999 WHERE location = %s", long16)
+    assert add(long16, long16, long16).code == "REPORT_RN_NAME_LONG"
+    assert sql.count("SELECT last_no FROM rpt_rn_seq WHERE location = %s", long16) == 99999999
+    # 「-」拼出同一个名称：A-B + C 与 A + B-C 都是 A-B-C-…-1，后一个提示已存在，不重复生成
+    assert _one(add("A-B", "C", "SM"))["serial_no"] == 1
+    assert add("A", "B-C", "SM").code == "REPORT_RN_NAME_DUP"
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report WHERE report_name LIKE 'A-B-C-%%'") == 1
