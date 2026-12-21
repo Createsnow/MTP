@@ -17,7 +17,7 @@
 #   --yes                 run 时不再询问确认
 #
 # 脚本不做、也不检查备份：备份是手册里单独的一步，执行 run 之前手工做。
-# SQL 在同目录的 sql/ 下（__SRC__ / __DST__ 换成库名）；同步在一个事务里，出错整体回滚。
+# SQL 在同目录的 sql/ 下（__SRC__ / __DST__ 换成库名）；同步在一个事务里，出错整体回滚（sn 的自增值对齐在提交后另执行）。
 # 连接 MySQL 默认用 sudo 下的 mysql（本机 root）；GO_LIVE_MYSQL 可换成别的命令（只用于测试）。
 #
 # 退出码：0 通过；1 检查 / 核对有问题或执行失败；2 参数错误。
@@ -156,6 +156,18 @@ do_run() {
     return 1
   fi
   echo "  ✓ 已提交"
+  # 事务提交后的一步（sn：自增值对齐，ALTER 会隐式提交、不能放进事务）。出错时数据已提交，不能说「回滚」
+  if [[ -f $SQL_DIR/${ASPECT}_run_post.sql ]]; then
+    if ! render "${ASPECT}_run_post.sql" | $MYSQL_CMD --default-character-set=utf8mb4 -N -B 2>"$ERR"; then
+      echo "  ✗ 数据已提交，但提交后的一步（${ASPECT}_run_post.sql）执行失败，不要重跑 run："
+      sed 's/^/    /' "$ERR"
+      echo
+      do_verify
+      echo "按运维手册 $CODES「检查项处理」表处理核对报出的项。"
+      return 1
+    fi
+    echo "  ✓ 自增值已对齐"
+  fi
   echo
   do_verify
 }

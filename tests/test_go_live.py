@@ -24,12 +24,12 @@ SRC, DST = f"{DB}_golive_src", f"{DB}_golive_dst"
 pytestmark = pytest.mark.skipif(shutil.which("mysql") is None, reason="需要 mysql 命令行客户端")
 
 
-def go(*args: str) -> subprocess.CompletedProcess:
+def go(*args: str, script: Path = SCRIPT) -> subprocess.CompletedProcess:
     h, p = _host_port()
     env = {**os.environ, "GO_LIVE_MYSQL": f"mysql -h {h} -P {p} -u {USER}", "MYSQL_PWD": PASSWORD}
     extra = ["--src", SRC, "--dst", DST]
     return subprocess.run(
-        ["bash", str(SCRIPT), *args, *extra], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
+        ["bash", str(script), *args, *extra], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
     )
 
 
@@ -196,6 +196,11 @@ def test_go_live_accounts_then_sn(dbs):
     assert r.returncode == 0 and one(c, users) == 3, r.stdout
 
     # ---- 4.4 规则与号池
+    # 4.3 之后到停机前测试环境又建过批次：当天序号涨了、多了新的一天；正式库已有更大序号的保留
+    with c.cursor() as cur:
+        cur.execute(f"UPDATE {SRC}.sn_seq SET val = 9 WHERE name = 'PS-20261214'")
+        cur.execute(f"INSERT INTO {SRC}.sn_seq (name, val) VALUES ('PL-GL-20261221', 3), ('XO-GL-20261221', 2)")
+        cur.execute(f"INSERT INTO {DST}.sn_seq (name, val) VALUES ('XO-GL-20261221', 5)")
     rules = f"SELECT COUNT(*) FROM {DST}.sn_rule"
     items = f"SELECT COUNT(*) FROM {DST}.sn_item"
     # 测试库还有连接（后端没停）：不执行
@@ -233,6 +238,7 @@ def test_go_live_accounts_then_sn(dbs):
     with c.cursor() as cur:
         cur.execute(f"DROP TRIGGER {DST}.gl_fail")
     assert r.returncode == 1 and "事务已回滚" in r.stdout and one(c, rules) == 0 and one(c, items) == 0, r.stdout
+    assert one(c, f"SELECT val FROM {DST}.sn_seq WHERE name = 'PS-20261214'") == 7, "序号对齐在同一事务里，一起回滚"
     r = go("sn", "check")
     assert r.returncode == 0 and "检查通过" in r.stdout, r.stdout + r.stderr
     r = go("sn", "run", "--yes")
@@ -250,6 +256,10 @@ def test_go_live_accounts_then_sn(dbs):
     assert one(c, f"SELECT last_seq_dec FROM {DST}.sn_prefix_counter WHERE prefix = %s", p1) == 4
     assert one(c, f"SELECT own_generated FROM {DST}.sn_line_count WHERE bill_no = %s", dbs["bill"]) == 4
     assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_bill_ledger WHERE bill_no = %s", dbs["bill"]) == 1
+    # 批次号当天序号再对齐一次：取两边较大的（正式库当天不会建出与号上记着的测试期批次号同名的批次）
+    rows = _all(c, f"SELECT name, val FROM {DST}.sn_seq WHERE name REGEXP '^(PS|PL|XO)-'")
+    seqs = {x["name"]: x["val"] for x in rows}
+    assert seqs == {"PS-20261214": 9, "PL-GL-20261221": 3, "XO-GL-20261221": 5}, seqs
     # 号池自增值对齐测试库：新号不占删掉的号的 id
     with c.cursor() as cur:
         cur.execute("SET SESSION information_schema_stats_expiry = 0")
@@ -265,14 +275,33 @@ def test_go_live_accounts_then_sn(dbs):
     with c.cursor() as cur:
         cur.execute(f"UPDATE {SRC}.sn_prefix_counter SET last_seq_dec = 9 WHERE prefix = %s", (p1,))
         cur.execute(f"UPDATE {SRC}.sn_item SET status = 'ALLOCATED' WHERE seq_prefix = %s AND seq_dec = 1", (p1,))
+        cur.execute(f"UPDATE {SRC}.sn_seq SET val = 10 WHERE name = 'PS-20261214'")
     r = go("sn", "verify")
     assert r.returncode == 1 and "[4b]" in r.stdout and "[4c]" in r.stdout and p1 in r.stdout, r.stdout
+    assert "[4e]" in r.stdout and "PS-20261214" in r.stdout, r.stdout
     # 已同步过：再 run 被 2b 拦下，不改库
     r = go("sn", "run", "--yes")
     assert r.returncode == 1 and "[2b]" in r.stdout and one(c, items) == 4, r.stdout
     # 方面只有 accounts、sn（登记表不迁移）
     r = go("registers", "check")
     assert r.returncode == 2, r.stdout + r.stderr
+    c.close()
+
+
+def test_go_live_sn_post_step_fails(dbs, tmp_path):
+    """事务提交后的自增值对齐出错：不能说「回滚」（数据已提交），退出码 1，核对报 [4d]；重跑被 [2b] 拦下。"""
+    c = raw_conn(None)
+    r = go("accounts", "run", "--same-secret", "1", "--yes")
+    assert r.returncode == 0, r.stdout + r.stderr
+    # 拷一份脚本，把提交后的一步换成必然出错的语句
+    shutil.copytree(SCRIPT.parent, tmp_path / "go_live")
+    (tmp_path / "go_live" / "sql" / "sn_run_post.sql").write_text("SELECT * FROM __DST__.no_such_table;\n")
+    r = go("sn", "run", "--yes", script=tmp_path / "go_live" / "go_live.sh")
+    assert r.returncode == 1 and "数据已提交" in r.stdout and "事务已回滚" not in r.stdout, r.stdout
+    assert "[4d]" in r.stdout and "sn_item" in r.stdout, r.stdout
+    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_item") == 4
+    r = go("sn", "run", "--yes")
+    assert r.returncode == 1 and "[2b]" in r.stdout, r.stdout
     c.close()
 
 

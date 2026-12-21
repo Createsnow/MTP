@@ -1,5 +1,5 @@
 -- 运维手册 4.4.3 第 6 步：规则与号池从测试库原样带到正式库（go_live.sh sn run 调用）。
--- 第 3 步在一个事务里：中途出错整体回滚，库不改。第 4 步（自增值）在事务提交后执行。
+-- 一个事务：中途出错整体回滚，库不改。自增值对齐在事务提交后单独执行（sn_run_post.sql，ALTER 会隐式提交）。
 -- __SRC__ / __DST__ 由脚本换成测试库、正式库的库名。
 -- 只带规则与号池（及与号池拆不开的表）；交付批次、推送任务、转移单、订单变更提醒、生成任务、操作日志、
 -- 订单快照（金蝶同步）、登记管理都不带（运维手册 4.4.2）。
@@ -39,22 +39,10 @@ INSERT INTO __DST__.sn_bill_stat_dirty  SELECT * FROM __SRC__.sn_bill_stat_dirty
 INSERT INTO __DST__.sn_bill_ledger      SELECT * FROM __SRC__.sn_bill_ledger;
 INSERT INTO __DST__.sn_bill_ledger_line SELECT * FROM __SRC__.sn_bill_ledger_line;
 
+-- 3e. 批次号当天序号：再对齐一次（4.3 带过，之后到停机前测试环境可能又建过批次）。号上记着测试期的批次号，
+--     正式库当天的序号落后会建出同名批次，按批次号取号（接口 ⑤）就会带出测试期已交付的号。取两边较大的
+INSERT INTO __DST__.sn_seq (name, val)
+SELECT t.name, t.val FROM __SRC__.sn_seq t WHERE t.name REGEXP '^(PS|PL|XO)-'
+ON DUPLICATE KEY UPDATE val = GREATEST(__DST__.sn_seq.val, t.val);
+
 COMMIT;
-
--- 4. 自增值对齐（ALTER 会隐式提交，放在事务之后）：
---    号池 id 不复用——删号存档按原号池 id 存，新号占了删过的 id 再删会主键冲突；导入的号在号池里的流水即导入记录 id。
---    取测试库的自增值、两边现有最大 id + 1 中最大的（information_schema 的自增值可能是缓存，先关掉缓存）
-SET SESSION information_schema_stats_expiry = 0;
-SELECT GREATEST(IFNULL((SELECT auto_increment FROM information_schema.tables
-                        WHERE table_schema = '__SRC__' AND table_name = 'sn_item'), 1),
-                (SELECT IFNULL(MAX(id), 0) + 1 FROM __DST__.sn_item),
-                (SELECT IFNULL(MAX(id), 0) + 1 FROM __DST__.sn_item_deleted),
-                (SELECT IFNULL(MAX(item_id), 0) + 1 FROM __DST__.sn_item_sub_deleted)) INTO @ai;
-SET @s = CONCAT('ALTER TABLE __DST__.sn_item AUTO_INCREMENT = ', @ai);
-PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
-
-SELECT GREATEST(IFNULL((SELECT auto_increment FROM information_schema.tables
-                        WHERE table_schema = '__SRC__' AND table_name = 'sn_import_item'), 1),
-                (SELECT IFNULL(MAX(id), 0) + 1 FROM __DST__.sn_import_item)) INTO @ai;
-SET @s = CONCAT('ALTER TABLE __DST__.sn_import_item AUTO_INCREMENT = ', @ai);
-PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
