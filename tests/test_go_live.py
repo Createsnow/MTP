@@ -208,6 +208,15 @@ def test_go_live_accounts_then_sn(dbs):
     r = go("sn", "run", "--yes")
     busy.close()
     assert r.returncode == 1 and "[2c]" in r.stdout and one(c, rules) == 0, r.stdout
+    # 没选库、但事务里用着测试库的表（如 Navicat 开着事务）：也拦下
+    idle = raw_conn(None)
+    with idle.cursor() as cur:
+        cur.execute("START TRANSACTION")
+        cur.execute(f"SELECT COUNT(*) FROM {SRC}.sn_rule")
+    r = go("sn", "check")
+    idle.rollback()
+    idle.close()
+    assert r.returncode == 1 and "[2c]" in r.stdout and f"{SRC}.sn_rule" in r.stdout, r.stdout
     # 切换前测试库要处理完的：未确认的交付批次（2d）、暂停交付（2e）、未处理的订单变更提醒（2f）、正在生成（2g）
     with c.cursor() as cur:
         cur.execute(

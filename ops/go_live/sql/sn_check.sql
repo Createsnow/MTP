@@ -56,9 +56,20 @@ FROM (SELECT 'sn_rule' AS t, COUNT(*) AS n FROM __DST__.sn_rule
 WHERE x.n > 0;
 
 -- 2c. 两个库都没有连接（两边后端已停；也关掉连着的 Navicat 等）。测试库还连着就可能还在出号
+--     前半：当前库是这两个库的连接。后半：没选库（或选了别的库）、但正用着这两个库的表的连接（语句执行中或事务没结束，
+--     按元数据锁查）；没选库、也没在用的空闲连接查不到，停后端、关客户端仍按手册做
 SELECT '2c', CONCAT('连接 id=', id, ' ', user, '@', host, ' 正连着 ', db)
 FROM information_schema.processlist
-WHERE db IN ('__SRC__', '__DST__') AND id <> CONNECTION_ID();
+WHERE db IN ('__SRC__', '__DST__') AND id <> CONNECTION_ID()
+UNION ALL
+SELECT '2c', CONCAT('连接 id=', t.processlist_id, ' ', IFNULL(t.processlist_user, '-'), '@', IFNULL(t.processlist_host, '-'),
+                    ' 正用着 ', MIN(CONCAT(ml.object_schema, '.', ml.object_name)))
+FROM performance_schema.metadata_locks ml
+JOIN performance_schema.threads t ON t.thread_id = ml.owner_thread_id
+WHERE ml.object_type = 'TABLE' AND ml.object_schema IN ('__SRC__', '__DST__')
+  AND t.processlist_id IS NOT NULL AND t.processlist_id <> CONNECTION_ID()
+  AND (t.processlist_db IS NULL OR t.processlist_db NOT IN ('__SRC__', '__DST__'))
+GROUP BY t.processlist_id, t.processlist_user, t.processlist_host;
 
 -- 2d. 测试库没有未确认、失败的交付批次（批次不带：号在这些批次里时正式库再也取不出、推不出，MES 对这些批次的回执、
 --     取批在正式库报 BATCH_NOT_FOUND）。在测试环境处理完：等回执、人工确认或作废
