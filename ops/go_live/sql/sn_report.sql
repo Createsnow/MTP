@@ -8,7 +8,7 @@ SELECT c.prefix, c.last_seq_dec AS prefix_top,
      + (SELECT COUNT(DISTINCT s.seq_pi_no) FROM __DST__.sn_item_sub s WHERE s.seq_prefix = c.prefix) AS pis
 FROM __DST__.sn_prefix_counter c
 ORDER BY c.prefix;
--- 号的状态：待推送且还没进批次的（to_push_new），正式环境开「对接 MES」后在分配页重新推送
+-- 号的状态：各状态枚数，to_push_new 为待推送且还没进批次的号；只用于与测试环境核对（带过去的号只为防重，不用推送）
 SELECT status, delivery_mode, COUNT(*) AS qty,
        SUM(status = 'TO_PUSH' AND delivery_batch_no IS NULL) AS to_push_new,
        SUM(origin = 'IMPORT') AS imported
