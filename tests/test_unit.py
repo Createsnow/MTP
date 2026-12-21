@@ -426,11 +426,12 @@ RELEASED_MIGRATIONS = {
     # 2026-12-17 托号登记改为复制 0832箱号登记：V1 里原托号登记的三张 rpt_plt_ 表（装托单、托、箱号段）换成
     # rpt_plt_pi、rpt_plt_batch（同 0832箱号登记的两张表）。
     # 2026-12-18 报告命名排号的三张 rpt_rn_ 表与默认下拉选项写进 V1（同 0832箱号登记、托号登记）。
-    # 校验和随之变化，开发 / 测试库按运维手册 6.3 重建
+    # 校验和随之变化，开发库按运维手册 6.3 重建。
+    # 2026-12-21 起 V1 真正冻结：测试库里有业务方真实出的号（要连号池一起带到正式库），改 V1 就要重建测试库、清空号池；
+    # 正式库按这一版 V1 建库后更不能改。表结构变化一律新增 V2 起的增量脚本
     "V1__init.sql": -2057861353,
-    # 前缀历史水位 + 前缀历史用量（2026-12-14）：正式库只从测试库带规则、不带号时防重，规则库显示测试库的用量
-    # （运维手册 4.4）
-    "V2__prefix_floor.sql": 1492095834,
+    # 原 V2__prefix_floor.sql（前缀历史水位、历史用量，为「只带规则、不带号」设计）从未在测试库执行，2026-12-21 删除：
+    # 上线改为连号池一起带到正式库（运维手册 4.4），不再需要水位。版本号 2 留给二期第一个增量脚本。
 }
 
 
@@ -440,9 +441,6 @@ def test_released_migrations_frozen():
     assert list(ours)[: len(RELEASED_MIGRATIONS)] == list(RELEASED_MIGRATIONS), list(ours)
     for script, checksum in RELEASED_MIGRATIONS.items():
         assert ours[script].checksum() == checksum, f"{script} 已发布，不能再改：表结构变化新增 V{{n}} 脚本"
-    # V2 只新建两张空表，不改 V1 的表、不动已有数据（在用的测试库升级时自动执行，不用重建）
-    v2 = ours["V2__prefix_floor.sql"].statements()
-    assert [x.split(" (")[0] for x in v2] == ["CREATE TABLE sn_prefix_floor", "CREATE TABLE sn_prefix_floor_usage"], v2
 
 
 def test_migration_flyway_checksum():
@@ -502,9 +500,9 @@ def test_migration_flyway_checksum():
     ):
         assert f"CREATE TABLE {table}" in text, table
     # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：
-    # V1 的 58 张 + V2 的 2 张
+    # V1 的 58 张（46 张 sn_ 表 + 登记管理 12 张 rpt_ 表）
     tables = schema_tables()
-    assert len(tables) == len(set(tables)) == 60, tables
+    assert len(tables) == len(set(tables)) == 58, tables
     for table in tables:
         assert create_statement(table).startswith(f"CREATE TABLE {table} "), table
     assert "ADDED_TABLES" not in ours["V1__init.sql"].text() and "补建" not in ours["V1__init.sql"].text()

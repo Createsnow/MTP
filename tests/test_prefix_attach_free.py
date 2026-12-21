@@ -5,7 +5,6 @@
   编不出的（紧跟前缀的字符不同、前连接符相同而后连接符第一个字符不同）不提示、不查；
 - 登记记住附件项次段（custom_json 的 fmt 六项），同一 PI 两张单据同一前缀、不同附件项次段各按各的；
   变更（六）之前只记了三项的登记照常按流水格式解析；
-- 有历史水位的前缀：可能重号的附件项次段仍锁定（RULE_PREFIX_ATTACH_LOCKED），编不出相同号的可以；
 - 开着上限自动突破、同一流水格式与附件项次段只是后缀 / 米数 / 单位不同：加位前后可能拼出相同的号，原来不提示、
   生成撞号整次回滚（GEN_DUPLICATE_SN），现在提示重号风险（tail）、生成时逐号查重、确认后跳过。"""
 
@@ -143,29 +142,6 @@ def test_registration_remembers_attach(w, sql):
     sql.exec("UPDATE sn_bill_rule SET custom_json = %s WHERE bill_no = %s", '{"fmt": [10, 4, "0123456789"]}', b)
     w.generate(pi, lines=[(b, 2)])
     assert sns(sql, pi, b) == [f"{pre}0002", f"{pre}0004"]
-
-
-def test_floor_prefix_keeps_unsafe_attach_locked(w, sql):
-    """有历史水位的前缀（水位以下的号在测试库、查不到）：可能重号的附件项次段仍锁定，编不出相同号的可以。"""
-    org = w.org(uid("O")[:10])
-    pre = P()
-    _, pi, bill = mk(w, ("M1", 3, "100", "1"), org=org)
-    ok(w.select(pi, [(bill, 1)], custom=plain(pre)))
-    w.generate(pi)
-    ok(w.delete(pi, bills=[bill]))
-    sql.exec("DELETE FROM sn_item_deleted WHERE seq_prefix = %s", pre)
-    sql.exec(
-        "INSERT INTO sn_prefix_floor(prefix, floor_seq_dec, src_db, created_by, created_at) "
-        "VALUES (%s, 3, 'sn_test', 'test', UTC_TIMESTAMP())",
-        pre,
-    )
-    _, p2, b2 = mk(w, ("M1", 1, "100", "1"), org=org)
-    r = w.select(p2, [(b2, 1)], custom=att(pre, head=""))
-    assert r.code == "RULE_PREFIX_ATTACH_LOCKED", r.body
-    ok(w.select(p2, [(b2, 1)], custom=att(pre)))
-
-
-# ---------------------------------------------------------------- 后缀不同 + 上限自动突破
 
 
 def test_grow_suffix_variant_risk_and_skip(w, sql):

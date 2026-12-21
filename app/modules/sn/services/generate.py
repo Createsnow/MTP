@@ -3,8 +3,6 @@
 以规则前缀为排号基准：一个 PI 一个规则前缀（rules.pi_rule 登记）；同一前缀下各 PI、各单据共用一套十进制流水，
 每次生成都接在前缀最大号（sn_prefix_counter；生成时只增，删前缀最后一段时按现存号退回，见 deletion）之后。
 号上记 seq_prefix，(seq_prefix, seq_dec) 唯一。
-从测试库带过来的前缀另有历史水位（sn_prefix_floor，见 rules.prefix_floor）：水位及以下的号在测试库、没有带过来，
-最大号不低于水位、空号段与手动起止号只在水位之后，正式库不会再编出测试库的号。
 
 生成：在一张 PI 下整单（勾选单据）或按物料行（点选）生成，须先勾选；最小单位是物料行——范围内每个还有额度的物料行
 一次生成它的全部额度，不拆成两次。排号顺序（_gen_order）：先按附件项次从小到大（按数字比）；同项次时，
@@ -221,12 +219,11 @@ def bill_prefixes(pi: str, bills) -> dict[str, str | None]:
 
 
 def gap_segments(prefix: str | None, last: int | None = None) -> list[tuple[int, int]]:
-    """前缀流水 1..最大号之间没有号占用的连续段（升序）：删号腾出、起始号跳过的流水，同前缀各 PI 都能用。
-    只在历史水位（rules.prefix_floor）之后找：水位及以下的号在测试库、没有带过来，不是空号段（手动起止号也取不到）。"""
+    """前缀流水 1..最大号之间没有号占用的连续段（升序）：删号腾出、起始号跳过的流水，同前缀各 PI 都能用。"""
     if not prefix:
         return []
     top = rules.prefix_last(prefix) if last is None else last
-    low = rules.prefix_floor(prefix)
+    low = 0
     if top <= low:
         return []
     out = [
@@ -283,8 +280,7 @@ def free_segments(prefix: str | None, last: int | None = None) -> list[dict]:
     raw = gap_segments(prefix, top)
     if not raw:
         return []
-    # 只取现在没有号占用的流水；同一流水删过多次取最后一次（号池 id 自增不复用，大的在后）；
-    # 与 gap_segments 同样只看历史水位之后（删掉的号都落在空号段里）
+    # 只取现在没有号占用的流水；同一流水删过多次取最后一次（号池 id 自增不复用，大的在后）
     marked = [
         (int(r["s"]), int(r["e"]), r["bill_no"])
         for r in db.all(
@@ -297,7 +293,7 @@ def free_segments(prefix: str | None, last: int | None = None) -> list[dict]:
             "AND NOT EXISTS (SELECT 1 FROM sn_item i WHERE i.seq_prefix = d.seq_prefix AND i.seq_dec = d.seq_dec)"
             ") t GROUP BY bill_no, g ORDER BY s",
             prefix,
-            rules.prefix_floor(prefix),
+            0,
             top,
         )
     ]

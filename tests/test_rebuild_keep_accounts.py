@@ -35,7 +35,8 @@ RPT = [
 
 
 def _history(c) -> None:
-    """迁移记录：当前全部建表脚本都已执行（V1、V2…），校验和是旧的（12345 + 版本序号），重建后应改成当前的。"""
+    """迁移记录：当前全部建表脚本都已执行（V1 及之后的增量脚本），校验和是旧的（12345 + 版本序号），
+    重建后应改成当前的。"""
     c.execute(HISTORY_DDL)
     for rank, m in enumerate(migrations(), 1):
         c.execute(
@@ -189,11 +190,9 @@ def test_rebuild_keeps_accounts_and_rebuilds_others(cur) -> None:
     assert [(r["name"], r["val"]) for r in cur.fetchall()] == [("PL-110-20261101", 2), ("PS-110-20261101", 7)]
     cur.execute("SELECT id, last_message FROM sn_sync_state")
     assert [(r["id"], r["last_message"]) for r in cur.fetchall()] == [(1, "")]
-    # 迁移记录：各建表脚本（V1、V2…）的校验和改成当前脚本的
+    # 迁移记录：各建表脚本（V1 及之后的增量脚本）的校验和改成当前脚本的
     cur.execute(f"SELECT version, checksum FROM {HISTORY} ORDER BY installed_rank")
     assert [(r["version"], r["checksum"]) for r in cur.fetchall()] == [(m.version, m.checksum()) for m in migrations()]
-    # V2 的前缀历史水位表也按建表脚本重建（空表）
-    assert "sn_prefix_floor" in v1_tables and rk.diff_table(cur, "sn_prefix_floor", sql["sn_prefix_floor"]) == []
     # 比对、搬数据用的临时表不留
     cur.execute("SHOW TABLES LIKE 'tmp\\_rebuild\\_%'")
     assert cur.fetchall() == ()
@@ -231,12 +230,16 @@ def test_refuses_without_history(cur) -> None:
 
 
 def test_refuses_until_latest_migration_applied(cur) -> None:
-    """库还没执行 V2（代码已更新、服务还没启动过）：先启动一次再重建，否则重建出的 V2 表与迁移记录对不上。
-    只给这一条（表结构等库到了当前脚本再比）。"""
-    cur.execute(f"DELETE FROM {HISTORY} WHERE version = '2'")
-    cur.execute("DROP TABLE sn_prefix_floor")
+    """库还没执行最新的建表脚本（代码已更新、服务还没启动过）：先启动一次再重建，否则重建出的表与迁移记录对不上。
+    只给这一条（表结构等库到了当前脚本再比）。迁移记录里先放一行基线（版本 0），删掉最新脚本那行后记录不为空。"""
+    last = migrations()[-1].version
+    cur.execute(
+        f"INSERT INTO {HISTORY} VALUES (0,'0','<< Flyway Baseline >>','BASELINE','<< Flyway Baseline >>',NULL,"
+        "'appuser',NOW(),0,1)"
+    )
+    cur.execute(f"DELETE FROM {HISTORY} WHERE version = %s", (last,))
     bad = rk.problems(rk.inspect(cur))
-    assert len(bad) == 1 and "还没执行 V2" in bad[0] and "启动一次" in bad[0], bad
+    assert len(bad) == 1 and f"还没执行 V{last}" in bad[0] and "启动一次" in bad[0], bad
     # 库比代码新（有当前建表脚本没有的迁移）也不执行
     cur.execute(f"INSERT INTO {HISTORY} VALUES (9,'99','future','SQL','V99__x.sql',1,'appuser',NOW(),1,1)")
     assert any("V99" in b and "库比代码新" in b for b in rk.problems(rk.inspect(cur)))

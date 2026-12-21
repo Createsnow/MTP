@@ -421,13 +421,6 @@ def spec_of(v: dict) -> codec.Spec:
     )
 
 
-def attach_text(s: codec.Spec) -> str:
-    """附件项次段的说明（锁定提示用）：前连接符「-」+ 附件项次 + 后连接符「-」/ 不带附件项次。"""
-    if not s.with_attach:
-        return "不带附件项次"
-    return f"前连接符「{s.attach_head}」+ 附件项次 + 后连接符「{s.attach_tail}」"
-
-
 def format_text(s: codec.Spec, inc: Inc | None = None) -> str:
     """格式说明：HX + 6 位 10 进制流水 + - + 米数（补足 5 位）+ M + 单位 + A。
     带识别码（inc）时前缀写成 HX + 识别码（0~9）（+ 固定字符）。"""
@@ -609,8 +602,7 @@ def check_prefix(
     """前缀能否给一个（归属 pi 的；pi = None 为尚未归属）版本用；区分大小写。
     - 已有同前缀的版本（不含 exclude_version）：规则库保存（pi 为空）时 RULE_PREFIX_CONFLICT（一个前缀一条规则）。
       别的 PI 已用的前缀可共用：同一前缀下各 PI 共用一套流水（sn_prefix_counter、号上的 seq_prefix 唯一）；流水格式、
-      附件项次段可以不同（2026-12-16 变更（五）、（六），只提示重号风险、生成时逐号查重、单据有号时按单据锁定），
-      只有带历史水位的前缀下可能重号的仍拦（RULE_PREFIX_FORMAT_LOCKED / RULE_PREFIX_ATTACH_LOCKED）。
+      附件项次段可以不同（2026-12-16 变更（五）、（六），只提示重号风险、生成时逐号查重、单据有号时按单据锁定）。
     - 规则库保存（pi 为空）时前缀已是别的规则的前缀（含带识别码的规则的前缀层）：RULE_PREFIX_CONFLICT。
     - 与别的普通前缀（2026-12-15）、识别码前缀层及其号段（2026-12-16）互为开头不拦：只提示重号风险，见
       overlap_risks；生成时逐号查重，见 generate。
@@ -750,8 +742,6 @@ def _prefix_rules(
         ):
             raise biz(ErrorCode.RULE_PREFIX_CONFLICT, prefix=prefix)
     every = db.all("SELECT * FROM sn_rule_version WHERE prefix = %s" + (" FOR UPDATE" if lock else ""), prefix)
-    # 前缀已腾空、只归本 PI（见 prefix_released）
-    free = pi is not None and spec is not None and prefix_released(prefix, pi)
     for v in every:
         if v["id"] == exclude_version:
             continue
@@ -761,24 +751,6 @@ def _prefix_rules(
             raise biz(ErrorCode.RULE_PREFIX_CONFLICT, prefix=prefix)
     # 流水格式（进制、流水位数、字符表，2026-12-16 变更（五））与附件项次段（带不带、前后连接符，2026-12-16 变更（六））
     # 都不按前缀锁定：不同时只提示重号风险（overlap_risks），生成时逐号查重；单据有号时按单据锁定（check_bills_locked）
-    # 有历史水位的前缀（prefix_floor：水位以下的号在测试库、没有带过来）：生成时逐号查重查不到那些号，可能编出相同号的
-    # 别的流水格式 / 附件项次段（format_pair_safe 判不了安全）仍按前缀锁定；编不出相同号的（如同字符表只改位数）照常可以
-    if spec is not None and pi is not None and not free and prefix_floor(prefix) > 0:
-        grow = prefix_grow(prefix)
-        mine = lock_key(spec)
-        for key, e in _prefix_formats(prefix, exclude_version).items():
-            for x in e["specs"]:
-                if lock_key(x) == mine or format_pair_safe(spec, x, grow):
-                    continue
-                if key != serial_key(spec):
-                    raise biz(
-                        ErrorCode.RULE_PREFIX_FORMAT_LOCKED,
-                        prefix=prefix,
-                        base=key[0],
-                        seq_len=key[1],
-                        charset=key[2],
-                    )
-                raise biz(ErrorCode.RULE_PREFIX_ATTACH_LOCKED, prefix=prefix, used=attach_text(x))
 
 
 #: 重号风险最多列出几个前缀
@@ -1349,14 +1321,11 @@ def _inc_rows(head: str) -> list[dict]:
 
 
 def _live(prefix: str, memo: dict[str, bool] | None = None) -> bool:
-    """这个完整前缀（号段）上现在还有号（不论号已转到哪张 PI）。有历史水位的前缀（prefix_floor > 0：号在测试库、没有
-    带过来）也算有号：规则不能删、前缀不算腾空 / 废弃（格式锁定，与它互为开头的前缀照常拦下）。"""
+    """这个完整前缀（号段）上现在还有号（不论号已转到哪张 PI）。"""
     if memo is not None and prefix in memo:
         return memo[prefix]
-    hit = (
-        db.exists("SELECT EXISTS(SELECT 1 FROM sn_item WHERE seq_prefix = %s)", prefix)
-        or db.exists("SELECT EXISTS(SELECT 1 FROM sn_item_sub WHERE seq_prefix = %s)", prefix)
-        or prefix_floor(prefix) > 0
+    hit = db.exists("SELECT EXISTS(SELECT 1 FROM sn_item WHERE seq_prefix = %s)", prefix) or db.exists(
+        "SELECT EXISTS(SELECT 1 FROM sn_item_sub WHERE seq_prefix = %s)", prefix
     )
     if memo is not None:
         memo[prefix] = hit
@@ -2335,9 +2304,7 @@ def _group_key(v: dict) -> str:
 
 def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> dict:
     """前缀详情：用这个前缀的各 PI 占的流水（号池里流水归属该 PI、挂在这个前缀的版本上的号：最小、最大流水与枚数，
-    含已转出的）、PI 自己生成的最大号与前缀最大号。前缀须有授权范围内能看到的规则。
-    正式库从测试库带过来的前缀（运维手册 4.4，号没带）：测试库里的用量（sn_prefix_floor_usage，V2）并进来一起算，
-    carried_qty 为其中测试库的枚数（页面不单独显示，只显示合计）；没有记录的前缀与原来相同（carried_qty 为 0）。"""
+    含已转出的）、PI 自己生成的最大号与前缀最大号。前缀须有授权范围内能看到的规则。"""
     prefix = util.trim(prefix_in)
     vsql, args = _visible_sql(facs)
     # 自增前缀（前缀层文本）：组内是各 PI 的号段（ABC0、ABC1…），按 inc_head 取；同名的普通前缀与识别码前缀层挂在
@@ -2384,28 +2351,10 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
                 *vids,
             )
         }
-        carried = {
-            row["pi_no"]: row
-            for row in db.all(
-                "SELECT pi_no, MIN(min_seq_dec) lo, MAX(max_seq_dec) hi, SUM(qty) n "
-                f"FROM sn_prefix_floor_usage WHERE slot = %s AND pi_no IN ({m}) "
-                f"AND rule_version_id IN ({marks(len(vids))}) GROUP BY pi_no",
-                role,
-                *pis,
-                *vids,
-            )
-        }
         for p in pis:
             u = used.get(p)
             lo, hi, n = (int(u["lo"]), int(u["hi"]), int(u["n"])) if u else (0, 0, 0)
-            # 测试库带过来的用量（号不在本库号池）：与本库的号合在一起算范围、枚数
-            h = carried.get(p)
-            cn = 0 if h is None else int(h["n"] or 0)
-            if cn:
-                lo = int(h["lo"]) if n == 0 else min(lo, int(h["lo"]))
-                hi = max(hi, int(h["hi"]))
-                n += cn
-            # PI 在这个前缀（第二 SN 前缀按第二 SN）下自己生成到的最大号 = 上面的最大流水（含测试库带过来的）。
+            # PI 在这个前缀（第二 SN 前缀按第二 SN）下自己生成到的最大号 = 上面的最大流水。
             # 不取 sn_pi_counter / pi_top_seq：那是整张 PI 的，按单据选规则后一张 PI 可用几个前缀，第一、第二 SN
             # 也各有前缀，混在一起会把别的前缀的大流水显示到这里
             top = hi
@@ -2427,17 +2376,14 @@ def prefix_usage(prefix_in: str | None, facs: tuple[str, ...] | None = None) -> 
                     # 最小到最大流水之间有没有号的流水（删号、跳号、别的 PI 占用）
                     "has_gap": n > 0 and hi - lo + 1 > n,
                     "top_seq": top,
-                    # 其中测试库带过来的枚数（运维手册 4.4：号在测试库，本库号池没有）
-                    "carried_qty": cn,
-                    # 使用日期（2026-12-17）：本 PI 在这个前缀下首次生成号的时间（本库号池里最早的号；测试库带过来的号
-                    # 没有时间、还没生成过号的为空）
+                    # 使用日期（2026-12-17）：本 PI 在这个前缀下首次生成号的时间（号池里最早的号；还没生成过号的为空）
                     "first_at": util.fmt(u["first_at"]) if u else None,
                 }
             )
         out.sort(key=lambda x: (x["min_seq"] == 0, x["min_seq"], x["pi_no"]))
     return {
         # 各规则在这个前缀下的开始 SN、当前最大 SN（见 _rule_sn_range）
-        "rule_sns": _rule_sn_range(every, items, "sn2" if role == SLOT2 else "sn", role),
+        "rule_sns": _rule_sn_range(every, items, "sn2" if role == SLOT2 else "sn"),
         "prefix": prefix,
         "base": spec.base,
         "seq_len": spec.seq_len,
@@ -2584,17 +2530,14 @@ def dup_segments_of(plan: dict, prefixes: set[str]) -> tuple[list[dict], bool]:
     return segs, bool(dup.get("truncated")) and bool(segs)
 
 
-def _rule_sn_range(every: list[dict], items: str, col: str, role: int = SLOT1) -> list[dict]:
+def _rule_sn_range(every: list[dict], items: str, col: str) -> list[dict]:
     """前缀详情里各规则的开始 SN、当前最大 SN：号池里挂在这条规则（这个前缀上的各版本）上的号，流水最小、最大的
     那两枚。还没有号时 max_sn 为空，start_sn 为按规则在这个前缀上最新的版本从流水 1 起的示例号（米数、单位用示例值），
-    start_sample 为 True。只查当前这一个前缀（按前缀 + 流水的索引）。
-    从测试库带过来的前缀（运维手册 4.4）：测试库里的号（sn_prefix_floor_usage，V2）一起比，开始 SN 是测试库的第一枚。"""
+    start_sample 为 True。只查当前这一个前缀（按前缀 + 流水的索引）。"""
     by_rule: dict[int, list[dict]] = {}
     for v in every:
         by_rule.setdefault(v["rule_id"], []).append(v)
     got: dict[int, list] = {}
-    # 测试库带过来的号（不在本库号池，运维手册 4.4）：最小、最大流水的 SN 文本记在 sn_prefix_floor_usage 里
-    carried: dict[tuple[str, int], str] = {}
     prefixes = sorted({v["prefix"] for v in every})
     if prefixes:
         vids = [v["id"] for v in every]
@@ -2605,17 +2548,6 @@ def _rule_sn_range(every: list[dict], items: str, col: str, role: int = SLOT1) -
             *prefixes,
             *vids,
         )
-        for h in db.all(
-            "SELECT rule_version_id vid, prefix, min_seq_dec, min_sn, max_seq_dec, max_sn FROM sn_prefix_floor_usage "
-            f"WHERE slot = %s AND prefix IN ({marks(len(prefixes))}) AND rule_version_id IN ({marks(len(every))}) "
-            "AND qty > 0",
-            role,
-            *prefixes,
-            *vids,
-        ):
-            carried[(h["prefix"], int(h["min_seq_dec"]))] = h["min_sn"]
-            carried[(h["prefix"], int(h["max_seq_dec"]))] = h["max_sn"]
-            rows.append({"vid": h["vid"], "seq_prefix": h["prefix"], "lo": h["min_seq_dec"], "hi": h["max_seq_dec"]})
         rid_of = {v["id"]: v["rule_id"] for v in every}
         for r in rows:
             cur = got.setdefault(rid_of[r["vid"]], [None, None])
@@ -2623,8 +2555,8 @@ def _rule_sn_range(every: list[dict], items: str, col: str, role: int = SLOT1) -
                 cur[0] = (r["seq_prefix"], int(r["lo"]))
             if cur[1] is None or r["hi"] > cur[1][1]:
                 cur[1] = (r["seq_prefix"], int(r["hi"]))
-    keys = sorted({k for lo_hi in got.values() for k in lo_hi if k not in carried})
-    sns: dict[tuple[str, int], str] = {k: v for k, v in carried.items() if v}
+    keys = sorted({k for lo_hi in got.values() for k in lo_hi})
+    sns: dict[tuple[str, int], str] = {}
     if keys:
         cond = " OR ".join(["(seq_prefix = %s AND seq_dec = %s)"] * len(keys))
         for r in db.all(
@@ -3609,29 +3541,11 @@ def prefix_grow(prefix: str) -> bool:
     return True if v is None else bool(v)
 
 
-def prefix_floor(prefix: str | None) -> int:
-    """前缀历史水位（sn_prefix_floor，V2）：正式库上线时从测试库带来的前缀最大流水（运维手册 4.4）。水位及以下的流水
-    视为已用（号在测试库、没有带过来）：生成接在它之后、不算空号段、删号退回不低于它、前缀算「有号」（_live）。
-    没有记录为 0，与原来完全相同。"""
-    if not prefix:
-        return 0
-    return int(db.scalar("SELECT floor_seq_dec FROM sn_prefix_floor WHERE prefix = %s", prefix) or 0)
-
-
 def prefix_last(prefix: str | None) -> int:
-    """前缀最大流水（生成时只增；删号删到前缀最后一段时退回到现存号的最大流水，见 deletion）；没有为 0。
-    不低于前缀历史水位（prefix_floor）：带过来的前缀接着测试库的最大号编。"""
+    """前缀最大流水（生成时只增；删号删到前缀最后一段时退回到现存号的最大流水，见 deletion）；没有为 0。"""
     if not prefix:
         return 0
-    return int(
-        db.scalar(
-            "SELECT GREATEST(COALESCE((SELECT last_seq_dec FROM sn_prefix_counter WHERE prefix = %s), 0), "
-            "COALESCE((SELECT floor_seq_dec FROM sn_prefix_floor WHERE prefix = %s), 0))",
-            prefix,
-            prefix,
-        )
-        or 0
-    )
+    return int(db.scalar("SELECT last_seq_dec FROM sn_prefix_counter WHERE prefix = %s", prefix) or 0)
 
 
 def capacity(spec: codec.Spec, grow: bool | None = None) -> dict | None:

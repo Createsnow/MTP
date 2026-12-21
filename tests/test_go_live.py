@@ -1,4 +1,4 @@
-"""上线迁移脚本 ops/go_live/go_live.sh（运维手册 4.3 账户、4.4 规则、4.5 登记表）：在真实 MySQL 上按手册的顺序跑一遍。
+"""上线迁移脚本 ops/go_live/go_live.sh（运维手册 4.3 账户、4.4 规则与号池）：在真实 MySQL 上按手册的顺序跑一遍。
 
 为了不受其他用例的数据影响，另建两个库：
 - 源库（模拟 sn_test）：按建表脚本建空库，只放本用例造的账户、组织、规则和号（从测试库按条件复制）；
@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 from conftest import DB, PASSWORD, USER, _host_port, m, ok, raw_conn, uid
-from test_prefix_floor import P, custom, mk
 
 from app.db.migrate import migrations
 
@@ -61,6 +60,21 @@ def one(conn, s: str, *args):
         return None if row is None else next(iter(row.values()))
 
 
+def P() -> str:
+    return "F" + uid("").replace("-", "")
+
+
+def mk(w, *lines, org=None):
+    org = org or w.org(uid("O")[:10])
+    pi, bill = uid("PI"), uid("MO")
+    w.order(bill, org, "C1", pi, *lines)
+    return org, pi, bill
+
+
+def custom(prefix: str, **kv) -> dict:
+    return m(prefix=prefix, base=10, seq_len=4, with_length=False) | kv
+
+
 @pytest.fixture
 def dbs(w, sql):
     """造数据（测试库里），再建源库、目标库；返回本用例的标识。"""
@@ -71,7 +85,7 @@ def dbs(w, sql):
     op = uid("OP")[:16]
     w.user(op, "operator", None, [a, b])
     _, mes_emp = w.mes_account(a)
-    # 第一 SN 前缀 p1、第二 SN 前缀 p2，各 5 枚
+    # 第一 SN 前缀 p1、第二 SN 前缀 p2，各 5 枚；删掉最后一枚（号池 id 最大的进删号存档，前缀最大号退回 4）
     _, pi, bill = mk(w, ("M1", 5), org=a)
     ok(w.api.post("/api/generate/dual", m(pi_no=pi, dual=True), w.admin))
     p1, p2 = P(), P()
@@ -82,6 +96,7 @@ def dbs(w, sql):
         )
     )
     w.generate(pi)
+    ok(w.delete(pi, start_sn=f"{p1}0005", reason="go-live test"))
 
     fresh(SRC)
     fresh(DST)
@@ -103,14 +118,31 @@ def dbs(w, sql):
     rm = ",".join(["%s"] * len(rids))
     copy(c, "sn_rule", f"id IN ({rm})", *rids)
     copy(c, "sn_rule_version", f"rule_id IN ({rm})", *rids)
-    for t in ("sn_pi_rule", "sn_pi_rule2", "sn_pi_dual", "sn_pi_counter"):
+    for t in ("sn_pi_rule", "sn_pi_rule2", "sn_pi_dual", "sn_pi_counter", "sn_bill_stat"):
         copy(c, t, "pi_no = %s", pi)
-    for t in ("sn_bill_rule", "sn_bill_rule2", "sn_line_fill", "sn_line_count"):
+    for t in (
+        "sn_bill_rule",
+        "sn_bill_rule2",
+        "sn_line_fill",
+        "sn_line_count",
+        "sn_bill_ledger",
+        "sn_bill_ledger_line",
+    ):
         copy(c, t, "bill_no = %s", bill)
     for t in ("sn_prefix_counter", "sn_prefix_role"):
         copy(c, t, "prefix IN (%s, %s)", p1, p2)
     copy(c, "sn_item", "seq_prefix = %s", p1)
     copy(c, "sn_item_sub", "seq_prefix = %s", p2)
+    copy(c, "sn_item_deleted", "seq_prefix = %s", p1)
+    copy(c, "sn_item_sub_deleted", "seq_prefix = %s", p2)
+    with c.cursor() as cur:
+        cur.execute(
+            f"INSERT INTO {SRC}.sn_registry SELECT * FROM {DB}.sn_registry WHERE sn IN "
+            f"(SELECT sn FROM {SRC}.sn_item UNION ALL SELECT sn2 FROM {SRC}.sn_item_sub)"
+        )
+        # 测试库号池的自增值：删掉的号的 id 不能再给新号（复制的行比它小，单独对齐）
+        cur.execute(f"SELECT MAX(id) + 1 n FROM {SRC}.sn_item_deleted")
+        cur.execute(f"ALTER TABLE {SRC}.sn_item AUTO_INCREMENT = {int(cur.fetchone()['n'])}")
     # 目标库 = 正式库首次启动、从金蝶同步组织后：有系统管理员，组织没有 MES 配置
     with c.cursor() as cur:
         cur.execute(f"INSERT INTO {DST}.sn_user SELECT * FROM {SRC}.sn_user WHERE role = 'admin'")
@@ -120,7 +152,7 @@ def dbs(w, sql):
             "cfg_status = 'UNCONFIGURED', cfg_tested = '', cfg_message = '', cfg_checked_at = NULL"
         )
     c.close()
-    yield {"a": a, "op": op, "mes": mes_emp, "pi": pi, "p1": p1, "p2": p2}
+    yield {"a": a, "op": op, "mes": mes_emp, "pi": pi, "bill": bill, "p1": p1, "p2": p2}
     c = raw_conn(None)
     with c.cursor() as cur:
         cur.execute(f"DROP DATABASE IF EXISTS {SRC}")
@@ -128,8 +160,8 @@ def dbs(w, sql):
     c.close()
 
 
-def test_go_live_accounts_then_rules(dbs):
-    """按手册顺序：账户（4.3）check → run → 规则（4.4）check → run；每步的检查、核对都由脚本判断。
+def test_go_live_accounts_then_sn(dbs):
+    """按手册顺序：账户（4.3）check → run → 规则与号池（4.4）check → run；每步的检查、核对都由脚本判断。
     脚本不管备份（手册里单独一步）：没有备份参数，run 不看备份文件。"""
     c = raw_conn(None)
     users = f"SELECT COUNT(*) FROM {DST}.sn_user"
@@ -163,130 +195,84 @@ def test_go_live_accounts_then_rules(dbs):
     r = go("accounts", "run", "--same-secret", "1", "--yes")
     assert r.returncode == 0 and one(c, users) == 3, r.stdout
 
-    # ---- 4.4 规则
+    # ---- 4.4 规则与号池
     rules = f"SELECT COUNT(*) FROM {DST}.sn_rule"
+    items = f"SELECT COUNT(*) FROM {DST}.sn_item"
     # 测试库还有连接（后端没停）：不执行
     busy = raw_conn(SRC)
-    r = go("rules", "run", "--yes")
+    r = go("sn", "run", "--yes")
     busy.close()
     assert r.returncode == 1 and "[2c]" in r.stdout and one(c, rules) == 0, r.stdout
-    # 中途出错整体回滚：同步到 3b 时源库少了 sn_item_sub
+    # 切换前测试库要处理完的：未确认的交付批次（2d）、暂停交付（2e）、未处理的订单变更提醒（2f）、正在生成（2g）
     with c.cursor() as cur:
-        cur.execute(f"RENAME TABLE {SRC}.sn_item_sub TO {SRC}.sn_item_sub_x")
-    r = go("rules", "run", "--yes")
+        cur.execute(
+            f"INSERT INTO {SRC}.sn_delivery_batch (batch_no, source, batch_type, factory_code, pi_no, qty, "
+            "items_digest, body_gz, created_by, created_at, updated_at) VALUES ('PS-GL-1', 'PUSH', 'NEW', %s, %s, 1, "
+            "'sha256:x', '', 'admin', NOW(), NOW())",
+            (dbs["a"], dbs["pi"]),
+        )
+        cur.execute(f"UPDATE {SRC}.sn_bill_ledger SET suspend = 'CHANGE' WHERE bill_no = %s", (dbs["bill"],))
+        cur.execute(
+            f"INSERT INTO {SRC}.sn_order_alert (bill_no, alert_type, created_at, updated_at) "
+            "VALUES (%s, 'QTY', NOW(), NOW())",
+            (dbs["bill"],),
+        )
+    r = go("sn", "check")
+    assert r.returncode == 1 and all(x in r.stdout for x in ("[2d]", "PS-GL-1", "[2e]", "[2f]")), r.stdout
     with c.cursor() as cur:
-        cur.execute(f"RENAME TABLE {SRC}.sn_item_sub_x TO {SRC}.sn_item_sub")
-    assert r.returncode == 1 and "事务已回滚" in r.stdout and one(c, rules) == 0, r.stdout
-    r = go("rules", "check")
-    assert r.returncode == 0, r.stdout + r.stderr
-    r = go("rules", "run", "--yes")
+        cur.execute(f"DELETE FROM {SRC}.sn_delivery_batch")
+        cur.execute(f"UPDATE {SRC}.sn_bill_ledger SET suspend = NULL")
+        cur.execute(f"DELETE FROM {SRC}.sn_order_alert")
+    # 中途出错整体回滚：检查都过，写到 sn_item_sub 时出错（正式库上临时的触发器报错），前面写进去的规则、号也不留
+    with c.cursor() as cur:
+        cur.execute(
+            f"CREATE TRIGGER {DST}.gl_fail BEFORE INSERT ON {DST}.sn_item_sub FOR EACH ROW "
+            "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'drill'"
+        )
+    r = go("sn", "run", "--yes")
+    with c.cursor() as cur:
+        cur.execute(f"DROP TRIGGER {DST}.gl_fail")
+    assert r.returncode == 1 and "事务已回滚" in r.stdout and one(c, rules) == 0 and one(c, items) == 0, r.stdout
+    r = go("sn", "check")
+    assert r.returncode == 0 and "检查通过" in r.stdout, r.stdout + r.stderr
+    r = go("sn", "run", "--yes")
     assert r.returncode == 0 and "完成" in r.stdout, r.stdout + r.stderr
     assert "✗" not in r.stdout, r.stdout
-    p1, p2, pi = dbs["p1"], dbs["p2"], dbs["pi"]
+    p1 = dbs["p1"]
     assert one(c, rules) == one(c, f"SELECT COUNT(*) FROM {SRC}.sn_rule") > 0
-    assert one(c, f"SELECT floor_seq_dec FROM {DST}.sn_prefix_floor WHERE prefix = %s", p1) == 5
-    assert one(c, f"SELECT floor_seq_dec FROM {DST}.sn_prefix_floor WHERE prefix = %s", p2) == 5
-    got = {
-        (x["prefix"], x["slot"]): (x["pi_no"], x["qty"], x["min_sn"], x["max_sn"])
-        for x in _all(c, f"SELECT * FROM {DST}.sn_prefix_floor_usage")
-    }
-    assert got == {
-        (p1, 1): (pi, 5, f"{p1}0001", f"{p1}0005"),
-        (p2, 2): (pi, 5, f"{p2}0001", f"{p2}0005"),
-    }
-    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_item") == 0, "号不带"
+    # 号池原样带过去：4 枚第一 SN、4 枚第二 SN、唯一登记、删号存档，前缀最大号与测试库相同（删到 4）
+    assert [x["sn"] for x in _all(c, f"SELECT sn FROM {DST}.sn_item ORDER BY seq_dec")] == [
+        f"{p1}000{i}" for i in range(1, 5)
+    ]
+    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_item_sub") == 4
+    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_registry") == 8
+    assert one(c, f"SELECT sn FROM {DST}.sn_item_deleted") == f"{p1}0005"
+    assert one(c, f"SELECT last_seq_dec FROM {DST}.sn_prefix_counter WHERE prefix = %s", p1) == 4
+    assert one(c, f"SELECT own_generated FROM {DST}.sn_line_count WHERE bill_no = %s", dbs["bill"]) == 4
+    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_bill_ledger WHERE bill_no = %s", dbs["bill"]) == 1
+    # 号池自增值对齐测试库：新号不占删掉的号的 id
+    with c.cursor() as cur:
+        cur.execute("SET SESSION information_schema_stats_expiry = 0")
+    assert one(
+        c,
+        "SELECT auto_increment FROM information_schema.tables WHERE table_schema = %s AND table_name = 'sn_item'",
+        DST,
+    ) > one(c, f"SELECT id FROM {DST}.sn_item_deleted")
     # 核对可以单独再跑（正式库出号前确认测试库没再出号）
-    r = go("rules", "verify")
+    r = go("sn", "verify")
     assert r.returncode == 0 and "核对通过" in r.stdout, r.stdout
-    # 测试库之后又出了号：4b 报出来
+    # 测试库之后又出了号：4a、4b 报出来
     with c.cursor() as cur:
-        cur.execute(f"UPDATE {SRC}.sn_prefix_counter SET last_seq_dec = 9 WHERE prefix = %s", p1)
-    r = go("rules", "verify")
-    assert r.returncode == 1 and "[4b]" in r.stdout and p1 in r.stdout, r.stdout
+        cur.execute(f"UPDATE {SRC}.sn_prefix_counter SET last_seq_dec = 9 WHERE prefix = %s", (p1,))
+        cur.execute(f"UPDATE {SRC}.sn_item SET status = 'ALLOCATED' WHERE seq_prefix = %s AND seq_dec = 1", (p1,))
+    r = go("sn", "verify")
+    assert r.returncode == 1 and "[4b]" in r.stdout and "[4c]" in r.stdout and p1 in r.stdout, r.stdout
     # 已同步过：再 run 被 2b 拦下，不改库
-    r = go("rules", "run", "--yes")
-    assert r.returncode == 1 and "[2b]" in r.stdout, r.stdout
-    c.close()
-
-
-def test_go_live_registers(dbs):
-    """登记表（4.5）：5 张表整行原样带（id、版本、提交记录、发布版本不变），自增值对齐测试库
-    （删掉的行 id 不被新行占用）；出错整体回滚；同步后测试库再改，verify 报 4a；已同步过 run 被 2b 拦下。"""
-    c = raw_conn(None)
-    now = "2026-12-14 08:00:00"
-    with c.cursor() as cur:
-        for i in (1, 2, 4):  # id 3、5 已删除：测试库自增值为 6
-            cur.execute(
-                f"INSERT INTO {SRC}.rpt_register (id, order_text, factory_code, ext, ver, created_by, created_at) "
-                "VALUES (%s, %s, %s, %s, 2, 'op1', %s)",
-                (i, f"PO-{i}", dbs["a"], '{"c1": "x"}', now),
-            )
-        cur.execute(f"ALTER TABLE {SRC}.rpt_register AUTO_INCREMENT = 6")
-        cur.execute(
-            f"INSERT INTO {SRC}.rpt_register_col (id, label, after_key, created_by, created_at) "
-            "VALUES (1, '颜色', 'order_text', 'op1', %s)",
-            (now,),
-        )
-        for i in (1, 2):
-            cur.execute(
-                f"INSERT INTO {SRC}.rpt_register_commit (id, kind, row_id, n_changes, created_by, created_at) "
-                "VALUES (%s, 'ROW_CREATE', %s, 1, 'op1', %s)",
-                (i, i, now),
-            )
-            cur.execute(
-                f"INSERT INTO {SRC}.rpt_register_change (commit_id, entity, entity_id, after_json) "
-                "VALUES (%s, 'row', %s, '{}')",
-                (i, i),
-            )
-        cur.execute(
-            f"INSERT INTO {SRC}.rpt_register_release (name, commit_id, created_by, created_at) "
-            "VALUES ('基线', 2, 'op1', %s)",
-            (now,),
-        )
-    rows = f"SELECT COUNT(*) FROM {DST}.rpt_register"
-
+    r = go("sn", "run", "--yes")
+    assert r.returncode == 1 and "[2b]" in r.stdout and one(c, items) == 4, r.stdout
+    # 方面只有 accounts、sn（登记表不迁移）
     r = go("registers", "check")
-    assert r.returncode == 0 and "检查通过" in r.stdout, r.stdout + r.stderr
-    # 测试库还有连接（后端没停）：不执行
-    busy = raw_conn(SRC)
-    r = go("registers", "run", "--yes")
-    busy.close()
-    assert r.returncode == 1 and "[2c]" in r.stdout and one(c, rows) == 0, r.stdout
-    # 中途出错整体回滚：复制到最后一张表（发布版本）时出错，前面已复制的登记行也撤回
-    with c.cursor() as cur:
-        cur.execute(
-            f"CREATE TRIGGER {DST}.golive_boom BEFORE INSERT ON {DST}.rpt_register_release FOR EACH ROW "
-            "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'boom'"
-        )
-    r = go("registers", "run", "--yes")
-    with c.cursor() as cur:
-        cur.execute(f"DROP TRIGGER {DST}.golive_boom")
-    assert r.returncode == 1 and "事务已回滚" in r.stdout and one(c, rows) == 0, r.stdout
-
-    r = go("registers", "run", "--yes")
-    assert r.returncode == 0 and "完成" in r.stdout and "✗" not in r.stdout, r.stdout + r.stderr
-    for t in ("rpt_register", "rpt_register_col", "rpt_register_commit", "rpt_register_change", "rpt_register_release"):
-        assert one(c, f"SELECT COUNT(*) FROM {DST}.{t}") == one(c, f"SELECT COUNT(*) FROM {SRC}.{t}") > 0, t
-    assert one(c, f"SELECT GROUP_CONCAT(id ORDER BY id) FROM {DST}.rpt_register") == "1,2,4"
-    assert one(c, f"SELECT JSON_UNQUOTE(ext->'$.c1') FROM {DST}.rpt_register WHERE id = 4") == "x"
-    # 自增值对齐测试库：正式库新行 id 从 6 开始，不占用已删除的 5
-    with c.cursor() as cur:
-        cur.execute(
-            f"INSERT INTO {DST}.rpt_register (order_text, created_by, created_at) VALUES ('NEW', 'op1', %s)", (now,)
-        )
-        cur.execute("SELECT LAST_INSERT_ID() id")
-        assert cur.fetchone()["id"] == 6
-        cur.execute(f"DELETE FROM {DST}.rpt_register WHERE id = 6")
-    r = go("registers", "verify")
-    assert r.returncode == 0 and "核对通过" in r.stdout, r.stdout
-    # 同步之后测试库又改了登记表：4a 报出来
-    with c.cursor() as cur:
-        cur.execute(f"UPDATE {SRC}.rpt_register SET ver = ver + 1 WHERE id = 2")
-    r = go("registers", "verify")
-    assert r.returncode == 1 and "[4a]" in r.stdout, r.stdout
-    # 已同步过：再 run 被 2b 拦下，不改库
-    r = go("registers", "run", "--yes")
-    assert r.returncode == 1 and "[2b]" in r.stdout, r.stdout
+    assert r.returncode == 2, r.stdout + r.stderr
     c.close()
 
 
