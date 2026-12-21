@@ -2,7 +2,7 @@
 -- 每条查询只在有问题时返回行，第一列是检查项编号；全部没有行 = 检查通过。
 -- __SRC__ / __DST__ 由脚本换成测试库、正式库的库名。
 
--- 2a. 要带的表在两个库结构相同（字段、顺序、类型）
+-- 2a. 要带的 19 张表在两个库结构相同（字段、顺序、类型）
 SELECT '2a', CONCAT('__SRC__ 有、__DST__ 没有或不同：', t.table_name, ' 第 ', t.ordinal_position, ' 列 ', t.column_name, ' ', t.column_type)
 FROM information_schema.columns t
 LEFT JOIN information_schema.columns p
@@ -12,8 +12,7 @@ WHERE t.table_schema = '__SRC__' AND p.column_name IS NULL
   AND t.table_name IN
                        ('sn_rule', 'sn_rule_version', 'sn_pi_rule', 'sn_bill_rule', 'sn_pi_dual', 'sn_pi_rule2',
                         'sn_bill_rule2', 'sn_prefix_counter', 'sn_prefix_role', 'sn_line_fill', 'sn_line_void_rule',
-                        'sn_item', 'sn_item_sub', 'sn_registry', 'sn_item_deleted', 'sn_item_sub_deleted',
-                        'sn_import_item', 'sn_line_count', 'sn_pi_counter', 'sn_bill_stat', 'sn_bill_stat_dirty',
+                        'sn_item', 'sn_item_sub', 'sn_registry', 'sn_import_item', 'sn_line_count', 'sn_pi_counter',
                         'sn_bill_ledger', 'sn_bill_ledger_line')
 UNION ALL
 SELECT '2a', CONCAT('__DST__ 有、__SRC__ 没有或不同：', p.table_name, ' 第 ', p.ordinal_position, ' 列 ', p.column_name, ' ', p.column_type)
@@ -25,11 +24,10 @@ WHERE p.table_schema = '__DST__' AND t.column_name IS NULL
   AND p.table_name IN
                        ('sn_rule', 'sn_rule_version', 'sn_pi_rule', 'sn_bill_rule', 'sn_pi_dual', 'sn_pi_rule2',
                         'sn_bill_rule2', 'sn_prefix_counter', 'sn_prefix_role', 'sn_line_fill', 'sn_line_void_rule',
-                        'sn_item', 'sn_item_sub', 'sn_registry', 'sn_item_deleted', 'sn_item_sub_deleted',
-                        'sn_import_item', 'sn_line_count', 'sn_pi_counter', 'sn_bill_stat', 'sn_bill_stat_dirty',
+                        'sn_item', 'sn_item_sub', 'sn_registry', 'sn_import_item', 'sn_line_count', 'sn_pi_counter',
                         'sn_bill_ledger', 'sn_bill_ledger_line');
 
--- 2b. 正式库还没有规则和号（sn_line_void_rule 正式库原有的保留，不查）
+-- 2b. 正式库还没有规则和号（sn_line_void_rule 正式库原有的保留，不查；删号存档、单据汇总不带，有行也说明正式库出过号）
 SELECT '2b', CONCAT('正式库 ', x.t, ' 已有 ', x.n, ' 行')
 FROM (SELECT 'sn_rule' AS t, COUNT(*) AS n FROM __DST__.sn_rule
       UNION ALL SELECT 'sn_rule_version', COUNT(*) FROM __DST__.sn_rule_version

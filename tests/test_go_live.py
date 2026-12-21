@@ -85,18 +85,23 @@ def dbs(w, sql):
     op = uid("OP")[:16]
     w.user(op, "operator", None, [a, b])
     _, mes_emp = w.mes_account(a)
-    # 第一 SN 前缀 p1、第二 SN 前缀 p2，各 5 枚；删掉最后一枚（号池 id 最大的进删号存档，前缀最大号退回 4）
-    _, pi, bill = mk(w, ("M1", 5), org=a)
+    # 第一 SN 前缀 p1、第二 SN 前缀 p2：第 1 行 5 枚、第 2 行 3 枚，共 8 枚；第 2 行分配（a 对接 MES，分配后为待推送，
+    # 复制到源库后改为已分配，同关闭对接 MES）；删掉一枚第 1 行的号（进删号存档，删的是中间的号，前缀最大号不退回）
+    _, pi, bill = mk(w, ("M1", 5), ("M2", 3), org=a)
     ok(w.api.post("/api/generate/dual", m(pi_no=pi, dual=True), w.admin))
     p1, p2 = P(), P()
-    ok(w.select(pi, [(bill, 1)], custom=custom(p1)))
+    ok(w.select(pi, [(bill, 1), (bill, 2)], custom=custom(p1)))
     ok(
         w.api.post(
-            "/api/rules/line-select", m(pi_no=pi, lines=[m(bill_no=bill, seq=1)], custom=custom(p2), slot=2), w.admin
+            "/api/rules/line-select",
+            m(pi_no=pi, lines=[m(bill_no=bill, seq=1), m(bill_no=bill, seq=2)], custom=custom(p2), slot=2),
+            w.admin,
         )
     )
     w.generate(pi)
-    ok(w.delete(pi, start_sn=f"{p1}0005", reason="go-live test"))
+    w.allocate(pi, lines=[(bill, 2)])
+    first = sql.scalar("SELECT MIN(sn) FROM sn_item WHERE seq_prefix = %s AND bill_seq = 1", p1)
+    ok(w.delete(pi, start_sn=first, reason="go-live test"))
 
     fresh(SRC)
     fresh(DST)
@@ -140,8 +145,32 @@ def dbs(w, sql):
             f"INSERT INTO {SRC}.sn_registry SELECT * FROM {DB}.sn_registry WHERE sn IN "
             f"(SELECT sn FROM {SRC}.sn_item UNION ALL SELECT sn2 FROM {SRC}.sn_item_sub)"
         )
+        # 第 2 行的号：待推送改为已分配（同关闭对接 MES：待推送未入批 → 已分配）
+        cur.execute(
+            f"UPDATE {SRC}.sn_item SET status = 'ALLOCATED' WHERE status = 'TO_PUSH' AND delivery_batch_no IS NULL"
+        )
+        # SN 导入的号（待分配，不带）：一枚还在导入时的物料行，一枚已转到第 2 行（额度不退回，标 deleted_away）
+        for k, (iid, cur_seq) in enumerate(((900001, 1), (900002, 2))):
+            sn = f"{p1}IMP{k}"
+            cur.execute(
+                f"INSERT INTO {SRC}.sn_import_item (id, import_no, sn, pi_no, bill_no, bill_seq, cur_bill_seq, "
+                "material_code, attach_no, serial_text, seq_base, seq_len, seq_dec, customer_code, factory_code, "
+                "row_no, created_by, created_at) VALUES (%s, 'IMGL', %s, %s, %s, 1, %s, 'M1', '', '0001', 10, 4, 1, "
+                "'C1', %s, %s, 'admin', NOW())",
+                (iid, sn, pi, bill, cur_seq, a, k + 1),
+            )
+            cur.execute(
+                f"INSERT INTO {SRC}.sn_item (sn, origin, factory_code, pi_no, customer_code, bill_no, bill_seq, "
+                "material_code, gen_bill_no, gen_bill_seq, seq_pi_no, seq_dec, seq_prefix, rule_version_id, gen_batch, "
+                "status, created_at, updated_at) VALUES (%s, 'IMPORT', NULL, %s, 'C1', %s, 0, 'M1', %s, 0, '', %s, "
+                "NULL, 0, 'IMGL', 'PENDING_ALLOC', NOW(), NOW())",
+                (sn, pi, bill, bill, iid),
+            )
+            cur.execute(f"INSERT INTO {SRC}.sn_registry (sn, kind) VALUES (%s, 1)", (sn,))
         # 测试库号池的自增值：删掉的号的 id 不能再给新号（复制的行比它小，单独对齐）
-        cur.execute(f"SELECT MAX(id) + 1 n FROM {SRC}.sn_item_deleted")
+        cur.execute(
+            f"SELECT GREATEST((SELECT MAX(id) FROM {SRC}.sn_item_deleted), (SELECT MAX(id) FROM {SRC}.sn_item)) + 1 n"
+        )
         cur.execute(f"ALTER TABLE {SRC}.sn_item AUTO_INCREMENT = {int(cur.fetchone()['n'])}")
         # 测试期删过规则：规则、规则版本的自增值比现有最大 id 大（删掉的 id 正式库也不能再给新规则、新版本）
         for t in ("sn_rule", "sn_rule_version"):
@@ -259,16 +288,31 @@ def test_go_live_accounts_then_sn(dbs):
     assert "✗" not in r.stdout, r.stdout
     p1 = dbs["p1"]
     assert one(c, rules) == one(c, f"SELECT COUNT(*) FROM {SRC}.sn_rule") > 0
-    # 号池原样带过去：4 枚第一 SN、4 枚第二 SN、唯一登记、删号存档，前缀最大号与测试库相同（删到 4）
-    assert [x["sn"] for x in _all(c, f"SELECT sn FROM {DST}.sn_item ORDER BY seq_dec")] == [
-        f"{p1}000{i}" for i in range(1, 5)
-    ]
-    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_item_sub") == 4
-    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_registry") == 8
-    assert one(c, f"SELECT sn FROM {DST}.sn_item_deleted") == f"{p1}0005"
-    assert one(c, f"SELECT last_seq_dec FROM {DST}.sn_prefix_counter WHERE prefix = %s", p1) == 4
-    assert one(c, f"SELECT own_generated FROM {DST}.sn_line_count WHERE bill_no = %s", dbs["bill"]) == 4
+    # 号池只带已分配的号：第 2 行的 3 枚第一 SN 与第二 SN；唯一登记只有这些号；删号存档、单据汇总不带
+    moved = [x["sn"] for x in _all(c, f"SELECT sn FROM {SRC}.sn_item WHERE status = 'ALLOCATED' ORDER BY id")]
+    assert len(moved) == 3
+    assert [x["sn"] for x in _all(c, f"SELECT sn FROM {DST}.sn_item ORDER BY id")] == moved
+    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_item_sub") == 3
+    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_registry") == 6
+    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_registry WHERE sn LIKE %s", f"{p1}IMP%") == 0
+    for t in ("sn_item_deleted", "sn_item_sub_deleted", "sn_bill_stat", "sn_bill_stat_dirty"):
+        assert one(c, f"SELECT COUNT(*) FROM {DST}.{t}") == 0, t
+    # 前缀最大号不退回（与测试库相同，8）
+    assert one(c, f"SELECT last_seq_dec FROM {DST}.sn_prefix_counter WHERE prefix = %s", p1) == 8
+    # 计数按删号扣掉没带的号：第 1 行剩下的 4 枚待分配不带 → 已生成、本单生成数归 0；第 2 行不变
+    lc = {
+        x["seq"]: (x["gen_count"], x["alloc_count"], x["own_generated"])
+        for x in _all(c, f"SELECT * FROM {DST}.sn_line_count WHERE bill_no = '{dbs['bill']}'")
+    }
+    assert lc == {1: (0, 0, 0), 2: (3, 3, 3)}, lc
+    assert one(c, f"SELECT generated_qty FROM {DST}.sn_pi_counter WHERE pi_no = %s", dbs["pi"]) == 3
     assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_bill_ledger WHERE bill_no = %s", dbs["bill"]) == 1
+    # 没带的导入的号：导入记录标为已删除；已转走的另标 deleted_away（额度不退回）
+    imp = {
+        x["id"]: (x["deleted_by"], x["deleted_at"] is not None, x["deleted_away"])
+        for x in _all(c, f"SELECT * FROM {DST}.sn_import_item WHERE import_no = 'IMGL'")
+    }
+    assert imp == {900001: ("go_live", True, 0), 900002: ("go_live", True, 1)}, imp
     # 批次号当天序号再对齐一次：取两边较大的（正式库当天不会建出与号上记着的测试期批次号同名的批次）
     rows = _all(c, f"SELECT name, val FROM {DST}.sn_seq WHERE name REGEXP '^(PS|PL|XO)-'")
     seqs = {x["name"]: x["val"] for x in rows}
@@ -280,7 +324,7 @@ def test_go_live_accounts_then_sn(dbs):
         c,
         "SELECT auto_increment FROM information_schema.tables WHERE table_schema = %s AND table_name = 'sn_item'",
         DST,
-    ) > one(c, f"SELECT id FROM {DST}.sn_item_deleted")
+    ) > one(c, f"SELECT GREATEST(MAX(i.id), (SELECT MAX(id) FROM {SRC}.sn_item_deleted)) FROM {SRC}.sn_item i")
     # 规则、规则版本的自增值对齐测试库：测试期删掉的规则 id 正式库不再复用
     for t in ("sn_rule", "sn_rule_version"):
         ai = "SELECT auto_increment FROM information_schema.tables WHERE table_schema = %s AND table_name = %s"
@@ -288,17 +332,17 @@ def test_go_live_accounts_then_sn(dbs):
     # 核对可以单独再跑（正式库出号前确认测试库没再出号）
     r = go("sn", "verify")
     assert r.returncode == 0 and "核对通过" in r.stdout, r.stdout
-    # 测试库之后又出了号：4a、4b 报出来
+    # 测试库之后又出了号、分配了号：4a、4b、4c 报出来
     with c.cursor() as cur:
         cur.execute(f"UPDATE {SRC}.sn_prefix_counter SET last_seq_dec = 9 WHERE prefix = %s", (p1,))
-        cur.execute(f"UPDATE {SRC}.sn_item SET status = 'ALLOCATED' WHERE seq_prefix = %s AND seq_dec = 1", (p1,))
+        cur.execute(f"UPDATE {SRC}.sn_item SET status = 'ALLOCATED' WHERE seq_prefix = %s AND seq_dec = 2", (p1,))
         cur.execute(f"UPDATE {SRC}.sn_seq SET val = 10 WHERE name = 'PS-20261214'")
     r = go("sn", "verify")
     assert r.returncode == 1 and "[4b]" in r.stdout and "[4c]" in r.stdout and p1 in r.stdout, r.stdout
     assert "[4e]" in r.stdout and "PS-20261214" in r.stdout, r.stdout
     # 已同步过：再 run 被 2b 拦下，不改库
     r = go("sn", "run", "--yes")
-    assert r.returncode == 1 and "[2b]" in r.stdout and one(c, items) == 4, r.stdout
+    assert r.returncode == 1 and "[2b]" in r.stdout and one(c, items) == 3, r.stdout
     # 方面只有 accounts、sn（登记表不迁移）
     r = go("registers", "check")
     assert r.returncode == 2, r.stdout + r.stderr
@@ -316,7 +360,7 @@ def test_go_live_sn_post_step_fails(dbs, tmp_path):
     r = go("sn", "run", "--yes", script=tmp_path / "go_live" / "go_live.sh")
     assert r.returncode == 1 and "数据已提交" in r.stdout and "事务已回滚" not in r.stdout, r.stdout
     assert "[4d]" in r.stdout and "sn_item" in r.stdout, r.stdout
-    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_item") == 4
+    assert one(c, f"SELECT COUNT(*) FROM {DST}.sn_item") == 3
     r = go("sn", "run", "--yes")
     assert r.returncode == 1 and "[2b]" in r.stdout, r.stdout
     c.close()

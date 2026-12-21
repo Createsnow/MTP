@@ -1,8 +1,8 @@
 -- 运维手册 4.4.3 第 7 步：执行后核对（go_live.sh sn verify 调用，run 结束时自动执行；正式库出号前再执行一次，
 -- 确认测试库没有再出号）。每条查询只在有问题时返回行，第一列是检查项编号；全部没有行 = 核对通过。
 
--- 4a. 带过去的行数：测试库、正式库相等（sn_line_void_rule 正式库原来就有的以正式库为准；单据汇总 sn_bill_stat、
---     sn_bill_stat_dirty 正式库启动后会重算，都不比）
+-- 4a. 带过去的行数与测试库相同。号池、第二 SN 只比已分配的号，唯一登记 = 这些号的第一 SN + 第二 SN；
+--     sn_line_void_rule 正式库原来就有的以正式库为准，删号存档、单据汇总不带，都不比
 SELECT '4a', CONCAT(x.t, '：测试库 ', x.test, ' 行，正式库 ', x.prod, ' 行')
 FROM (SELECT 'sn_rule' AS t, (SELECT COUNT(*) FROM __SRC__.sn_rule) AS test, (SELECT COUNT(*) FROM __DST__.sn_rule) AS prod
       UNION ALL SELECT 'sn_rule_version', (SELECT COUNT(*) FROM __SRC__.sn_rule_version), (SELECT COUNT(*) FROM __DST__.sn_rule_version)
@@ -14,11 +14,10 @@ FROM (SELECT 'sn_rule' AS t, (SELECT COUNT(*) FROM __SRC__.sn_rule) AS test, (SE
       UNION ALL SELECT 'sn_prefix_counter', (SELECT COUNT(*) FROM __SRC__.sn_prefix_counter), (SELECT COUNT(*) FROM __DST__.sn_prefix_counter)
       UNION ALL SELECT 'sn_prefix_role', (SELECT COUNT(*) FROM __SRC__.sn_prefix_role), (SELECT COUNT(*) FROM __DST__.sn_prefix_role)
       UNION ALL SELECT 'sn_line_fill', (SELECT COUNT(*) FROM __SRC__.sn_line_fill), (SELECT COUNT(*) FROM __DST__.sn_line_fill)
-      UNION ALL SELECT 'sn_item', (SELECT COUNT(*) FROM __SRC__.sn_item), (SELECT COUNT(*) FROM __DST__.sn_item)
-      UNION ALL SELECT 'sn_item_sub', (SELECT COUNT(*) FROM __SRC__.sn_item_sub), (SELECT COUNT(*) FROM __DST__.sn_item_sub)
-      UNION ALL SELECT 'sn_registry', (SELECT COUNT(*) FROM __SRC__.sn_registry), (SELECT COUNT(*) FROM __DST__.sn_registry)
-      UNION ALL SELECT 'sn_item_deleted', (SELECT COUNT(*) FROM __SRC__.sn_item_deleted), (SELECT COUNT(*) FROM __DST__.sn_item_deleted)
-      UNION ALL SELECT 'sn_item_sub_deleted', (SELECT COUNT(*) FROM __SRC__.sn_item_sub_deleted), (SELECT COUNT(*) FROM __DST__.sn_item_sub_deleted)
+      UNION ALL SELECT 'sn_item（已分配）', (SELECT COUNT(*) FROM __SRC__.sn_item WHERE status = 'ALLOCATED'), (SELECT COUNT(*) FROM __DST__.sn_item)
+      UNION ALL SELECT 'sn_item_sub（已分配）', (SELECT COUNT(*) FROM __SRC__.sn_item_sub s JOIN __SRC__.sn_item i ON i.id = s.item_id AND i.status = 'ALLOCATED'),
+                       (SELECT COUNT(*) FROM __DST__.sn_item_sub)
+      UNION ALL SELECT 'sn_registry', (SELECT COUNT(*) FROM __DST__.sn_item) + (SELECT COUNT(*) FROM __DST__.sn_item_sub), (SELECT COUNT(*) FROM __DST__.sn_registry)
       UNION ALL SELECT 'sn_import_item', (SELECT COUNT(*) FROM __SRC__.sn_import_item), (SELECT COUNT(*) FROM __DST__.sn_import_item)
       UNION ALL SELECT 'sn_line_count', (SELECT COUNT(*) FROM __SRC__.sn_line_count), (SELECT COUNT(*) FROM __DST__.sn_line_count)
       UNION ALL SELECT 'sn_pi_counter', (SELECT COUNT(*) FROM __SRC__.sn_pi_counter), (SELECT COUNT(*) FROM __DST__.sn_pi_counter)
@@ -33,17 +32,25 @@ FROM __SRC__.sn_prefix_counter t
 LEFT JOIN __DST__.sn_prefix_counter p ON p.prefix = t.prefix
 WHERE p.prefix IS NULL OR p.last_seq_dec <> t.last_seq_dec;
 
--- 4c. 号的状态、挂靠、交付批次两边相同（有行：测试库在 run 之后又分配、推送、转移过号）。暂停交付不比：
---     正式库启动后金蝶同步可能按订单变化标记暂停
-SELECT '4c', CONCAT('测试库与正式库不同的号 ', COUNT(*), ' 枚，如 ', MIN(t.sn))
-FROM __SRC__.sn_item t
-LEFT JOIN __DST__.sn_item p ON p.id = t.id
-WHERE p.id IS NULL OR NOT (p.sn <=> t.sn AND p.status <=> t.status AND p.rev <=> t.rev AND p.pi_no <=> t.pi_no
-                           AND p.bill_no <=> t.bill_no AND p.bill_seq <=> t.bill_seq AND p.factory_code <=> t.factory_code
-                           AND p.mes_holder <=> t.mes_holder AND p.delivery_batch_no <=> t.delivery_batch_no)
+-- 4c. 测试库已分配的号都在正式库、挂靠相同；正式库没有测试库里已不是已分配的号（有行：测试库在 run 之后又分配、
+--     推送、转移、删过号）。暂停交付不比：正式库启动后金蝶同步可能按订单变化标记暂停
+SELECT '4c', CONCAT('测试库与正式库不同的号 ', COUNT(*), ' 枚，如 ', MIN(x.sn))
+FROM (SELECT t.sn
+      FROM __SRC__.sn_item t
+      LEFT JOIN __DST__.sn_item p ON p.id = t.id
+      WHERE t.status = 'ALLOCATED'
+        AND (p.id IS NULL OR NOT (p.sn <=> t.sn AND p.status <=> t.status AND p.rev <=> t.rev AND p.pi_no <=> t.pi_no
+                                  AND p.bill_no <=> t.bill_no AND p.bill_seq <=> t.bill_seq
+                                  AND p.factory_code <=> t.factory_code AND p.mes_holder <=> t.mes_holder
+                                  AND p.delivery_batch_no <=> t.delivery_batch_no))
+      UNION ALL
+      SELECT p.sn
+      FROM __DST__.sn_item p
+      LEFT JOIN __SRC__.sn_item t ON t.id = p.id AND t.status = 'ALLOCATED'
+      WHERE t.id IS NULL) x
 HAVING COUNT(*) > 0;
 
--- 4d. 正式库号池、SN 导入、规则、规则版本的自增值不低于测试库（新号、新规则不占用删过的 id；run 的自增值一步出错时也报这项）
+-- 4d. 正式库号池、SN 导入、规则、规则版本的自增值不低于测试库（新号、新规则不占用测试期用过的 id；run 的自增值一步出错时也报这项）
 SET SESSION information_schema_stats_expiry = 0;
 SELECT '4d', CONCAT(p.table_name, ' 自增值 ', IFNULL(p.auto_increment, 1), ' 低于测试库的 ', t.auto_increment,
                     '：按运维手册 4.4.4 改自增值')

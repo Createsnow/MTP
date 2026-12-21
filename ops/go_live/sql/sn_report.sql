@@ -8,10 +8,9 @@ SELECT c.prefix, c.last_seq_dec AS prefix_top,
      + (SELECT COUNT(DISTINCT s.seq_pi_no) FROM __DST__.sn_item_sub s WHERE s.seq_prefix = c.prefix) AS pis
 FROM __DST__.sn_prefix_counter c
 ORDER BY c.prefix;
--- 号的状态：各状态枚数，to_push_new 为待推送且还没进批次的号；只用于与测试环境核对（带过去的号只为防重，不用推送）
-SELECT status, delivery_mode, COUNT(*) AS qty,
-       SUM(status = 'TO_PUSH' AND delivery_batch_no IS NULL) AS to_push_new,
-       SUM(origin = 'IMPORT') AS imported
-FROM __DST__.sn_item
-GROUP BY status, delivery_mode
-ORDER BY status, delivery_mode;
+-- 号的状态：测试库各状态枚数与带过去的枚数（只带已分配的号，带过去的号只为防重）；没带的（待分配、已推送）在正式库按删过处理
+SELECT t.status, COUNT(*) AS test_qty, SUM(p.id IS NOT NULL) AS moved, SUM(t.origin = 'IMPORT') AS imported
+FROM __SRC__.sn_item t
+LEFT JOIN __DST__.sn_item p ON p.id = t.id
+GROUP BY t.status
+ORDER BY t.status;
