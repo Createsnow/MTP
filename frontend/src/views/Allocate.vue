@@ -79,69 +79,87 @@
               <el-button link type="primary" size="small" @click="foldAll(false)">{{ t("common.expandAll") }}</el-button>
               <el-button link type="primary" size="small" @click="foldAll(true)">{{ t("common.collapseAll") }}</el-button>
             </div>
-            <!-- 按单据分组，点单据头展开 / 收起；收起只隐藏，勾选保留 -->
+            <!-- 按单据分组，点单据头展开 / 收起；收起只隐藏，勾选保留（勾选记在 pickedKeys，不在表格里） -->
             <div class="bills">
-              <div v-for="b in bills" :key="`${ctxVer}:${b.bill_no}`" class="bill" :class="{ focus: b.bill_no === bill }" :data-bill="b.bill_no">
-                <div class="bill-h" :title="isFolded(b.bill_no) ? t('common.expand') : t('common.collapse')" @click="toggleFold(b.bill_no)">
-                  <el-icon class="fold" :class="{ open: !isFolded(b.bill_no) }"><ArrowRight /></el-icon>
-                  <b>{{ b.bill_no }}</b>
-                  <!-- 单据所属的生产组织名称（小号加粗；不是「分到的生产组织」列，转组织后两者可不同） -->
-                  <b v-if="b.org" class="bill-org">{{ b.org }}</b>
-                  <el-tag size="small" :type="STATE_TAG[b.state]" disable-transitions>{{ t(`allocate.state.${b.state}`) }}</el-tag>
-                  <span class="muted num">{{ t("allocate.billCounts", { n: b.lines.length, qty: num(b.qty) }) }}</span>
-                  <el-tag v-if="selByBill[b.bill_no]?.length" size="small" disable-transitions>{{ t("allocate.billPicked", { n: selByBill[b.bill_no].length }) }}</el-tag>
-                  <span class="push" />
-                  <span class="prog">
-                    <el-progress :percentage="progressOf(b).pct" :status="PROG_STATUS[progressOf(b).state]" :show-text="false" :stroke-width="8" />
-                    <span class="prog-t" :class="{ err: progressOf(b).state === 'FAILED' }">{{ progLabel(b) }}</span>
-                  </span>
+              <div ref="linesBox" class="bills-in">
+                <div v-for="b in bills" :key="b.bill_no" class="bill" :class="{ focus: b.bill_no === bill }" :data-bill="b.bill_no">
+                  <div class="bill-h" :title="isFolded(b.bill_no) ? t('common.expand') : t('common.collapse')" @click="toggleFold(b.bill_no)">
+                    <el-icon class="fold" :class="{ open: !isFolded(b.bill_no) }"><ArrowRight /></el-icon>
+                    <b>{{ b.bill_no }}</b>
+                    <!-- 单据所属的生产组织名称（小号加粗；不是「分到的生产组织」列，转组织后两者可不同） -->
+                    <b v-if="b.org" class="bill-org">{{ b.org }}</b>
+                    <el-tag size="small" :type="STATE_TAG[b.state]" disable-transitions>{{ t(`allocate.state.${b.state}`) }}</el-tag>
+                    <span class="muted num">{{ t("allocate.billCounts", { n: b.lines.length, qty: num(b.qty) }) }}</span>
+                    <el-tag v-if="marks.get(b.bill_no)?.n" size="small" disable-transitions>{{ t("allocate.billPicked", { n: marks.get(b.bill_no)!.n }) }}</el-tag>
+                    <span class="push" />
+                    <span class="prog">
+                      <el-progress :percentage="progressOf(b).pct" :status="PROG_STATUS[progressOf(b).state]" :show-text="false" :stroke-width="8" />
+                      <span class="prog-t" :class="{ err: progressOf(b).state === 'FAILED' }">{{ progLabel(b) }}</span>
+                    </span>
+                  </div>
+                  <!-- 只渲染滚动到的附近几十行，其余等高占位（useRowWindow）；收起的单据不渲染 -->
+                  <div v-if="!isFolded(b.bill_no)" :data-rows="b.bill_no" :style="rowsWin.holdStyle(b.bill_no)">
+                    <el-table v-if="winRows(b)" :data="winRows(b)!" size="small" class="lines" row-key="key">
+                      <el-table-column width="40" class-name="el-table-column--selection" label-class-name="el-table-column--selection">
+                        <template #header>
+                          <el-checkbox size="small" :model-value="!!marks.get(b.bill_no)?.all" :indeterminate="!!marks.get(b.bill_no)?.some"
+                            @change="onPickAll(b)" />
+                        </template>
+                        <template #default="{ row }">
+                          <el-checkbox size="small" :model-value="pickedKeys.has(row.key)" :disabled="!pickable(row)" @change="(v: any) => onPick(row, !!v)" />
+                        </template>
+                      </el-table-column>
+                      <!-- 附件项次：表头与值单行完整显示、不折行，列宽按表头与本 PI 各行的值量出（attachW） -->
+                      <el-table-column :label="t('common.attachNo')" :min-width="attachW" class-name="nowrap-cell" label-class-name="nowrap-cell">
+                        <template #default="{ row }">{{ row.attach_no || "—" }}</template>
+                      </el-table-column>
+                      <el-table-column :label="t('common.material')" prop="material_code" min-width="72" show-overflow-tooltip />
+                      <el-table-column :label="t('common.lineNo')" width="72">
+                        <!-- SN 导入的号与生成的号一样按 ERP行号逐行列出、逐行勾选分配，不另加标记 -->
+                        <template #default="{ row }">{{ row.seq }}</template>
+                      </el-table-column>
+                      <!-- 订单数量、客户 P/N：金蝶物料行的值（只显示）；已不在快照的物料行为「—」；
+                           客户 P/N 完整显示、单行不折行：列宽按本 PI 各行的值量出（pnW），放不下时表格左右滑动 -->
+                      <el-table-column :label="t('generate.orderQty')" align="right" width="64">
+                        <template #default="{ row }"><span class="num">{{ num(row.order_qty) }}</span></template>
+                      </el-table-column>
+                      <el-table-column :label="t('orders.customerPn')" :min-width="pnW" class-name="nowrap-cell" label-class-name="nowrap-cell">
+                        <template #default="{ row }">{{ row.customer_pn || "—" }}</template>
+                      </el-table-column>
+                      <!-- 十进制流水号：本行号中最小、最大的十进制流水（起 ~ 止，只有一枚时只写一个）；导入的号取导入记录的十进制流水号；
+                           表头与值单行不折行，列宽按表头与本 PI 各行的值量出（decW） -->
+                      <el-table-column :label="t('generate.seqDec')" :min-width="decW" class-name="nowrap-cell" label-class-name="nowrap-cell">
+                        <template #default="{ row }"><span class="sn-mono">{{ decRange(row) }}</span></template>
+                      </el-table-column>
+                      <!-- SN 数量：本行号的枚数；表头、数值单行不折行，列宽按表头与各行的值量出（qtyW） -->
+                      <el-table-column :label="t('allocate.snQty')" align="right" :width="qtyW" class-name="nowrap-cell" label-class-name="nowrap-cell">
+                        <template #default="{ row }"><span class="num">{{ num(row.qty) }}</span></template>
+                      </el-table-column>
+                      <!-- SN 范围：起 ~ 止单行完整显示、不换行，列宽按本 PI 各物料行的值量出（rangeW），放不下时表格左右滑动 -->
+                      <el-table-column :label="t('generate.snRange')" :min-width="rangeW" class-name="nowrap-cell" label-class-name="nowrap-cell">
+                        <template #default="{ row }"><span class="sn-mono">{{ snRange(row) }}</span></template>
+                      </el-table-column>
+                      <el-table-column :label="t('allocate.tabPush')" min-width="100">
+                        <template #default="{ row }">
+                          <!-- prog-hold：看不见的最长说明，与本格同样换行，使各行一样高（按可见范围渲染要求等高） -->
+                          <div class="prog-cell">
+                            <div class="prog-hold" aria-hidden="true"><span class="prog prog-row"><i /><span class="prog-t">{{ longestProg }}</span></span></div>
+                            <div>
+                              <el-tag v-if="row.skip" size="small" type="danger" effect="plain">{{ t(`allocate.skip.${row.skip}`) }}</el-tag>
+                              <span v-else class="prog prog-row">
+                                <el-progress :percentage="progressOf(row).pct" :status="PROG_STATUS[progressOf(row).state]" :show-text="false" :stroke-width="6" />
+                                <span class="prog-t" :class="{ err: progressOf(row).state === 'FAILED' }">{{ progLabel(row) }}</span>
+                              </span>
+                            </div>
+                          </div>
+                        </template>
+                      </el-table-column>
+                      <el-table-column :label="t('allocate.toOrg')" min-width="56" show-overflow-tooltip>
+                        <template #default="{ row }">{{ row.org_code ? row.org_name || nameOf(row.org_code) : "—" }}</template>
+                      </el-table-column>
+                    </el-table>
+                  </div>
                 </div>
-                <el-table v-show="!isFolded(b.bill_no)" ref="lineTables" :data="b.lines" size="small" row-key="key"
-                  @selection-change="(rows: any[]) => onSelect(b.bill_no, rows)">
-                  <el-table-column type="selection" width="40" :selectable="(row: any) => row.pending_alloc > 0 && !row.skip" />
-                  <!-- 附件项次：表头与值单行完整显示、不折行，列宽按表头与本 PI 各行的值量出（attachW） -->
-                  <el-table-column :label="t('common.attachNo')" :min-width="attachW" class-name="nowrap-cell" label-class-name="nowrap-cell">
-                    <template #default="{ row }">{{ row.attach_no || "—" }}</template>
-                  </el-table-column>
-                  <el-table-column :label="t('common.material')" prop="material_code" min-width="72" show-overflow-tooltip />
-                  <el-table-column :label="t('common.lineNo')" width="72">
-                    <!-- SN 导入的号与生成的号一样按 ERP行号逐行列出、逐行勾选分配，不另加标记 -->
-                    <template #default="{ row }">{{ row.seq }}</template>
-                  </el-table-column>
-                  <!-- 订单数量、客户 P/N：金蝶物料行的值（只显示）；已不在快照的物料行为「—」；
-                       客户 P/N 完整显示、单行不折行：列宽按本 PI 各行的值量出（pnW），放不下时表格左右滑动 -->
-                  <el-table-column :label="t('generate.orderQty')" align="right" width="64">
-                    <template #default="{ row }"><span class="num">{{ num(row.order_qty) }}</span></template>
-                  </el-table-column>
-                  <el-table-column :label="t('orders.customerPn')" :min-width="pnW" class-name="nowrap-cell" label-class-name="nowrap-cell">
-                    <template #default="{ row }">{{ row.customer_pn || "—" }}</template>
-                  </el-table-column>
-                  <!-- 十进制流水号：本行号中最小、最大的十进制流水（起 ~ 止，只有一枚时只写一个）；导入的号取导入记录的十进制流水号；
-                       表头与值单行不折行，列宽按表头与本 PI 各行的值量出（decW） -->
-                  <el-table-column :label="t('generate.seqDec')" :min-width="decW" class-name="nowrap-cell" label-class-name="nowrap-cell">
-                    <template #default="{ row }"><span class="sn-mono">{{ decRange(row) }}</span></template>
-                  </el-table-column>
-                  <!-- SN 数量：本行号的枚数；表头、数值单行不折行，列宽按表头与各行的值量出（qtyW） -->
-                  <el-table-column :label="t('allocate.snQty')" align="right" :width="qtyW" class-name="nowrap-cell" label-class-name="nowrap-cell">
-                    <template #default="{ row }"><span class="num">{{ num(row.qty) }}</span></template>
-                  </el-table-column>
-                  <!-- SN 范围：起 ~ 止单行完整显示、不换行，列宽按本 PI 各物料行的值量出（rangeW），放不下时表格左右滑动 -->
-                  <el-table-column :label="t('generate.snRange')" :min-width="rangeW" class-name="nowrap-cell" label-class-name="nowrap-cell">
-                    <template #default="{ row }"><span class="sn-mono">{{ snRange(row) }}</span></template>
-                  </el-table-column>
-                  <el-table-column :label="t('allocate.tabPush')" min-width="100">
-                    <template #default="{ row }">
-                      <el-tag v-if="row.skip" size="small" type="danger" effect="plain">{{ t(`allocate.skip.${row.skip}`) }}</el-tag>
-                      <span v-else class="prog prog-row">
-                        <el-progress :percentage="progressOf(row).pct" :status="PROG_STATUS[progressOf(row).state]" :show-text="false" :stroke-width="6" />
-                        <span class="prog-t" :class="{ err: progressOf(row).state === 'FAILED' }">{{ progLabel(row) }}</span>
-                      </span>
-                    </template>
-                  </el-table-column>
-                  <el-table-column :label="t('allocate.toOrg')" min-width="56" show-overflow-tooltip>
-                    <template #default="{ row }">{{ row.org_code ? row.org_name || nameOf(row.org_code) : "—" }}</template>
-                  </el-table-column>
-                </el-table>
               </div>
             </div>
             <!-- 底部按钮：推送中断（有可续推的组织）时「分配」变为「继续推送（剩余 N 次）」，续推本 PI 全部中断的组织；
@@ -222,7 +240,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { usePageRoute } from "@/composables/usePageRoute";
 import { useI18n } from "vue-i18n";
@@ -238,6 +256,7 @@ import { colWidth, textWidth } from "@/colWidth.js";
 import PageHead from "@/components/PageHead.vue";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import DeliveryBatchDrawer from "@/components/batch/DeliveryBatchDrawer.vue";
+import { useRowWindow } from "@/views/generate/useRowWindow";
 import AllocatedPane from "./allocate/AllocatedPane.vue";
 
 type Tab = "TO_ALLOCATE" | "ALLOCATED";
@@ -306,10 +325,8 @@ function pick(row: BillRow) {
 
 const pi = computed(() => String(route.query.pi || ""));
 const bill = computed(() => String(route.query.bill || ""));
-const ctx = ref<any>(null);
+const ctx = shallowRef<any>(null);
 const ctxLoading = ref(false);
-/** 非静默加载一次详情加 1：单据表格随之重建，表格内的勾选与 picked 一起清空。 */
-const ctxVer = ref(0);
 const allocated = ref<InstanceType<typeof AllocatedPane> | null>(null);
 /** 待分配页签下本 PI 列出过的单据：推送完成变为已分配后仍留在原处，换 PI 时清空。 */
 const shownBills = ref(new Set<string>());
@@ -335,6 +352,9 @@ async function loadCtx(silent = false) {
     c.lines.forEach((l: any) => l.bill_state !== "ALLOCATED" && s.add(l.bill_no));
     shownBills.value = s;
     ctx.value = c;
+    // 重新加载清空勾选；静默刷新保留勾选，去掉已不能分配的行
+    if (!silent) pickedKeys.value = new Set();
+    else prunePicked();
     // 换了 PI：单据多时只展开所选单据；同一 PI 刷新保持原样
     if (fresh) focusBill(bills.value.length > BILL_FOLD_OVER);
     if (before && before !== "ALLOCATED" && after === "ALLOCATED" && route.active) {
@@ -345,8 +365,6 @@ async function loadCtx(silent = false) {
     ctxLoading.value = false;
   }
   if (!silent) {
-    ctxVer.value++;
-    selByBill.value = {};
     loadAlloc();
   }
   batches.load(silent ? batches.state.page : 1);
@@ -476,24 +494,99 @@ function focusBill(others?: boolean) {
   const s = new Set(folded.value);
   s.delete(bill.value);
   folded.value = s;
-  nextTick(() => document.querySelector(`.bill[data-bill="${CSS.escape(bill.value)}"]`)?.scrollIntoView({ block: "nearest" }));
+  const no = bill.value;
+  const show = () => no === bill.value && linesBox.value?.querySelector(`.bill[data-bill="${CSS.escape(no)}"]`)?.scrollIntoView({ block: "nearest" });
+  nextTick(() => {
+    show();
+    // 行高在表格渲染后才量准，占位高度随之调整，再定位一次
+    setTimeout(show, 50);
+  });
 }
 
-/** 各单据表格里勾选的物料行；picked 按单据顺序拼起来。 */
-const selByBill = ref<Record<string, LineRef[]>>({});
-const picked = computed<LineRef[]>(() => bills.value.flatMap((b) => selByBill.value[b.bill_no] ?? []));
-const lineTables = ref<any[]>([]);
+// ---------------- 物料行按可见范围渲染
+
+const linesBox = ref<HTMLElement | null>(null);
+const linesByNo = computed(() => new Map<string, any[]>(bills.value.map((b) => [b.bill_no, b.lines])));
+const rowsWin = useRowWindow(linesBox, (no) => linesByNo.value.get(no)?.length ?? 0, ".bills");
+/** 单据当前渲染的行；行没变时返回同一个数组，勾选时表格不整份重算 */
+const winCache = new Map<string, { all: any[]; from: number; to: number; rows: any[] }>();
+function winRows(b: { bill_no: string; lines: any[] }): any[] | null {
+  const r = rowsWin.ranges.value.get(b.bill_no);
+  if (!r) return null;
+  const c = winCache.get(b.bill_no);
+  if (c && c.all === b.lines && c.from === r[0] && c.to === r[1]) return c.rows;
+  const rows = b.lines.slice(r[0], r[1]);
+  winCache.set(b.bill_no, { all: b.lines, from: r[0], to: r[1], rows });
+  return rows;
+}
+watch(bills, () => winCache.clear());
+watch([bills, folded], () => rowsWin.sync(), { flush: "post" });
+/** 本 PI 各物料行推送进度说明中最长的一个 */
+const longestProg = computed(() => {
+  let best = "";
+  let w = -1;
+  for (const s of new Set<string>((ctx.value?.lines ?? []).map((l: any) => progLabel(l)))) {
+    const x = textWidth(s);
+    if (x > w) [best, w] = [s, x];
+  }
+  return best;
+});
+
+/** 勾选的物料行（key = 单据/行号）；picked 按单据、物料行顺序列出。 */
+const pickedKeys = shallowRef(new Set<string>());
+const picked = computed<LineRef[]>(() =>
+  pickedKeys.value.size ? bills.value.flatMap((b) => b.lines.filter((l) => pickedKeys.value.has(l.key)).map((l) => ({ bill_no: l.bill_no, seq: l.seq }))) : [],
+);
+/** 能勾选：有待分配的号且没有不能分配的原因。 */
+const pickable = (l: any) => l.pending_alloc > 0 && !l.skip;
+/** 各单据的勾选数与表头勾选框：all = 能勾选的全勾了，some = 勾了一部分。 */
+const marks = computed(() => {
+  const m = new Map<string, { n: number; all: boolean; some: boolean }>();
+  for (const b of bills.value) {
+    let n = 0;
+    let can = 0;
+    for (const l of b.lines) {
+      if (pickable(l)) can++;
+      if (pickedKeys.value.has(l.key)) n++;
+    }
+    m.set(b.bill_no, { n, all: n > 0 && n === can, some: n > 0 && n < can });
+  }
+  return m;
+});
 const alloc = reactive({ loading: false, data: null as any });
 let allocTimer: ReturnType<typeof setTimeout> | undefined;
 const scopeBody = computed(() => (picked.value.length ? { lines: picked.value } : {}));
 
-function onSelect(no: string, rows: any[]) {
-  selByBill.value = { ...selByBill.value, [no]: rows.map((r) => ({ bill_no: r.bill_no, seq: r.seq })) };
+function setPicked(s: Set<string>) {
+  pickedKeys.value = s;
   clearTimeout(allocTimer);
   allocTimer = setTimeout(loadAlloc, 300);
 }
+function onPick(row: any, on: boolean) {
+  const s = new Set(pickedKeys.value);
+  if (on) s.add(row.key);
+  else s.delete(row.key);
+  setPicked(s);
+}
+/** 表头勾选框：没全勾时勾上本单据全部能勾选的行，已全勾时取消。 */
+function onPickAll(b: { bill_no: string; lines: any[] }) {
+  const on = !marks.value.get(b.bill_no)?.all;
+  const s = new Set(pickedKeys.value);
+  for (const l of b.lines) {
+    if (on && pickable(l)) s.add(l.key);
+    else s.delete(l.key);
+  }
+  setPicked(s);
+}
 function clearSel() {
-  lineTables.value.forEach((tb) => tb?.clearSelection());
+  setPicked(new Set());
+}
+/** 静默刷新后去掉已不能分配的行。 */
+function prunePicked() {
+  if (!pickedKeys.value.size) return;
+  const ok = new Set<string>(bills.value.flatMap((b) => b.lines.filter(pickable).map((l) => l.key)));
+  const s = new Set([...pickedKeys.value].filter((k) => ok.has(k)));
+  if (s.size !== pickedKeys.value.size) setPicked(s);
 }
 
 async function loadAlloc() {
@@ -510,11 +603,14 @@ async function loadAlloc() {
 
 async function doAllocate() {
   const d = alloc.data;
+  // 按点下时的范围分配：确认期间的刷新不改变范围
+  const scope = scopeBody.value;
+  const piNo = ctx.value.pi_no;
   const msg = d.pushes ? t("allocate.allocConfirmPush", { n: num(d.qty), m: d.pushes }) : t("allocate.allocConfirm", { n: num(d.qty) });
   await ElMessageBox.confirm(msg, t("allocate.allocTitle"), { type: "warning" });
   busy.value = "alloc";
   try {
-    const r = await api.allocate({ pi_no: ctx.value.pi_no, ...scopeBody.value });
+    const r = await api.allocate({ pi_no: piNo, ...scope });
     if (r.skipped?.length) ElMessage.warning(t("allocate.allocSkipped", { n: r.skipped.length }));
     // 分配后留在原处看推送进度条；所选单据就此分配完成时自动切到已分配页签，两条提示合成一条（switchToAllocated）
     allocDoneQty = r.qty;
@@ -560,7 +656,7 @@ onMounted(() => loadCtx());
 /**
  * 切回、页头刷新、再点菜单、在前台时每 60 秒：静默刷新左侧单据列表（停在当前页）、右侧推送进度与推送批次（待分配页签）
  * 或已分配明细（已分配页签）。右侧物料行有勾选、正在分配 / 续推或正在加载详情时不刷新右侧详情：
- * 重新取数会让表格清掉勾选（只刷新左侧列表）。所选单据刷新后变为已分配时与原有轮询一样自动切到已分配页签。
+ * 勾选期间详情保持不变（只刷新左侧列表）。所选单据刷新后变为已分配时与原有轮询一样自动切到已分配页签。
  */
 async function refreshSilent() {
   const jobs: Promise<unknown>[] = [loadList(true)];
@@ -597,7 +693,8 @@ onUnmounted(() => {
 /* 单据物料行按内容高度；只有单据多到放不下（推送进度页签已压到最小高度）时才在此处滚动 */
 .detail-pane > .lines-box { flex: 0 1 auto; min-height: 120px; display: flex; flex-direction: column; }
 .lines-box > .box-h, .lines-box > .bar { flex: none; }
-.bills { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.bills { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px; }
+.bills-in { display: flex; flex-direction: column; gap: 8px; }
 .bill { border: 1px solid var(--el-border-color-lighter); border-radius: 6px; overflow: hidden; flex: none; }
 .bill.focus { border-color: var(--el-color-primary-light-5); }
 .bill-h { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--el-fill-color-lighter); font-size: 13px; cursor: pointer; user-select: none; }
@@ -610,6 +707,13 @@ onUnmounted(() => {
 .prog-t { font-size: 12px; color: var(--app-muted); white-space: nowrap; }
 /* 物料行的推送进度：列窄时说明文字换到进度条下面 */
 .prog-row { flex-wrap: wrap; row-gap: 2px; }
+/* 叠放：看不见的最长说明撑出统一的行高 */
+.prog-cell { display: grid; align-items: center; }
+.prog-cell > * { grid-area: 1 / 1; min-width: 0; }
+.prog-hold { visibility: hidden; }
+.prog-hold i { width: 72px; height: 6px; flex: none; }
+/* 没渲染的行的高度占位（useRowWindow） */
+.lines :deep(.el-table__body-wrapper .el-scrollbar__view) { padding-top: var(--rows-above, 0); padding-bottom: var(--rows-below, 0); }
 .bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--el-border-color); background: var(--el-fill-color-lighter); border-radius: 0 0 8px 8px; font-size: 13px; }
 .orgs { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-height: 28px; justify-content: center; }
 /* 已分配页签：右侧页签外包一层，页签右上角放「去生成」（叠在页签头一行的右端） */

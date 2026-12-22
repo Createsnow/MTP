@@ -137,9 +137,23 @@ def generation_blocks(bills: list[str]) -> dict[str, str | None]:
     return {b: "PI_FROZEN" if b in frozen else ("MATERIAL_LOST" if b in lost else None) for b in bills}
 
 
-def allocation_block(bill_no: str) -> str | None:
-    """该单不能分配的原因：PI 冻结 / 反审核中 / 暂停交付。"""
-    L = ledger(bill_no)
+def allocation_blocks(bills) -> dict[str, str | None]:
+    """各单据不能分配的原因：PI 冻结 / 反审核中 / 暂停交付；没有为 None。一条 SQL 取齐。"""
+    nos = sorted(set(bills))
+    if not nos:
+        return {}
+    # 单据编号在库里不分大小写，这里按同样方式对应
+    rows = {
+        r["bill_no"].casefold(): r
+        for r in db.all(
+            f"SELECT bill_no, pi_frozen, leave_state, suspend FROM sn_bill_ledger WHERE bill_no IN ({marks(len(nos))})",
+            *nos,
+        )
+    }
+    return {no: _allocation_block_of(rows.get(no.casefold())) for no in nos}
+
+
+def _allocation_block_of(L: dict | None) -> str | None:
     if L is None:
         return None
     if L["pi_frozen"]:

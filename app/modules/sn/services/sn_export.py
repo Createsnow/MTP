@@ -17,6 +17,7 @@ from app.core import utils as util
 from app.core.errors import ErrorCode, biz
 from app.core.security import CurrentUser
 from app.db.session import db, marks
+from app.modules.order.services import orders
 from app.modules.org.services import factories
 from app.modules.sn.services import bill_stats, rules, sn_import, sn_sheet
 from app.modules.sn.services.generate import attach_order
@@ -95,8 +96,9 @@ def _bill_where(cu: CurrentUser, factory: str | None, pi: str | None, bill: str 
 
 
 def lines(cu: CurrentUser, factory: str | None, pi: str | None, bill: str | None) -> list[dict]:
-    """明细顶部：每个单据序号 + 物料一行，附件项次、米数、枚数、暂停枚数、申请中枚数。"""
-    _p, _b, where, args = _bill_where(cu, factory, pi, bill)
+    """明细顶部：每个单据序号 + 物料一行，附件项次、米数、枚数、暂停枚数、申请中枚数，
+    及单据所属的生产组织（同一单据各行相同；与分配详情的 bill_org_code / bill_org_name 同一口径）。"""
+    _p, no, where, args = _bill_where(cu, factory, pi, bill)
     rows = db.all(
         "SELECT i.bill_seq, i.material_code, MAX(i.attach_no) attach_no, MAX(i.length_text) length_text, "
         "COUNT(*) qty, "
@@ -106,6 +108,7 @@ def lines(cu: CurrentUser, factory: str | None, pi: str | None, bill: str | None
         + " GROUP BY i.bill_seq, i.material_code ORDER BY i.bill_seq, i.material_code",
         *args,
     )
+    org, org_name = next(iter(orders.bill_org_names([no]).values()), ("", "")) if rows else ("", "")
     return [
         {
             "bill_seq": r["bill_seq"],
@@ -113,6 +116,8 @@ def lines(cu: CurrentUser, factory: str | None, pi: str | None, bill: str | None
             "attach_no": r["attach_no"] or "",
             "length": r["length_text"] or "",
             "qty": int(r["qty"]),
+            "bill_org_code": org,
+            "bill_org_name": org_name,
             **_notes(r),
         }
         for r in rows
