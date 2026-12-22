@@ -501,6 +501,8 @@
     "batch": "Batch",
     "cum": "Cumulative no.",
     "range": "Carton range",
+    "startNo": "Start no.",
+    "endNo": "End no.",
     "void": "Void",
     "voidOnlyLast": "Only the latest batch of an open PI can be voided",
     "voidTitle": "Void this batch?",

@@ -131,6 +131,9 @@
                 <el-tag v-if="row.status !== 'valid'" size="small" type="info" class="void-tag">{{ t("box0832.voidedTag") }}</el-tag>
               </template>
             </el-table-column>
+            <!-- 表尾合计（summary）按列序号填，插在箱号范围之前的列要同步改序号 -->
+            <el-table-column :label="t('box0832.startNo')" :min-width="ov.rule.label === 'pi' ? 110 : 90"><template #default="{ row }"><span class="mono">{{ row.start_label }}</span></template></el-table-column>
+            <el-table-column :label="t('box0832.endNo')" :min-width="ov.rule.label === 'pi' ? 110 : 90"><template #default="{ row }"><span class="mono">{{ row.end_label }}</span></template></el-table-column>
             <el-table-column :label="t('box0832.op')" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">{{ who(row.created_name, row.created_by) }}</template>
             </el-table-column>
@@ -139,7 +142,7 @@
                 <span class="num">{{ fmt(row.created_at) }}</span>
               </template>
             </el-table-column>
-            <el-table-column :label="t('common.actions')" min-width="150" class-name="nowrap">
+            <el-table-column :label="t('common.actions')" min-width="150" fixed="right" class-name="nowrap">
               <template #default="{ row }">
                 <template v-if="row.status === 'valid'">
                   <el-button link type="primary" size="small" @click="copyRange(row)">{{ t("common.copy") }}</el-button>

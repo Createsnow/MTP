@@ -501,6 +501,8 @@
     "batch": "Lô",
     "cum": "Lũy kế",
     "range": "Phạm vi mã thùng",
+    "startNo": "Số thùng đầu",
+    "endNo": "Số thùng cuối",
     "void": "Hủy",
     "voidOnlyLast": "Chỉ hủy được lô mới nhất của PI đang làm",
     "voidTitle": "Hủy lô này?",
