@@ -355,7 +355,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
+import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { usePageRoute } from "@/composables/usePageRoute";
 import { useI18n } from "vue-i18n";
@@ -734,10 +734,12 @@ async function openRuleDialog(lines: OrderLine[], check = true, slot = 1) {
   const dups = dupAttach(todo, attachOf);
   if (dups.length) {
     jumpTo(dups.flatMap((g: any) => g.lines));
-    const text = [
-      t("generate.attachDupHint"),
-      ...dups.map((g: any) => t("generate.attachDupItem", { attach: g.attach, lines: dupLines(g.lines) })),
-    ].join("\n");
+    // 单据多时列出的物料行很长：限高、框内滚动，按钮留在屏幕内
+    const items = dups.map((g: any) => t("generate.attachDupItem", { attach: g.attach, lines: dupLines(g.lines) })).join("\n");
+    const text = h("div", [
+      h("div", t("generate.attachDupHint")),
+      h("div", { class: "attach-dups", style: { maxHeight: "min(320px, 50vh)", overflow: "auto" } }, items),
+    ]);
     try {
       await ElMessageBox.confirm(text, t("generate.attachDupTitle"), {
         type: "warning",
