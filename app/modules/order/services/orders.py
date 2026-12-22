@@ -1252,9 +1252,19 @@ def must_bill(bill_no: str | None) -> Bill:
     return b
 
 
-def snapshot_org(bill_no: str) -> tuple[str, str] | None:
-    r = db.one("SELECT org_code, org_name FROM sn_prd_mo WHERE bill_no = %s LIMIT 1", bill_no)
-    return None if r is None else (r["org_code"], r["org_name"])
+def snapshot_orgs(bill_nos) -> dict[str, str]:
+    """多张单据在快照中的生产组织编号（一条 SQL 取齐）；不在快照的不在结果里。"""
+    nos = sorted(set(bill_nos))
+    if not nos:
+        return {}
+    found = {
+        r["bill_no"].casefold(): r["org"]
+        for r in db.all(
+            f"SELECT bill_no, MAX(org_code) org FROM sn_prd_mo WHERE bill_no IN ({marks(len(nos))}) GROUP BY bill_no",
+            *nos,
+        )
+    }
+    return {no: found[no.casefold()] for no in nos if no.casefold() in found}
 
 
 def bill_org_names(bill_nos) -> dict[str, tuple[str, str]]:

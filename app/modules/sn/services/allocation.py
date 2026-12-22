@@ -43,20 +43,19 @@ _LINE_SEQ = "COALESCE(im.cur_bill_seq, i.bill_seq)"
 _DEC = "COALESCE(im.seq_dec, i.seq_dec)"
 
 
-def target_org(bill_no: str) -> tuple[str | None, str | None]:
-    """分配到哪个生产组织：快照中订单的生产组织；订单已不在快照时为 None（取号上的生成时订单生产组织）。
-    返回（组织，不能分配的原因）。"""
-    block = changes.allocation_block(bill_no)
-    if block:
-        return None, block
-    so = orders.snapshot_org(bill_no)
-    return (so[0] if so else None), None
+def target_orgs(bill_nos) -> dict[str, tuple[str | None, str | None]]:
+    """各单据分配到哪个生产组织：快照中订单的生产组织；订单已不在快照时为 None（取号上的生成时订单生产组织）。
+    单据编号 → （组织，不能分配的原因）；单据多时不逐单查库。"""
+    nos = set(bill_nos)
+    blocks = changes.allocation_blocks(nos)
+    orgs = orders.snapshot_orgs(nos)
+    return {no: (None, blocks[no]) if blocks[no] else (orgs.get(no), None) for no in nos}
 
 
 #: 号池里 SN 导入的号所在的物料行（ERP行号）记在导入记录的当前行号（号池单据序号为 0，号池的 seq_dec 即导入记录 id）
 _IMPORT_LINE = (
     "(bill_seq = 0 AND origin = 'IMPORT' AND seq_pi_no = '' AND EXISTS "
-    "(SELECT 1 FROM sn_import_item s WHERE s.id = sn_item.seq_dec AND s.cur_bill_seq = %s))"
+    "(SELECT 1 FROM sn_import_item s WHERE s.id = sn_item.seq_dec AND s.cur_bill_seq IN ({seqs})))"
 )
 
 
@@ -65,9 +64,16 @@ def _scope(pi: str, bills_in: list[str] | None, lines_in: list[dict] | None) -> 
     物料行 = 单据 + ERP行号：生成的号按号池单据序号，导入的号按导入记录的当前行号（与生成的号同一行显示、同一行分配）；
     单据序号 0 = 本单据全部导入的号（原「导入」行的写法，照常可用）。"""
     if lines_in:
-        keys = [(util.trim(x.get("bill_no")), int(x.get("seq") or 0)) for x in lines_in]
-        cond = " OR ".join([f"(bill_no = %s AND (bill_seq = %s OR {_IMPORT_LINE}))"] * len(keys))
-        return f" AND ({cond})", [v for b, q in keys for v in (b, q, q)]
+        # 同一单据的行合成一个条件：勾选的行多时逐行 OR 会很慢
+        by_bill: dict[str, list[int]] = {}
+        for x in lines_in:
+            by_bill.setdefault(util.trim(x.get("bill_no")), []).append(int(x.get("seq") or 0))
+        parts, args = [], []
+        for no, seqs in by_bill.items():
+            ph = marks(len(seqs))
+            parts.append(f"(bill_no = %s AND (bill_seq IN ({ph}) OR {_IMPORT_LINE.format(seqs=ph)}))")
+            args += [no, *seqs, *seqs]
+        return f" AND ({' OR '.join(parts)})", args
     nos = [util.trim(b) for b in bills_in or [] if util.trim(b)]
     if nos:
         return f" AND bill_no IN ({marks(len(nos))})", nos
@@ -92,8 +98,9 @@ def _groups(pi: str, bills_in, lines_in, facs: tuple[str, ...] | None = None) ->
         *args,
     )
     groups, skipped = [], []
+    targets = target_orgs(r["bill_no"] for r in rows)
     for r in rows:
-        org, block = target_org(r["bill_no"])
+        org, block = targets[r["bill_no"]]
         if facs is not None and (org or r["gen_org_code"]) not in facs:
             continue
         if block:
@@ -427,19 +434,20 @@ def context(cu: CurrentUser, pi_in: str | None) -> dict:
     # 单据所属的生产组织（页面单据头显示；与「分到的生产组织」org_code 不同：转组织后、暂停分配时两者可不一样）
     bill_orgs = orders.bill_org_names({r["bill_no"] for r in rows})
     names = factories.names()
-    targets: dict[str, tuple[str | None, str | None]] = {}
+    targets = target_orgs(r["bill_no"] for r in rows if int(r["pending"] or 0))
+    facts: dict[str, dict | None] = {}
     lines = []
     for r in rows:
         pending = int(r["pending"] or 0)
         block = None
         if pending:
-            if r["bill_no"] not in targets:
-                targets[r["bill_no"]] = target_org(r["bill_no"])
             org, block = targets[r["bill_no"]]
             org = None if block else org or r["gen_org"]
         else:
             org = r["org"]
-        f = factories.get(org) if org else None
+        if org and org not in facts:
+            facts[org] = factories.get(org)
+        f = facts[org] if org else None
         k3 = mo.get((r["bill_no"], int(r["bill_seq"])))
         bo_code, bo_name = bill_orgs.get(r["bill_no"], ("", ""))
         lines.append(

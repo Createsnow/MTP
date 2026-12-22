@@ -98,25 +98,8 @@ const props = defineProps<{ pi: string; bill: string }>();
 const { t } = useI18n();
 const { nameOf } = useFactories();
 
-/** 单据所属的生产组织名称：取分配详情物料行上的 bill_org_name（同一 PI 只取一次）；取不到时不显示。 */
+/** 单据所属的生产组织名称（与单据的物料编码一起取回）；取不到时不显示。 */
 const billOrg = ref("");
-let orgPi = "";
-let orgMap = new Map<string, string>();
-async function loadBillOrg() {
-  const pi = props.pi;
-  if (pi !== orgPi) {
-    billOrg.value = "";
-    try {
-      const c: any = await api.allocContext(pi);
-      if (pi !== props.pi) return;
-      orgMap = new Map((c.lines ?? []).map((l: any) => [l.bill_no, l.bill_org_name || (l.bill_org_code ? nameOf(l.bill_org_code) : "")]));
-      orgPi = pi;
-    } catch {
-      return;
-    }
-  }
-  billOrg.value = orgMap.get(props.bill) ?? "";
-}
 
 /** 筛选：物料编码（空 = 全部）、SN 起止号（含两端，可只填一端；须是本单据已分配的号）。 */
 const material = ref("");
@@ -148,14 +131,19 @@ function resetFilter() {
 }
 
 async function open() {
-  loadBillOrg();
+  const { pi, bill } = props;
+  billOrg.value = "";
   material.value = "";
   snFrom.value = "";
   snTo.value = "";
   materials.value = [];
   if (ready.value) sns.load(1);
-  const got: { material_code: string }[] = await api.exportLines({ pi: props.pi, bill_no: props.bill });
+  const got: { material_code: string; bill_org_code: string; bill_org_name: string }[] = await api.exportLines({ pi, bill_no: bill });
+  // 等返回时又点了别的单据：不用这次的结果
+  if (pi !== props.pi || bill !== props.bill) return;
   materials.value = [...new Set(got.map((l) => l.material_code).filter(Boolean))];
+  const org = got[0];
+  billOrg.value = org ? org.bill_org_name || (org.bill_org_code ? nameOf(org.bill_org_code) : "") : "";
 }
 
 const downloading = ref(false);

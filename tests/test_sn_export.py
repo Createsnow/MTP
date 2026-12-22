@@ -257,6 +257,10 @@ def test_lines_summarize_each_bill_line(w, api):
         (1, "M1", "120", 3, 0),
         (2, "M2", "080", 3, 0),
     ]
+    # 单据所属的生产组织与分配详情同一口径（页面单据标题用）
+    ctx = ok(api.get(f"/api/allocation/context?pi={pi}", w.admin)).body
+    want = {(x["bill_org_code"], x["bill_org_name"]) for x in ctx["lines"] if x["bill_no"] == bill}
+    assert {(x["bill_org_code"], x["bill_org_name"]) for x in got} == want and want != {("", "")}
     q = w.user(emp("Q"), "auditor", org)
     assert len(ok(api.get(f"/api/export/lines?pi={pi}&bill_no={bill}", q)).body) == 2
     op = w.user(emp("F"), "operator", other)

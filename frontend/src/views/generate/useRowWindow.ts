@@ -6,13 +6,13 @@ const HEAD_H = 40;
 const ROW_H = 41;
 
 /**
- * 生成详情的物料行按可见范围渲染：单据、物料行很多时，表格里只放详情滚动到的附近几十行，其余用等高的空白占位
+ * 生成详情、分配详情的物料行按可见范围渲染：单据、物料行很多时，表格里只放详情滚动到的附近几十行，其余用等高的空白占位
  * （滚动条长度、位置与全部渲染时相同；一行一个高度，单元格不折行）。只影响显示：勾选、排号、预演都按全部物料行。
  *
- * host：详情内容的元素（在滚动容器 .el-drawer__body 内），其中每张展开的单据有一个 [data-rows=单据编号] 的块；
+ * host：详情内容的元素（在滚动容器 scroller 内，高度随内容），其中每张展开的单据有一个 [data-rows=单据编号] 的块；
  * count(单据编号)：该单据当前列出的行数。
  */
-export function useRowWindow(host: Ref<HTMLElement | null | undefined>, count: (no: string) => number) {
+export function useRowWindow(host: Ref<HTMLElement | null | undefined>, count: (no: string) => number, scroller = ".el-drawer__body") {
   /** 单据编号 → 渲染的行 [起, 止)；不在可见范围附近的单据没有 */
   const ranges = shallowRef(new Map<string, [number, number]>());
   const size = shallowRef({ head: HEAD_H, row: ROW_H });
@@ -69,7 +69,7 @@ export function useRowWindow(host: Ref<HTMLElement | null | undefined>, count: (
     (el) => {
       detach();
       ranges.value = new Map();
-      body = el?.closest<HTMLElement>(".el-drawer__body") ?? null;
+      body = el?.closest<HTMLElement>(scroller) ?? null;
       if (!el || !body) return;
       body.addEventListener("scroll", later, { passive: true });
       ob = new ResizeObserver(later);
