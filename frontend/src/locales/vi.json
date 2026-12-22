@@ -1460,6 +1460,8 @@
     "batch": "Lô",
     "cum": "Lũy kế",
     "range": "Phạm vi mã pallet",
+    "startNo": "Số pallet đầu",
+    "endNo": "Số pallet cuối",
     "void": "Hủy",
     "voidOnlyLast": "Chỉ hủy được lô mới nhất của PI đang làm",
     "voidTitle": "Hủy lô này?",
