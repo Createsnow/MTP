@@ -191,14 +191,18 @@ def confirm(cu: CurrentUser, b: dict, method: str, by_mes: bool, now) -> None:
 def wake_task(b: dict, resume: bool = False) -> None:
     """批次确认、整批退回或作废后：正在等这一批（等回执、等重试）的推送任务马上再跑一次——确认的接着推后续批次，
     退回的停止并提示原因。resume：批次已确认（MES 回执 OK 或人工确认），已停止的推送任务也从这里接着推
-    （推送从失败处开始：失败或重试用尽的批次经拉取回执、人工确认成功后不用再点「继续推送」；仍有失败批次的会再停下）。"""
+    （推送从失败处开始：失败或重试用尽的批次经拉取回执、人工确认成功后不用再点「继续推送」；仍有失败批次的会再停下）。
+    批次没有成功（又被整批退回等）时清掉续推标记：续推后 MES 再退回即停止，要再推须再点「继续推送」。"""
     key = XO_KEY if b["batch_type"] == TRANSFER_OUT else b["pi_no"]
     cond = "state = 'WAITING' AND current_batch = %s"
     if resume:
         cond = f"({cond} OR state = 'STOPPED')"
+    keep_resend = resume or b["result"] == SUCCESS
     db.exec(
-        "UPDATE sn_push_task SET state = 'QUEUED', run_after = NULL, updated_at = %s WHERE factory_code = %s "
+        "UPDATE sn_push_task SET state = 'QUEUED', run_after = NULL, resend = IF(%s, resend, 0), updated_at = %s "
+        "WHERE factory_code = %s "
         f"AND task_key = %s AND {cond}",
+        1 if keep_resend else 0,
         util.now(),
         b["factory_code"],
         key,

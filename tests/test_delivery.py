@@ -254,6 +254,56 @@ def test_reject_marks_failed_and_resume_after_fix(w, sql):
     assert rows_allocated(w, pi) == 4, "推送完成后整单计入已分配"
 
 
+def test_resume_rejected_again_stops_after_one_resend(w, sql):
+    """点「继续推送」后 MES 又整批退回：只重推一次就停止并提示原因，再点才再推；MES 修好后续推照常成功。"""
+    org, pi, _bill = setup_pi(w, qty=4, batch_size=5)
+    MES.set_fault(org, {"mode": "reject", "message": "SN已存在"})
+    w.allocate(pi)
+    w.push()
+
+    def resume_once() -> tuple:
+        ok(w.api.post("/api/delivery/resume", m(factory_code=org, key=pi), w.admin))
+        # 有界地跑：退回后又自动重推时，每一轮都会有新的回执
+        rounds = 0
+        while rounds < 5 and (w.push(receipts=False) or MES.outbox):
+            for o, receipt in MES.take_outbox():
+                w.mes_receipt(w.receipt_token(o), receipt)
+            rounds += 1
+        b = sql.one("SELECT * FROM sn_delivery_batch WHERE pi_no = %s", pi)
+        t = sql.one("SELECT * FROM sn_push_task WHERE factory_code = %s AND task_key = %s", org, pi)
+        return b["result"], b["push_count"], t["state"], t["resend"], t["message"]
+
+    for n in (2, 3):
+        result, pushed, state, resend, message = resume_once()
+        assert (result, pushed, state, resend) == ("FAILED", n, "STOPPED", 0), "点一次只重推一次"
+        assert "SN已存在" in message
+    MES.clear_fault(org)
+    assert resume_once()[:3] == ("SUCCESS", 4, "DONE")
+
+
+def test_resume_once_resends_every_failed_batch(w, sql):
+    """同一 PI 有两个失败批次（一个由 MES 拉取建立）：MES 修好后点一次「继续推送」，两批依次重推成功。"""
+    org = w.org(uid("O")[:10])
+    w.enable_mes(org)
+    pi, a, b = uid("PI"), uid("MO"), uid("MO")
+    w.order(a, org, "C1", pi, ("M1", 2, "0100"))
+    w.order(b, org, "C1", pi, ("M1", 2, "0100"))
+    ok(w.bind_pi(pi, w.rule("P" + uid("").replace("-", ""), seq_len=6)))
+    w.generate(pi)
+    w.allocate(pi)
+    token = w.receipt_token(org)
+    pulled = ok(w.mes_next(token, billNo=a))["batchNo"]
+    MES.set_fault(org, {"mode": "reject", "message": "退回"})
+    w.push()
+    ok(w.mes_receipt(token, {"batchNo": pulled, "code": "NG", "message": "退回"}))
+    q = "SELECT result FROM sn_delivery_batch WHERE pi_no = %s ORDER BY id"
+    assert [x["result"] for x in sql.all(q, pi)] == ["FAILED", "FAILED"]
+    MES.clear_fault(org)
+    ok(w.api.post("/api/delivery/resume", m(factory_code=org, key=pi), w.admin))
+    w.push()
+    assert [x["result"] for x in sql.all(q, pi)] == ["SUCCESS", "SUCCESS"]
+
+
 def test_late_mes_allocates_generated_and_reallocates_allocated(w, sql):
     """生产组织后开启「对接 MES」：已分配的号改为待推送（未入批）、还没开始推送，不算推送中断；
     已生成待分配的号照常分配推送，「分配」时已分配的号一并重新分配推送。"""
