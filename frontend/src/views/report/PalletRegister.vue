@@ -130,6 +130,9 @@
                 <el-tag v-if="row.status !== 'valid'" size="small" type="info" class="void-tag">{{ t("pallet.voidedTag") }}</el-tag>
               </template>
             </el-table-column>
+            <!-- 表尾合计（summary）按列序号填，插在托号范围之前的列要同步改序号 -->
+            <el-table-column :label="t('pallet.startNo')" :min-width="ov.rule.label === 'pi' ? 110 : 90"><template #default="{ row }"><span class="mono">{{ row.start_label }}</span></template></el-table-column>
+            <el-table-column :label="t('pallet.endNo')" :min-width="ov.rule.label === 'pi' ? 110 : 90"><template #default="{ row }"><span class="mono">{{ row.end_label }}</span></template></el-table-column>
             <el-table-column :label="t('pallet.op')" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">{{ who(row.created_name, row.created_by) }}</template>
             </el-table-column>
@@ -138,7 +141,7 @@
                 <span class="num">{{ fmt(row.created_at) }}</span>
               </template>
             </el-table-column>
-            <el-table-column :label="t('common.actions')" min-width="150" class-name="nowrap">
+            <el-table-column :label="t('common.actions')" min-width="150" fixed="right" class-name="nowrap">
               <template #default="{ row }">
                 <template v-if="row.status === 'valid'">
                   <el-button link type="primary" size="small" @click="copyRange(row)">{{ t("common.copy") }}</el-button>
@@ -206,17 +209,17 @@
         <thead>
           <tr>
             <th>{{ t("pallet.batch") }}</th><th>{{ t("pallet.site") }}</th><th>{{ t("pallet.fillDate") }}</th><th class="r">{{ t("pallet.qty") }}</th>
-            <th class="r">{{ t("pallet.cum") }}</th><th>{{ t("pallet.range") }}</th><th>{{ t("pallet.op") }}</th>
+            <th class="r">{{ t("pallet.cum") }}</th><th>{{ t("pallet.range") }}</th><th>{{ t("pallet.startNo") }}</th><th>{{ t("pallet.endNo") }}</th><th>{{ t("pallet.op") }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="b in shownItems" :key="b.id">
             <td>{{ pad(b.batch_no) }}</td><td>{{ siteLabel(b.site_code) }}</td><td>{{ dot(b.fill_date) }}</td><td class="r">{{ b.qty }}</td>
-            <td class="r">{{ b.cum }}</td><td>{{ b.range_label }}</td><td>{{ who(b.created_name, b.created_by) }}</td>
+            <td class="r">{{ b.cum }}</td><td>{{ b.range_label }}</td><td>{{ b.start_label }}</td><td>{{ b.end_label }}</td><td>{{ who(b.created_name, b.created_by) }}</td>
           </tr>
         </tbody>
         <tfoot v-if="shownItems.length">
-          <tr><td colspan="3">{{ t("pallet.sumLabel", { n: shownItems.length }) }}</td><td class="r">{{ shownQty }}</td><td class="r">{{ siteFilter ? "" : cur.pi.total }}</td><td>{{ spanText }}</td><td /></tr>
+          <tr><td colspan="3">{{ t("pallet.sumLabel", { n: shownItems.length }) }}</td><td class="r">{{ shownQty }}</td><td class="r">{{ siteFilter ? "" : cur.pi.total }}</td><td>{{ spanText }}</td><td colspan="3" /></tr>
         </tfoot>
       </table>
       <table v-else class="print-table">

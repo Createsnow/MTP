@@ -1,13 +1,14 @@
 erDiagram
-  sn_factory ||--o{ sn_user : "操作员 / MES 账户绑定"
-  sn_user ||--o{ sn_user_factory : "查询员绑定"
+  sn_factory ||--o{ sn_user : "MES 账户绑定"
+  sn_user ||--o{ sn_user_factory : "授权组织"
   sn_factory ||--o{ sn_user_factory : ""
   sn_prd_mo ||--o| sn_line_count : "单据 + 序号"
-  sn_prd_mo ||--o| sn_line_attach : "单据 + 序号"
-  sn_prd_mo ||--o| sn_line_rule : "单据 + 序号"
+  sn_prd_mo ||--o{ sn_line_fill : "单据 + 序号"
+  sn_prd_mo }|--o| sn_bill_rule : "单据"
   sn_rule ||--|{ sn_rule_version : "版本"
-  sn_rule ||--o{ sn_pi_rule : "PI 绑定"
-  sn_rule ||--o{ sn_line_rule : "物料行选定"
+  sn_rule ||--o{ sn_pi_rule : "PI 默认规则"
+  sn_rule ||--o{ sn_bill_rule : "单据规则"
+  sn_prefix_counter ||--o{ sn_rule_version : "前缀"
   sn_pi_counter ||--o{ sn_prd_mo : "PI"
   sn_pi_counter ||--o{ sn_gen_job : "PI"
   sn_gen_preview ||--o| sn_gen_job : "预演令牌只用一次"
@@ -27,7 +28,7 @@ erDiagram
   sn_user {
     bigint id PK
     varchar emp_no UK
-    varchar role "admin / factory_operator / query / mes"
+    varchar role "admin / manager / operator / auditor / mes"
     varchar factory_code FK
     varchar ip_whitelist
     datetime locked_until
@@ -54,29 +55,31 @@ erDiagram
     bigint gen_count
     bigint alloc_count
   }
-  sn_line_attach {
+  sn_line_fill {
     varchar bill_no PK
     int seq PK
+    varchar kind PK "ATTACH / LENGTH / UNIT"
     varchar manual_value
   }
-  sn_line_rule {
+  sn_bill_rule {
     varchar bill_no PK
-    int seq PK
     varchar pi_no
+    varchar prefix
     bigint rule_id FK
     varchar custom_json "自定义规则参数"
   }
   sn_rule {
     bigint id PK
     varchar rule_code UK
-    varchar category_scope
+    varchar prefix UK
+    varchar factory_code "空 = 全局"
     int current_version
   }
   sn_rule_version {
     bigint id PK
     bigint rule_id FK
     int version
-    varchar prefix UK
+    varchar prefix
     int base
     int seq_len
     tinyint with_length
@@ -84,7 +87,13 @@ erDiagram
   }
   sn_pi_rule {
     varchar pi_no PK
+    varchar prefix
     bigint rule_id FK
+  }
+  sn_prefix_counter {
+    varchar prefix PK
+    bigint last_seq_dec "前缀最大号"
+    tinyint seq_grow
   }
   sn_pi_counter {
     varchar pi_no PK

@@ -101,6 +101,8 @@ M = {
 "box0832.batch": ("批次", "Batch", "Lô"),
 "box0832.cum": ("累计箱号", "Cumulative no.", "Lũy kế"),
 "box0832.range": ("箱号范围", "Carton range", "Phạm vi mã thùng"),
+"box0832.startNo": ("开始箱号", "Start no.", "Số thùng đầu"),
+"box0832.endNo": ("结束箱号", "End no.", "Số thùng cuối"),
 "box0832.void": ("作废", "Void", "Hủy"),
 "box0832.voidOnlyLast": ("仅可作废最新一批，且订单须为进行中", "Only the latest batch of an open PI can be voided", "Chỉ hủy được lô mới nhất của PI đang làm"),
 "box0832.voidTitle": ("作废这一批？", "Void this batch?", "Hủy lô này?"),

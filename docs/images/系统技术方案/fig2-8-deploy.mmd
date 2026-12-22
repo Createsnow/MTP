@@ -16,11 +16,11 @@ flowchart LR
   end
   K3["金蝶 K3 Cloud"]
   B -->|HTTPS| LB
-  MES -->|"HTTPS · Bearer（拉取、回执）"| LB
+  MES -->|"HTTPS · 工号 + 密钥（取批、回执、核对）"| LB
   LB --> WEB
   WEB -->|"反代 /api · /health · /docs"| API1
   WEB --> API2
   API1 --> DB
   API2 --> DB
-  API1 -->|"HTTPS WebAPI 只读"| K3
-  API1 -->|"HTTPS 推送批次（出站）"| MES
+  API1 -->|"WebAPI 只读"| K3
+  API1 -->|"推送批次（出站）"| MES
