@@ -92,6 +92,8 @@ M = {
 "pallet.batch": ("批次", "Batch", "Lô"),
 "pallet.cum": ("累计托号", "Cumulative no.", "Lũy kế"),
 "pallet.range": ("托号范围", "Pallet range", "Phạm vi mã pallet"),
+"pallet.startNo": ("开始托号", "Start no.", "Số pallet đầu"),
+"pallet.endNo": ("结束托号", "End no.", "Số pallet cuối"),
 "pallet.void": ("作废", "Void", "Hủy"),
 "pallet.voidOnlyLast": ("仅可作废最新一批，且订单须为进行中", "Only the latest batch of an open PI can be voided", "Chỉ hủy được lô mới nhất của PI đang làm"),
 "pallet.voidTitle": ("作废这一批？", "Void this batch?", "Hủy lô này?"),
