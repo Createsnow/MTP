@@ -3,10 +3,10 @@ block-beta
   T1["前端"]:1 F1["Vue 3 + TypeScript<br/>Vite"] F2["Element Plus"] F3["Pinia · vue-router"] F4["vue-i18n<br/>简中 / English / Tiếng Việt"]:2
   T2["代理层"]:1 N1["nginx：托管前端构建产物；反代 /api · /health · /docs；读超时 600 秒，请求体上限 50 MB"]:5
   T3["接口层"]:1 I1["FastAPI 路由<br/>页面 /api/**"] I2["MES 接口 /api/mes/v1/**<br/>gzip · MES 错误结构"] I3["pydantic<br/>入参校验 · OpenAPI"] I4["请求号中间件<br/>X-Request-ID"] I5["统一错误<br/>{code, message, params}"]
-  T4["业务服务层"]:1 B1["orders · changes<br/>快照 · 变更 · 暂停"] B2["rules · generate · workbench<br/>规则 · 生成 · 分配"] B3["delivery · mes_client<br/>批次 · 推送 · 拉取 · 回执"] B4["sn_export · transfers<br/>导出 · 转单 · 转组织"] B5["query · dashboard · audit<br/>查询 · 看板 · 自检 · 痕迹"]
-  space:1 B6["users · factories<br/>账户 · 生产组织 · MES 配置"] B7["k3 · locks · partitions<br/>金蝶 · 命名锁 · 分区维护"] B8["Python 3.12 · PyMySQL 自建连接池 · 参数化 SQL · 事务传播 tx() / new_tx()"]:3
+  T4["业务服务层"]:1 B1["order 订单<br/>快照 · 变更 · 暂停"] B2["sn · 生成<br/>规则 · 生成 · 删号 · 导入"] B3["sn · 交付<br/>分配 · 批次 · 推送 · 拉取 · 回执"] B4["sn · 转移与查询<br/>转单 · 转组织 · 导出"] B5["dashboard · log<br/>看板 · 痕迹查询"]
+  space:1 B6["org 组织与账户<br/>账户 · 生产组织 · MES 配置"] B7["platform 底座<br/>模块装配 · 命名锁 · 痕迹 · 每日维护"] B8["Python 3.12 · PyMySQL 自建连接池 · 参数化 SQL · 事务传播 tx() / new_tx()"]:3
   T5["数据存储层"]:1 DB1["MySQL 8.0 InnoDB 单实例 · sn_dev / sn_test / sn_prod<br/>utf8mb4 · 编码列 utf8mb4_bin · 时间一律 UTC · 不建外键 · SKIP LOCKED 认领 · GET_LOCK 命名锁"]:5
-  T6["外部系统"]:1 E1["金蝶 K3 Cloud WebAPI（只读）<br/>LoginByAppSecret · ExecuteBillQuery · View"]:2 E2["各生产组织 MES<br/>接收推送：HTTPS + gzip，Bearer 或 HMAC 签名"]:3
+  T6["外部系统"]:1 E1["金蝶 K3 Cloud WebAPI（只读）<br/>LoginByAppSecret · ExecuteBillQuery · View"]:2 E2["各生产组织 MES<br/>接收推送：HTTP(S) + JSON，可选 gzip；固定令牌、HMAC 签名或无认证"]:3
   T7["公共服务"]:1 C1["structlog<br/>单行 JSON 日志"] C2["openpyxl<br/>流式导出"] C3["httpx · cryptography<br/>调用 · 凭证加密"] C4["进程内调度<br/>cron · 间隔 · 推送轮询"]:2
   classDef layer fill:#1f3864,color:#fff,stroke:#1f3864
   class T1,T2,T3,T4,T5,T6,T7 layer

@@ -4,18 +4,19 @@ flowchart LR
     K2[金蝶组织机构]
   end
   subgraph BASE[基础数据层]
-    B1["sn_prd_mo 订单快照<br/>sn_sync_state 同步状态"]
+    B1["sn_prd_mo 订单快照<br/>sn_sync_state 同步设置"]
     B2["sn_factory 生产组织 + MES 配置"]
     B3["sn_user · sn_user_factory 账户"]
-    B4["sn_rule · sn_rule_version<br/>sn_pi_rule · sn_line_rule"]
-    B5["sn_line_attach 附件项次补填"]
+    B4["sn_rule · sn_rule_version<br/>sn_pi_rule · sn_bill_rule"]
+    B5["sn_line_fill 页面填写<br/>附件项次 · 米数 · 单位"]
   end
   subgraph BIZ[业务数据层]
-    Z1["sn_item 号池<br/>永久保存 · 全局唯一键"]
-    Z2["sn_pi_counter PI 流水<br/>sn_line_count 物料行计数"]
+    Z1["sn_item 号池 · sn_item_sub 第二 SN<br/>sn_registry 唯一登记"]
+    Z2["sn_prefix_counter 前缀最大号<br/>sn_line_count 物料行计数"]
     Z3["sn_bill_ledger(+_line) 台账<br/>sn_order_alert 变更提醒"]
     Z4["sn_gen_preview · sn_gen_job 预演与生成"]
     Z5["sn_delivery_batch · _item · _receipt<br/>sn_delivery_alert · sn_push_task"]
+    Z6["sn_import_item 导入记录<br/>sn_item_deleted 删号存档"]
     Z7["sn_bill_transfer · sn_transfer · sn_transfer_item"]
   end
   subgraph AUD[审计数据层]
@@ -24,10 +25,13 @@ flowchart LR
   end
   K1 -->|比对同步 / 按单 / 全量重建| B1
   K2 -->|组织同步| B2
-  B1 -->|额度 · 米标 · 附件项次| Z4
-  B4 -->|物料行规则| Z4
+  B1 -->|额度 · 米数 · 附件项次| Z4
+  B4 -->|单据选用的规则| Z4
   Z4 -->|生成| Z1
   Z1 -->|分配 · 建批 · 转移| Z5
+  Z6 -->|导入| Z1
+  Z1 -->|删号| Z6
+  B5 --> Z4
   Z1 --> Z7
   B1 -->|同步后比对| Z3
   BIZ -->|写操作痕迹| A1

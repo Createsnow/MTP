@@ -1,8 +1,12 @@
 erDiagram
   sn_factory ||--o{ sn_item : "当前生产组织"
-  sn_pi_counter ||--o{ sn_item : "流水归属 PI"
-  sn_rule_version ||--o{ sn_item : "编码版本"
-  sn_gen_job ||--o{ sn_item : "生成批次"
+  sn_prefix_counter |o--o{ sn_item : "前缀"
+  sn_item ||--o| sn_item_sub : "第二 SN"
+  sn_item ||--|| sn_registry : "唯一登记"
+  sn_item_sub ||--|| sn_registry : "唯一登记"
+  sn_import_item |o--o| sn_item : "导入的号"
+  sn_rule_version |o--o{ sn_item : "编码版本"
+  sn_gen_job |o--o{ sn_item : "生成批次"
   sn_delivery_batch ||--|{ sn_delivery_item : "批次明细与接收情况"
   sn_delivery_batch ||--o{ sn_delivery_receipt : "回执存档"
   sn_item ||--o{ sn_delivery_item : "历次交付"
@@ -20,13 +24,29 @@ erDiagram
     varchar bill_no
     int bill_seq
     int rev "挂靠版本号"
-    varchar seq_pi_no UK
+    varchar seq_pi_no "生成时的 PI"
+    varchar seq_prefix UK
     bigint seq_dec UK
     varchar length_text
     varchar status
     varchar delivery_batch_no FK
     varchar suspend
     varchar mes_holder
+  }
+  sn_item_sub {
+    bigint item_id PK
+    varchar sn2 UK
+    varchar seq_prefix UK
+    bigint seq_dec UK
+  }
+  sn_registry {
+    varchar sn PK "全公司唯一"
+    varchar kind
+  }
+  sn_import_item {
+    bigint id PK
+    varchar import_no
+    varchar sn
   }
   sn_delivery_batch {
     bigint id PK
