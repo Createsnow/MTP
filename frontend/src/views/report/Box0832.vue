@@ -210,17 +210,17 @@
         <thead>
           <tr>
             <th>{{ t("box0832.batch") }}</th><th>{{ t("box0832.site") }}</th><th>{{ t("box0832.fillDate") }}</th><th class="r">{{ t("box0832.qty") }}</th>
-            <th class="r">{{ t("box0832.cum") }}</th><th>{{ t("box0832.range") }}</th><th>{{ t("box0832.op") }}</th>
+            <th class="r">{{ t("box0832.cum") }}</th><th>{{ t("box0832.range") }}</th><th>{{ t("box0832.startNo") }}</th><th>{{ t("box0832.endNo") }}</th><th>{{ t("box0832.op") }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="b in shownItems" :key="b.id">
             <td>{{ pad(b.batch_no) }}</td><td>{{ siteLabel(b.site_code) }}</td><td>{{ dot(b.fill_date) }}</td><td class="r">{{ b.qty }}</td>
-            <td class="r">{{ b.cum }}</td><td>{{ b.range_label }}</td><td>{{ who(b.created_name, b.created_by) }}</td>
+            <td class="r">{{ b.cum }}</td><td>{{ b.range_label }}</td><td>{{ b.start_label }}</td><td>{{ b.end_label }}</td><td>{{ who(b.created_name, b.created_by) }}</td>
           </tr>
         </tbody>
         <tfoot v-if="shownItems.length">
-          <tr><td colspan="3">{{ t("box0832.sumLabel", { n: shownItems.length }) }}</td><td class="r">{{ shownQty }}</td><td class="r">{{ siteFilter ? "" : cur.pi.total }}</td><td>{{ spanText }}</td><td /></tr>
+          <tr><td colspan="3">{{ t("box0832.sumLabel", { n: shownItems.length }) }}</td><td class="r">{{ shownQty }}</td><td class="r">{{ siteFilter ? "" : cur.pi.total }}</td><td>{{ spanText }}</td><td colspan="3" /></tr>
         </tfoot>
       </table>
       <table v-else class="print-table">
