@@ -19,7 +19,7 @@ sequenceDiagram
   end
   Note over M,API: 推送中断时 MES 可自行取批
   M->>API: ② POST batches/next（PI / 单据 / PI + 单据）
-  API->>D: 组织锁内：先给最早的未确认批次，没有才建拉取批次 PL-…
+  API->>D: 组织锁内：先给最早的未确认或失败批次，没有才建拉取批次 PL-…
   API-->>M: 同一份批次内容 + remaining / paused
   M->>API: ③ POST receipts（批次号在请求体）
-  API->>D: 核对回执；先到的回执生效，后到的只存档
+  API->>D: 核对回执；先到的生效，后到的只存档<br/>OK 后已停止的推送任务自动继续
