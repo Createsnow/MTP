@@ -30,7 +30,9 @@
       <!-- 行按生成顺序（不分单据按附件项次）；列依次为附件项次、单据编号、物料编码、ERP行号、订单数量（物料行的订单数量）、前缀、进制、流水位数、流水号（起 ~ 止）、
            十进制流水号（起 ~ 止）、米数、产品单位、开始 / 结束 SN；
            米数、产品单位为写进 SN 的值，规则不带时为「—」 -->
-      <el-table :data="preview.items" size="small" max-height="320">
+      <!-- 物料行多时只渲染滚动到的附近的行（useTallRows） -->
+      <div ref="box" :style="hold" @scroll.capture="sync">
+      <el-table :data="rows" :row-key="(r: any) => `${r.bill_no}#${r.seq}`" size="small" :max-height="TABLE_H" class="gen-items">
         <el-table-column :label="t('common.attachNo')" prop="attach" min-width="80" show-overflow-tooltip />
         <el-table-column :label="t('common.billNo')" prop="bill_no" min-width="110" show-overflow-tooltip />
         <el-table-column :label="t('common.material')" prop="material_code" min-width="110" show-overflow-tooltip />
@@ -93,6 +95,7 @@
           </template>
         </el-table-column>
       </el-table>
+      </div>
       <el-checkbox v-if="unlockLimit" v-model="unlocked" class="unlock">{{ t("generate.unlock", { limit: num(unlockLimit) }) }}</el-checkbox>
     </template>
     <template #footer>
@@ -121,6 +124,7 @@ import { useI18n } from "vue-i18n";
 import { num } from "./format";
 import { dupAttach } from "@/genScope.js";
 import { segText } from "./dupRisk";
+import { useTallRows } from "./useTallRows";
 import { urls } from "@/api";
 import { downloadWithToken } from "@/utils/download";
 import { ElMessage } from "element-plus";
@@ -131,6 +135,15 @@ const { t } = useI18n();
 const unlocked = ref(false);
 /** 物料行的号段：一段或几段（用空号段时）。 */
 const segsOf = (row: any): any[] => row.seg_list || [row];
+/** 表格限高；一行按几段号估高度（单段 33px，每多一段 23px），渲染后按实际高度算 */
+const TABLE_H = 320;
+const linesIn = (row: any) =>
+  Math.max(segsOf(row).length, row.sub?.seg_list?.length || 0, 1 + (row.tail_qty && row.seq_src !== "TAIL" ? 1 : 0) + (row.gap_qty ? 1 : 0));
+const { box, rows, hold, sync } = useTallRows<any>(
+  () => (props.preview?.generatable && props.preview.items) || [],
+  (row) => 33 + (linesIn(row) - 1) * 23,
+  TABLE_H,
+);
 /** 一段号的流水号（规则进制、定长）：起 ~ 止，只有一枚时只写一个；旧预演没带时为「—」。 */
 function seqRange(g: any): string {
   if (!g.start_seq_text) return "—";
@@ -177,6 +190,7 @@ watch(() => props.modelValue, (open) => { if (open) unlocked.value = false; });
 </script>
 
 <style scoped>
+.gen-items :deep(.el-table__body-wrapper .el-scrollbar__view) { padding-top: var(--rows-above, 0); padding-bottom: var(--rows-below, 0); }
 .unlock { margin-top: 10px; }
 .usage { margin-bottom: 10px; }
 .unlock :deep(.el-checkbox__label) { color: var(--el-color-warning-dark-2); }

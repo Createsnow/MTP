@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   billMark, billMarks, compareAttach, defaultRulePrefix, dupAttach, emptySel, genLimit, genOrder, lineOrder,
-  lineSort, rowRange, scopeBody, selectedLines, seqSource, toggleBill, toggleLine,
+  lineSort, rowRange, scopeBody, selectedLines, seqSource, tallRange, toggleBill, toggleLine,
 } from "./genScope.js";
 
 const BILLS = { A: [1, 2, 3], B: [1, 2] };
@@ -169,4 +169,20 @@ test("row window covers the visible rows with a margin and skips tables far away
   assert.equal(rowRange(-5000, -4200, 40, 30), null);
   assert.equal(rowRange(9000, 9800, 40, 30), null);
   assert.equal(rowRange(0, 800, 40, 0), null);
+});
+
+test("window over rows of different heights covers the view and keeps the total height", () => {
+  const hs = Array.from({ length: 1503 }, (_, i) => (i % 7 ? 33 : 33 + (i % 5) * 23));
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+  const total = sum(hs);
+  for (let top = 0; top <= total - 280; top += 501) {
+    const w = tallRange(hs, top, top + 280);
+    const mid = sum(hs.slice(w.from, w.to));
+    assert.equal(w.above + mid + w.below, total);
+    assert.ok(w.above <= top && w.above + mid >= Math.min(total, top + 280) && w.to - w.from <= 60, `${top}`);
+  }
+  assert.deepEqual(tallRange([33, 33], 0, 320), { from: 0, to: 2, above: 0, below: 0 });
+  assert.deepEqual(tallRange([], 0, 320), { from: 0, to: 0, above: 0, below: 0 });
+  // 行变少后滚动位置还停在下面
+  assert.equal(tallRange([33, 33, 33], 9999, 10319).to, 3);
 });

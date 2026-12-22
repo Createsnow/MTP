@@ -230,3 +230,21 @@ export function rowRange(top, bottom, rowH, n) {
   if (n <= 0 || b <= 0 || a >= n) return null;
   return [Math.max(0, Math.floor(a / ROW_STEP) * ROW_STEP), Math.min(n, Math.ceil(b / ROW_STEP) * ROW_STEP)];
 }
+
+/**
+ * 各行高度不同的表格按可见范围渲染的行 [from, to) 与上下占位高度：heights 为各行高度（像素），top / bottom 为可见范围
+ * 相对第一行顶部的位置。上下各多渲染一段、起止按 ROW_STEP 取整。
+ * @param {number[]} heights
+ */
+export function tallRange(heights, top, bottom) {
+  const n = heights.length;
+  let y = 0;
+  let a = 0;
+  while (a < n && y + heights[a] <= top) y += heights[a++];
+  let b = a;
+  while (b < n && y < bottom) y += heights[b++];
+  const from = Math.max(0, Math.floor((Math.min(a, n - 1) - ROW_STEP / 2) / ROW_STEP) * ROW_STEP);
+  const to = Math.min(n, Math.ceil((b + ROW_STEP / 2) / ROW_STEP) * ROW_STEP);
+  const sum = (i, j) => heights.slice(i, j).reduce((x, h) => x + h, 0);
+  return { from, to, above: sum(0, from), below: sum(to, n) };
+}
