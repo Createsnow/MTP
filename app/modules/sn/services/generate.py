@@ -1550,6 +1550,8 @@ def _items_of(todo: list[Line], got: dict, got2: dict | None) -> list[dict]:
     """按切好的号段（_assign）组成计划的物料行（双 SN 时 got2 为第二 SN 的号段，同一物料行内第 i 个对第 i 个）。"""
     dual = got2 is not None
     items: list[dict] = []
+    # 同一规则的版本只查一次库（见 rules.version_no）
+    versions: dict[int, list[dict]] = {}
     for x in todo:
         n = x.quota
         spec = x.res.spec()
@@ -1580,7 +1582,7 @@ def _items_of(todo: list[Line], got: dict, got2: dict | None) -> list[dict]:
                 "end_sn": hi2["end_sn"],
                 "start_seq_text": lo2["start_seq_text"],
                 "end_seq_text": hi2["end_seq_text"],
-                **_rule_fields(x.res2, spec2),
+                **_rule_fields(x.res2, spec2, versions),
             }
         items.append(
             {
@@ -1616,7 +1618,7 @@ def _items_of(todo: list[Line], got: dict, got2: dict | None) -> list[dict]:
                 "end_seq": hi["end_seq"],
                 "start_sn": lo["start_sn"],
                 "end_sn": hi["end_sn"],
-                **_rule_fields(res, spec),
+                **_rule_fields(res, spec, versions),
                 # 双 SN：第二 SN 的号段与规则（单 SN 为 None）
                 "sub": sub,
             }
@@ -1629,16 +1631,16 @@ def _ends(seg_list: list[dict]) -> tuple[dict, dict]:
     return min(seg_list, key=lambda g: g["start_seq"]), max(seg_list, key=lambda g: g["end_seq"])
 
 
-def _rule_fields(res: rules.Resolved, spec: codec.Spec) -> dict:
-    """计划里的规则（生成时重新解析比对，见 _resolved_of）。"""
+def _rule_fields(res: rules.Resolved, spec: codec.Spec, versions: dict[int, list[dict]]) -> dict:
+    """计划里的规则（生成时重新解析比对，见 _resolved_of）。versions 见 rules.version_no 的 memo。"""
+    name = "自定义" if res.rule is None else f"{res.rule['rule_code']} v{rules.version_no(res, versions)}"
     return {
         "rule_key": res.key(),
         "rule_plan": res.plan,
         "rule_id": None if res.rule is None else res.rule["id"],
         "version_id": res.version["id"],
         "custom": res.custom,
-        "rule_label": (f"{res.rule['rule_code']} v{rules.version_no(res)}" if res.rule is not None else "自定义")
-        + f"（{rules.format_text(spec)}）",
+        "rule_label": f"{name}（{rules.format_text(spec)}）",
     }
 
 

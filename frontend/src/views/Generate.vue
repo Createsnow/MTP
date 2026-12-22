@@ -123,7 +123,7 @@
         </div>
       </template>
 
-      <div v-if="ctx" v-loading="ctxLoading" class="drawer">
+      <div v-if="ctx" ref="linesBox" v-loading="ctxLoading" class="drawer">
         <!-- 生成中：进度、取消 -->
         <GenProgress v-if="running" :running="running" :canceling="busy === 'cancel'" @cancel="cancelGen" />
 
@@ -182,7 +182,8 @@
           <!-- 列依次为附件项次、物料编码、ERP行号、客户 P/N、米数、产品单位、数量、已生成、已分配、可生成、状态、业务状态、开始 / 结束 SN 号、操作；
                各列最小宽度按本 PI 全部物料行的内容与表头量出（lineW），单行完整显示、不截断不折行，放不下时表格左右滑动；
                行按附件项次从小到大（shownBills） -->
-          <el-table v-if="b.shown.length" v-show="!isFolded(b.bill_no)" :data="b.shown" size="small" class="lines" :row-class-name="lineClass" @row-click="onLineClick">
+          <div v-if="b.shown.length && !isFolded(b.bill_no)" :data-rows="b.bill_no" :style="rowsWin.holdStyle(b.bill_no)">
+          <el-table v-if="winRows(b)" :data="winRows(b)!" :row-key="lineKey" size="small" class="lines" :row-class-name="lineClass" @row-click="onLineClick">
             <el-table-column :min-width="lineW.sel">
               <template #default="{ row }">
                 <span class="sel" @click.stop>
@@ -273,7 +274,8 @@
               </template>
             </el-table-column>
           </el-table>
-          <p v-else-if="!b.lines.length" v-show="!isFolded(b.bill_no)" class="muted no-lines">{{ t("generate.noLines") }}</p>
+          </div>
+          <p v-else-if="!b.shown.length && !b.lines.length" v-show="!isFolded(b.bill_no)" class="muted no-lines">{{ t("generate.noLines") }}</p>
         </div>
         <p v-if="!shownBills.length" class="muted no-lines">{{ t("common.empty") }}</p>
       </div>
@@ -353,7 +355,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { usePageRoute } from "@/composables/usePageRoute";
 import { useI18n } from "vue-i18n";
@@ -361,7 +363,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { api } from "@/api";
 import { ApiError } from "@/api/http";
 import {
-  billMark, dupAttach, emptySel, genLimit, genOrder, lineOrder, lineSort, scopeBody, selectedLines, seqSource, toggleBill, toggleLine,
+  billMark, billMarks, dupAttach, emptySel, genLimit, genOrder, lineOrder, lineSort, scopeBody, selectedLines, seqSource, toggleBill, toggleLine,
 } from "@/genScope.js";
 import { useFactories } from "@/composables/useFactories";
 import { useTime } from "@/composables/useTime";
@@ -380,6 +382,7 @@ import SegmentsDialog from "@/views/generate/SegmentsDialog.vue";
 import { num, pct } from "@/views/generate/format";
 import { buttonWidth, colWidth, tagWidth, textWidth } from "@/colWidth.js";
 import { useLineDrafts } from "@/views/generate/useLineDrafts";
+import { useRowWindow } from "@/views/generate/useRowWindow";
 
 type Tab = "TO_GENERATE" | "GENERATED";
 type Action = "running" | "view" | "gen" | "pick";
@@ -425,7 +428,6 @@ function stateIssue(l: OrderLine): string | null {
   if (is.some((i) => RULE2_ISSUES.includes(i))) return "NO_RULE2";
   return is[0];
 }
-const sameLine = (a: LineRef, b: LineRef) => a.bill_no === b.bill_no && a.seq === b.seq;
 const busy = ref("");
 
 // ================================================================ PI 列表
@@ -533,10 +535,14 @@ function openRow(row: any) {
 // ================================================================ 详情
 
 const detailPi = ref("");
-const ctx = ref<any>(null);
+/** 详情整份替换、不在原对象上改，用 shallowRef：物料行多时不必逐行做响应式代理 */
+const ctx = shallowRef<any>(null);
 const ctxLoading = ref(false);
 
 const allLines = computed<OrderLine[]>(() => (ctx.value ? ctx.value.bills.flatMap((b: any) => b.lines) : []));
+/** 单据编号 → 单据、物料行 key → 物料行：物料行多时按 key 查，不逐行查找 */
+const billByNo = computed(() => new Map<string, any>((ctx.value?.bills ?? []).map((b: any) => [b.bill_no, b])));
+const lineByKey = computed(() => new Map(allLines.value.map((l) => [lineKey(l), l])));
 /** 可选规则的物料行（失效的除外）：没有勾选时「选规则」按这些行。 */
 const ruleLines = computed(() => allLines.value.filter((l) => !l.void));
 /** 本 PI 的默认规则（没有单据规则的单据用它），没选时为 null。 */
@@ -550,7 +556,7 @@ function selRule(slot: number): { rulePrefix: any; nextSeq: number | undefined }
   if (!c) return def;
   const rows = ruleDlg.lines.length ? ruleDlg.lines : pickedRows.value;
   const nos = [...new Set(rows.map((l) => l.bill_no))];
-  const views = nos.map((no) => c.bills.find((b: any) => b.bill_no === no)?.[slot === 2 ? "rule2_view" : "rule_view"]).filter(Boolean);
+  const views = nos.map((no) => billByNo.value.get(no)?.[slot === 2 ? "rule2_view" : "rule_view"]).filter(Boolean);
   if (!views.length) return def;
   const keyOf = (v: any) => (v.layer === "BILL" ? `B:${v.prefix}:${JSON.stringify(v.rule_prefix?.custom ?? null)}` : "PI");
   const locked = views.find((v: any) => v.locked_prefix);
@@ -567,7 +573,7 @@ const multiPrefix = computed(() => {
     const by = new Map<string, string[]>();
     for (const l of pickedRows.value) {
       if (!(Number(l.quota) > 0)) continue;
-      const p = c.bills.find((b: any) => b.bill_no === l.bill_no)?.[key]?.prefix;
+      const p = billByNo.value.get(l.bill_no)?.[key]?.prefix;
       if (!p) continue;
       const xs = by.get(p) ?? [];
       if (!xs.includes(l.bill_no)) xs.push(l.bill_no);
@@ -584,7 +590,7 @@ const multiPrefix = computed(() => {
 const selGaps = computed(() => {
   const c = ctx.value;
   if (!c) return null;
-  const p = [...new Set(pickedRows.value.map((l) => c.bills.find((b: any) => b.bill_no === l.bill_no)?.rule_view?.prefix).filter(Boolean))];
+  const p = [...new Set(pickedRows.value.map((l) => billByNo.value.get(l.bill_no)?.rule_view?.prefix).filter(Boolean))];
   return p.length === 1 && c.prefix_gaps?.[p[0] as string] ? c.prefix_gaps[p[0] as string] : c.gaps;
 });
 /** 本 PI 全部物料行还可生成的数量之和：各物料行共用 PI 的一套流水，规则对话框按它给流水位数的默认值 */
@@ -597,23 +603,24 @@ async function openDetail(key: { pi?: string; bill_no?: string }) {
   clearSelection();
   // 流水来源每张 PI 重新选：默认从最大号之后
   seq.value = { mode: "MAX", start: null, end: null, gaps: [] };
-  foldAll(false);
-  await loadCtx(key);
+  winCache.clear();
+  // 单据默认全部收起（详情到手、渲染之前就收起，免得先把全部物料行画一遍）；从单据进来的展开该单
+  await loadCtx(key, true);
   if (!ctx.value) return;
   // 打开时停在第一个还有物料行的步骤
   lineFilter.value = FILTERS.find((f) => filterCount.value[f] > 0) ?? "TODO";
   detailPi.value = ctx.value.pi_no;
-  // 单据默认全部收起；从单据进来的展开该单
-  foldAll(true);
   if (key.bill_no && isFolded(key.bill_no)) toggleFold(key.bill_no);
   if (route.active && route.query.pi !== ctx.value.pi_no) router.replace({ query: { pi: ctx.value.pi_no } });
   schedulePreview();
 }
 
-async function loadCtx(key: { pi?: string; bill_no?: string }) {
+async function loadCtx(key: { pi?: string; bill_no?: string }, fold = false) {
   ctxLoading.value = true;
   try {
-    ctx.value = await api.genContext(key);
+    const r: any = await api.genContext(key);
+    if (fold) folded.value = new Set(r.bills.map((b: any) => b.bill_no as string));
+    ctx.value = r;
   } catch {
     if (!ctx.value) detailPi.value = "";
   } finally {
@@ -714,7 +721,7 @@ async function openRuleDialog(lines: OrderLine[], check = true, slot = 1) {
   } finally {
     busy.value = "";
   }
-  const rows = keys.map((k) => allLines.value.find((l) => lineKey(l) === k)).filter(Boolean) as OrderLine[];
+  const rows = keys.map((k) => lineByKey.value.get(k)).filter(Boolean) as OrderLine[];
   if (!rows.length) return;
   // 没有勾选、按整张 PI 选规则时不查附件项次（生成时按所选行再查）
   const todo = check ? genOrder(rows.filter((l) => l.quota > 0), attachOf) : [];
@@ -744,9 +751,10 @@ async function openRuleDialog(lines: OrderLine[], check = true, slot = 1) {
   }
   ruleDlg.lines = rows;
   // 按单据选规则：只勾了单据里一部分物料行时提示作用于整张单据（失效的行不算）
+  const chosen = new Set(rows.map(lineKey));
   const partial = [...new Set(rows.map((l) => l.bill_no))].filter((no) => {
-    const b = ctx.value?.bills.find((x: any) => x.bill_no === no);
-    return b && b.lines.some((l: OrderLine) => !l.void && !rows.some((r) => lineKey(r) === lineKey(l)));
+    const b = billByNo.value.get(no);
+    return b && b.lines.some((l: OrderLine) => !l.void && !chosen.has(lineKey(l)));
   });
   if (partial.length) ElMessage.info(t("generate.ruleWholeBill", { bills: partial.join("、") }));
   if (slot === 2) ruleDlg.open2 = true;
@@ -777,9 +785,9 @@ async function jumpTo(rows: OrderLine[], focus = false) {
     flash.value = new Set();
     flashFirst.value = "";
   }, 4000);
-  await nextTick();
-  const el = document.querySelector<HTMLElement>(".gen-drawer .lines .el-table__row.flash-first");
-  el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  // 物料行按可见范围渲染：滚到这一行、等它渲染出来
+  const at = shownByNo.value.get(first.bill_no)?.findIndex((l) => lineKey(l) === lineKey(first)) ?? -1;
+  const el = at < 0 ? null : await rowsWin.reveal(first.bill_no, at);
   if (focus) el?.querySelector<HTMLInputElement>(".attach-cell input")?.focus();
 }
 const flashFirst = ref("");
@@ -798,10 +806,11 @@ function useRange(r: { start: number; end: number }) {
 
 // ---------------- 范围：勾选单据（整单，按勾选顺序）或物料行（按点选顺序）；生成、规则配置、撤销共用
 
-const sel = ref(emptySel());
+const sel = shallowRef(emptySel());
+const liveLines = computed(() => new Map<string, LineRef[]>([...billByNo.value].map(([no, b]) => [no, b.lines.filter((l: any) => !l.void)])));
 /** 单据的物料行（勾选单据 = 这些行）：失效的行不算，整单勾选、全选都不含它。 */
 const linesOf = (no: string): LineRef[] =>
-  (ctx.value?.bills.find((b: any) => b.bill_no === no)?.lines ?? []).filter((l: any) => !l.void);
+  liveLines.value.get(no) ?? [];
 const hasSel = computed(() => !!(sel.value.bills.length || sel.value.lines.length));
 
 function clearSelection() {
@@ -811,8 +820,11 @@ function clearSelection() {
 const onBill = (no: string, on: boolean) => (sel.value = toggleBill(sel.value, no, on, linesOf));
 const onLine = (l: LineRef, on: boolean) => (sel.value = toggleLine(sel.value, l, on, linesOf));
 const lineIdx = (l: LineRef) => lineOrder(sel.value, l);
-const billCheck = (no: string) => billMark(sel.value, no, linesOf);
-const isPicked = (l: LineRef) => lineIdx(l) >= 0 || billCheck(l.bill_no).order >= 0;
+/** 各单据的勾选框、已选的物料行：选中变化时一次算完，单据头、物料行直接查 */
+const marks = computed(() => billMarks(sel.value, [...billByNo.value.keys()], linesOf));
+const billCheck = (no: string) => marks.value.get(no) ?? billMark(sel.value, no, linesOf);
+const pickedKeys = computed(() => new Set(sel.value.lines.map(lineKey)));
+const isPicked = (l: LineRef) => pickedKeys.value.has(lineKey(l)) || billCheck(l.bill_no).order >= 0;
 /** 单据可勾选（与单据头勾选框置灰同一条件）：在快照中且有没失效的物料行。 */
 const billPickable = (b: any) => !!b.in_snapshot && linesOf(b.bill_no).length > 0;
 /** 「全选」作用的单据：当前页签列出的、可勾选的单据（按列出顺序）。 */
@@ -827,7 +839,8 @@ const allBillsMark = computed(() => {
 function onAllBills(on: boolean) {
   let s = sel.value;
   for (const no of pickableBills.value) {
-    if (on && billMark(s, no, linesOf).checked) continue;
+    // 逐张勾选互不影响：各单据是否已整单勾选按操作前的算
+    if (on && billCheck(no).checked) continue;
     s = toggleBill(s, no, on, linesOf);
   }
   if (!on && !s.bills.length && !s.lines.length) return clearSelection();
@@ -836,7 +849,7 @@ function onAllBills(on: boolean) {
 /** 选中的物料行（勾选的单据展开），按排号顺序。 */
 const pickedRows = computed(() =>
   selectedLines(sel.value, linesOf)
-    .map((r: LineRef) => allLines.value.find((l) => sameLine(l, r)))
+    .map((r: LineRef) => lineByKey.value.get(lineKey(r)))
     .filter(Boolean) as OrderLine[],
 );
 /** 点选 / 取消点选物料行（点行或勾选框）：附件项次为空的行自动填上点选顺序（可改），取消点选时撤掉还没保存的自动填值。 */
@@ -859,8 +872,10 @@ function lineClass({ row }: { row: OrderLine }) {
 /** 生成时的排号顺序（与后台一致）：所选物料行不分单据按附件项次从小到大（按数字比），一个项次排完再排下一个；
  *  项次相同时：点选物料行按点击先后；勾整张单据按单据勾选先后，同一单据内按行号从小到大。勾选框旁的数字按这个顺序标（单据头标单据第一次出现的次序，物料行标排号次序）。 */
 const genRows = computed(() => genOrder(pickedRows.value, attachOf, sel.value.lines.length > 0) as OrderLine[]);
-const genIdx = (l: LineRef) => genRows.value.findIndex((x) => sameLine(x, l));
-const billIdx = (no: string) => [...new Set(genRows.value.map((x) => x.bill_no))].indexOf(no);
+const genPos = computed(() => new Map(genRows.value.map((l, i) => [lineKey(l), i])));
+const billPos = computed(() => new Map([...new Set(genRows.value.map((x) => x.bill_no))].map((no, i) => [no, i])));
+const genIdx = (l: LineRef) => genPos.value.get(lineKey(l)) ?? -1;
+const billIdx = (no: string) => billPos.value.get(no) ?? -1;
 /** 生成范围：勾选的单据或物料行；必须勾选，都不勾选为 null（不预演、不能生成）。
  *  已分配的单据删号后（或数量增加后）还有额度的照常勾选生成。 */
 const genScope = computed(() => (hasSel.value ? scopeBody(sel.value) : null));
@@ -950,6 +965,25 @@ function toggleFold(no: string) {
 function foldAll(on: boolean) {
   folded.value = new Set(on ? (ctx.value?.bills ?? []).map((b: any) => b.bill_no as string) : []);
 }
+
+// ---------------- 物料行按可见范围渲染：收起的单据不渲染表格，展开的只渲染滚动到的附近几十行（见 useRowWindow）
+
+const linesBox = ref<HTMLElement | null>(null);
+const shownByNo = computed(() => new Map<string, OrderLine[]>(shownBills.value.map((b: any) => [b.bill_no, b.shown])));
+const rowsWin = useRowWindow(linesBox, (no) => shownByNo.value.get(no)?.length ?? 0);
+/** 单据当前渲染的行；行没变时返回同一个数组，免得别处变化（如勾选）时表格整份重算 */
+const winCache = new Map<string, { all: OrderLine[]; from: number; to: number; rows: OrderLine[] }>();
+function winRows(b: any): OrderLine[] | null {
+  const r = rowsWin.ranges.value.get(b.bill_no);
+  if (!r) return null;
+  const c = winCache.get(b.bill_no);
+  if (c && c.all === b.shown && c.from === r[0] && c.to === r[1]) return c.rows;
+  const rows = b.shown.slice(r[0], r[1]) as OrderLine[];
+  winCache.set(b.bill_no, { all: b.shown, from: r[0], to: r[1], rows });
+  return rows;
+}
+// 切页签、展开 / 收起、刷新详情后按新的位置重算
+watch([shownBills, folded], () => rowsWin.sync(), { flush: "post" });
 
 /** 小号输入框除文字外的宽度：左右内边距 7px×2 + 边框 1px×2 + 余量。 */
 const INPUT_PAD = 24;
@@ -1238,6 +1272,8 @@ onUnmounted(() => {
 /* 物料行表格：表头与各列单行完整显示、不折行不截断（列宽已按内容量出，放不下时表格左右滑动） */
 .lines :deep(.cell) { white-space: nowrap; text-overflow: clip; }
 .lines .ops { flex-wrap: nowrap; }
+/* 没渲染的行的高度占位（useRowWindow） */
+.lines :deep(.el-table__body-wrapper .el-scrollbar__view) { padding-top: var(--rows-above, 0); padding-bottom: var(--rows-below, 0); }
 .no-lines { padding: 8px 12px; margin: 0; }
 .chip { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 12px; border: 1px solid; white-space: nowrap; cursor: pointer; }
 .chip:hover { text-decoration: underline; }

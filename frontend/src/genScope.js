@@ -54,6 +54,29 @@ export function billMark(sel, billNo, linesOf) {
   return { checked: n > 0 && n === all.length, indeterminate: n > 0 && n < all.length, order: -1 };
 }
 
+/** 全部单据的勾选框（Map：单据编号 → 同 billMark）：一次算完，单据、物料行多时不必每张单据都扫一遍已选的行。 */
+export function billMarks(sel, billNos, linesOf) {
+  const out = new Map();
+  if (!sel.lines.length) {
+    const order = new Map();
+    sel.bills.forEach((no, i) => order.has(no) || order.set(no, i));
+    for (const no of billNos) out.set(no, { checked: order.has(no), indeterminate: false, order: order.get(no) ?? -1 });
+    return out;
+  }
+  const picked = new Map();
+  for (const l of sel.lines) {
+    if (!picked.has(l.bill_no)) picked.set(l.bill_no, new Set());
+    picked.get(l.bill_no).add(l.seq);
+  }
+  for (const no of billNos) {
+    const seqs = picked.get(no);
+    const all = seqs ? linesOf(no) : [];
+    const n = all.filter((l) => seqs.has(l.seq)).length;
+    out.set(no, { checked: n > 0 && n === all.length, indeterminate: n > 0 && n < all.length, order: -1 });
+  }
+  return out;
+}
+
 /** 发给后台的范围：{ scope, bills } / { scope, lines }；都没选时为 null（生成页不能选规则、不能生成）。 */
 export function scopeBody(sel) {
   if (sel.lines.length) return { scope: "LINES", lines: sel.lines };
@@ -103,6 +126,14 @@ export function defaultRulePrefix(rulePrefix, lines) {
 }
 
 const ATTACH_NUM = /^\d+(\.\d+)?$/;
+
+/** 附件项次的比较键：两个附件项次键相同 = compareAttach 为 0（数字去掉前导 0、小数末尾 0；不是数字的为原文）。 */
+function attachKey(a) {
+  const v = String(a ?? "").trim();
+  if (!ATTACH_NUM.test(v)) return `T${v}`;
+  const [i, f = ""] = v.split(".");
+  return `N${i.replace(/^0+/, "")}.${f.replace(/0+$/, "")}`;
+}
 
 /** 附件项次按数字比大小（"2" 在 "10" 前，"01" 与 "1" 相同，不限位数）；不是数字的排在数字之后、按文字比。
  *  与后台 generate.attach_order 一致。返回 -1 / 0 / 1。 */
@@ -167,15 +198,35 @@ export function lineSort(lines) {
  */
 export function dupAttach(lines, attachOf) {
   const groups = [];
+  const byKey = new Map();
   for (const l of lines) {
     const v = String(attachOf(l) ?? "").trim();
     if (!v) continue;
-    const g = groups.find((x) => compareAttach(x.attach, v) === 0);
-    if (g) g.lines.push(l);
-    else groups.push({ attach: v, lines: [l] });
+    const k = attachKey(v);
+    let g = byKey.get(k);
+    if (!g) {
+      g = { attach: v, lines: [] };
+      byKey.set(k, g);
+      groups.push(g);
+    }
+    g.lines.push(l);
   }
   return groups
     .filter((g) => g.lines.length > 1)
     .sort((a, b) => compareAttach(a.attach, b.attach))
     .map((g) => ({ ...g, lines: [...g.lines] }));
+}
+
+const ROW_STEP = 20;
+
+/**
+ * 物料行表格按可见范围渲染的行 [起, 止)：top / bottom 为可见范围上、下边相对第一行顶部的位置（像素），rowH 行高，n 总行数。
+ * 上下各多渲染一段、起止按 ROW_STEP 取整（滚动几行不重画）；整张表离可见范围较远时为 null（不渲染）。
+ * @returns {[number, number] | null}
+ */
+export function rowRange(top, bottom, rowH, n) {
+  const a = Math.floor(top / rowH) - ROW_STEP / 2;
+  const b = Math.ceil(bottom / rowH) + ROW_STEP / 2;
+  if (n <= 0 || b <= 0 || a >= n) return null;
+  return [Math.max(0, Math.floor(a / ROW_STEP) * ROW_STEP), Math.min(n, Math.ceil(b / ROW_STEP) * ROW_STEP)];
 }

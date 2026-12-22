@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  billMark, compareAttach, defaultRulePrefix, dupAttach, emptySel, genLimit, genOrder, lineOrder, lineSort, scopeBody, selectedLines,
-  seqSource, toggleBill, toggleLine,
+  billMark, billMarks, compareAttach, defaultRulePrefix, dupAttach, emptySel, genLimit, genOrder, lineOrder,
+  lineSort, rowRange, scopeBody, selectedLines, seqSource, toggleBill, toggleLine,
 } from "./genScope.js";
 
 const BILLS = { A: [1, 2, 3], B: [1, 2] };
@@ -134,4 +134,39 @@ test("bill lines are listed by attachment no. (numeric), empty last, ties by lin
     [6, 3, 4, 1, 7, 2, 5],
   );
   assert.equal(lines[0].seq, 1, "不改原数组");
+});
+
+test("billMarks gives the same marks as billMark for every bill", () => {
+  const nos = ["A", "B", "X"];
+  const same = (s) => {
+    const all = billMarks(s, nos, linesOf);
+    for (const no of nos) assert.deepEqual(all.get(no), billMark(s, no, linesOf), `${no} ${JSON.stringify(s)}`);
+  };
+  let s = emptySel();
+  same(s);
+  same((s = toggleBill(s, "B", true, linesOf)));
+  same((s = toggleBill(s, "A", true, linesOf)));
+  same((s = toggleLine(s, L("A", 2), false, linesOf)));
+  same((s = toggleLine(s, L("B", 1), false, linesOf)));
+  same((s = toggleBill(s, "A", true, linesOf)));
+  same({ bills: [], lines: [L("X", 9)] });
+});
+
+test("duplicate attachment groups: numerically equal values share a group, text values must match", () => {
+  const vals = ["1.50", "01.5", "1.5", "0", "00", "0.0", "A", "a", "A", "1.05", ".5", "10", "1"];
+  const lines = vals.map((v, i) => ({ ...L("A", i + 1), v }));
+  const got = dupAttach(lines, (l) => l.v).map((g) => [g.attach, g.lines.map((l) => l.v)]);
+  assert.deepEqual(got, [["0", ["0", "00", "0.0"]], ["1.50", ["1.50", "01.5", "1.5"]], ["A", ["A", "A"]]]);
+});
+
+test("row window covers the visible rows with a margin and skips tables far away", () => {
+  assert.deepEqual(rowRange(-100, 700, 40, 1500), [0, 40]);
+  for (let top = 0; top < 1500 * 40 - 800; top += 777) {
+    const [a, b] = rowRange(top, top + 800, 40, 1500);
+    assert.ok(a <= top / 40 && (b >= (top + 800) / 40 || b === 1500) && b - a <= 80, `${top} ${a} ${b}`);
+  }
+  assert.deepEqual(rowRange(-100, 700, 40, 3), [0, 3]);
+  assert.equal(rowRange(-5000, -4200, 40, 30), null);
+  assert.equal(rowRange(9000, 9800, 40, 30), null);
+  assert.equal(rowRange(0, 800, 40, 0), null);
 });

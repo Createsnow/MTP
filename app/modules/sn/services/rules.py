@@ -396,11 +396,17 @@ def display_no(v: dict, vs: list[dict]) -> int:
     return seen.get(v["suffix"] or "", len(seen) + 1)
 
 
-def version_no(res: Resolved) -> int | None:
-    """本 PI 用的版本在页面上显示的版本号（规则库规则；自定义规则为 None）。"""
+def version_no(res: Resolved, memo: dict[int, list[dict]] | None = None) -> int | None:
+    """本 PI 用的版本在页面上显示的版本号（规则库规则；自定义规则为 None）。
+    memo：规则 id → 全部版本，一次请求里逐物料行取时由调用方给出，同一规则只查一次库（不跨请求保留）。"""
     if res.rule is None or res.version is None:
         return None
-    return display_no(res.version, _versions_of(res.rule["id"]))
+    rule_id = res.rule["id"]
+    if memo is None:
+        return display_no(res.version, _versions_of(rule_id))
+    if rule_id not in memo:
+        memo[rule_id] = _versions_of(rule_id)
+    return display_no(res.version, memo[rule_id])
 
 
 def spec_of(v: dict) -> codec.Spec:
@@ -3713,8 +3719,10 @@ def info(
     start_seq: int = 1,
     unit: str | None = None,
     attach: str | None = None,
+    memo: dict[int, list[dict]] | None = None,
 ) -> dict | None:
-    """规则说明：来源、选法、规则、本 PI 用的版本、格式、第一个号（按本行米数、单位、附件项次）。"""
+    """规则说明：来源、选法、规则、本 PI 用的版本、格式、第一个号（按本行米数、单位、附件项次）。
+    memo 见 version_no（逐物料行取时给出）。"""
     if res is None:
         return None
     out = {
@@ -3726,7 +3734,7 @@ def info(
         "rule_name": None if res.rule is None else res.rule["rule_name"],
         "version_id": None if res.version is None else res.version["id"],
         # 页面显示的版本号（只按后缀区分，见 display_no）
-        "version": version_no(res),
+        "version": version_no(res, memo),
         "other_pi": res.other_pi,
         "custom": res.custom,
         "seq_start": res.seq_start,

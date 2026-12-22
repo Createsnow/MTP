@@ -430,6 +430,8 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
             if p_ not in lasts:
                 lasts[p_] = rules.prefix_last(p_)
     bills: dict[str, dict] = {}
+    # 逐物料行取规则说明时同一规则的版本只查一次库（物料行多时逐行查会很慢）
+    versions: dict[int, list[dict]] = {}
     for r in snap:
         k = (r["bill_no"], r["seq"])
         b = bills.setdefault(
@@ -451,7 +453,7 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
             r,
             counts.get(k),
             fills.get(k),
-            rules.info(x.res, x.length, lasts.get(x.reg_prefix, 0) + 1, x.unit, x.attach),
+            rules.info(x.res, x.length, lasts.get(x.reg_prefix, 0) + 1, x.unit, x.attach, versions),
             lens.get(k),
             units.get(k),
         )
@@ -466,7 +468,9 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
             v["length"], v["length_source"] = x.length, x.length_source
         # 双 SN：第二 SN 的规则（单 SN 为 None）
         v["rule2"] = (
-            rules.info(x.res2, x.length, lasts.get(x.reg_prefix2, 0) + 1, x.unit, x.attach) if is_dual else None
+            rules.info(x.res2, x.length, lasts.get(x.reg_prefix2, 0) + 1, x.unit, x.attach, versions)
+            if is_dual
+            else None
         )
         # 物料行失效（line_void）：整行置灰、不能勾选，不计订单数、可生成
         v["void"] = x.void
