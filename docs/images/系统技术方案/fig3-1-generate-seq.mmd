@@ -1,28 +1,32 @@
 sequenceDiagram
   autonumber
-  actor A as 管理员
+  actor A as 操作人
   participant P as SN 生成页
   participant G as generate 服务
   participant D as MySQL
-  A->>P: 打开 PI，为物料行确定规则，勾选范围（整单 / 物料行，每行整行生成）
+  A->>P: 打开 PI，给单据选规则，勾选范围（单据 / 物料行，每行整行生成）
   P->>G: POST /api/generate/preview
-  G->>D: 读快照、物料行计数、规则、PI 最大流水
-  G->>G: 校验条件（客户、规则、米标、附件项次、冻结）<br/>按排号顺序切号段，计算起止 SN
-  G->>D: 保存一次性预演令牌（记 base_last_seq）
-  G-->>P: 各物料行数量与号段；不能生成时逐行列出原因
-  A->>P: 确认生成
+  G->>D: 读快照、物料行计数、规则、前缀最大号
+  G->>G: 检查条件（规则、附件项次、米数、单位、冻结）<br/>按附件项次排序、切号段；可能重号时逐号核对
+  alt 有物料行不满足条件
+    G-->>P: 逐行列出原因，不能生成
+  else 可以生成
+    G->>D: 保存一次性预演令牌与计划（不写号）
+    G-->>P: 各物料行数量与号段，重号清单
+  end
+  A->>P: 确认生成（有重号时选「跳过这些号继续生成」）
   P->>G: POST /api/generate/run（令牌）
-  G->>G: 校验令牌：本人 · 未用 · 未过期 · 条件没变
-  G->>D: GET_LOCK PI 操作锁；插入 sn_gen_job（running_pi 唯一）
+  G->>D: 校验令牌，占 PI 操作锁，建生成任务
   alt 同 PI 正在操作
     G-->>P: PI_BUSY / GEN_BUSY
-  else 可以生成（一个事务）
-    G->>D: PI 流水 FOR UPDATE，最大流水须仍等于 base_last_seq
-    G->>D: 物料行计数 FOR UPDATE，复核额度；规则版本归属本 PI
+  else 可以生成（以下为一个事务；超过 5000 枚转后台，页面轮询进度、可取消）
+    G->>D: 占前缀锁，按最新数据重算
+    Note over G,D: 只是最大号变大：自动顺延<br/>物料行、数量、规则变了：GEN_PREVIEW_CHANGED，整次不生成
+    G->>D: 锁物料行计数并复核额度；保存规则版本；需要时再核对重号
     loop 每 2000 枚
-      G->>D: 多行 INSERT sn_item（待分配）
+      G->>D: 写号池（待分配）、唯一登记、第二 SN
     end
-    G->>D: 更新 PI 流水、物料行计数、台账、任务状态，留痕
-    G-->>P: 成功；超过 5000 枚转后台，页面轮询进度、可取消
+    G->>D: 更新前缀最大号、物料行计数、台账、任务结果，留痕，提交
+    G-->>P: 成功，给出实际号段
   end
-  Note over G,D: 撞唯一键：整次回滚并提示撞上的 SN 与所在 PI，不自动跳号
+  Note over G,D: 写库时撞唯一键：整次回滚，提示撞上的 SN 与所在 PI
