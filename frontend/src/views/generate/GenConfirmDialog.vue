@@ -18,8 +18,11 @@
         :title="t('generate.seqUsage', { start: preview.seq.start, end: preview.seq.end, used: num(preview.range_qty), gap: num(preview.gap_qty || 0), over: num(preview.overflow_qty), next: overflowFrom })" />
       <!-- 附件项次相同（不分单据）：提示同一项次内按单据勾选先后、单据内按 ERP行号生成（不拦截） -->
       <el-alert v-if="dups.length" type="warning" :closable="false" show-icon class="usage" :title="t('generate.attachDupHint')">
-        <div v-for="g in dups" :key="g.attach">
-          {{ t("generate.attachDupItem", { attach: g.attach, lines: g.lines.map((l: any) => t("generate.attachDupLine", { bill: l.bill_no, seq: l.seq })).join("、") }) }}
+        <!-- 单据多时提示很长：限高、框内滚动，不把表格和按钮挤下去 -->
+        <div class="dup-list">
+          <div v-for="g in dups" :key="g.attach">
+            {{ t("generate.attachDupItem", { attach: g.attach, lines: g.lines.map((l: any) => t("generate.attachDupLine", { bill: l.bill_no, seq: l.seq })).join("、") }) }}
+          </div>
         </div>
       </el-alert>
       <!-- 同前缀没选中的行里还有更小项次没生成：只提示（不拦），列出前几行，之后生成时号排在本次之后 -->
