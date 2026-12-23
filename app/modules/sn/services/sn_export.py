@@ -96,12 +96,12 @@ def _bill_where(cu: CurrentUser, factory: str | None, pi: str | None, bill: str 
 
 
 def lines(cu: CurrentUser, factory: str | None, pi: str | None, bill: str | None) -> list[dict]:
-    """明细顶部：每个单据序号 + 物料一行，附件项次、米数、枚数、暂停枚数、申请中枚数，
+    """明细顶部：每个单据序号 + 物料一行，附件项次、米数、枚数、暂停枚数、申请中枚数、最近一次分配时间，
     及单据所属的生产组织（同一单据各行相同；与分配详情的 bill_org_code / bill_org_name 同一口径）。"""
     _p, no, where, args = _bill_where(cu, factory, pi, bill)
     rows = db.all(
         "SELECT i.bill_seq, i.material_code, MAX(i.attach_no) attach_no, MAX(i.length_text) length_text, "
-        "COUNT(*) qty, "
+        "COUNT(*) qty, MAX(i.allocated_at) allocated_at, "
         + _NOTES
         + " FROM sn_item i"
         + where
@@ -116,6 +116,7 @@ def lines(cu: CurrentUser, factory: str | None, pi: str | None, bill: str | None
             "attach_no": r["attach_no"] or "",
             "length": r["length_text"] or "",
             "qty": int(r["qty"]),
+            "allocated_at": util.jv(r["allocated_at"]),
             "bill_org_code": org,
             "bill_org_name": org_name,
             **_notes(r),

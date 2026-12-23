@@ -346,6 +346,7 @@
     "resumeBtn": "Resume push ({n} left)",
     "resumed": "Push resumed, {n} left",
     "linesTitle": "Bill lines",
+    "allocatedAt": "Allocated at",
     "snQty": "SN qty",
     "billCounts": "{n} lines · {qty} SNs",
     "billPicked": "{n} lines ticked",

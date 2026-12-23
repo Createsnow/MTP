@@ -224,7 +224,7 @@ def test_xlsx_keeps_formula_like_text_and_leading_dash_sn(w, api):
     assert row["物料编码"] == "=M1" and row["完整 SN"].startswith(prefix)
 
 
-def test_lines_summarize_each_bill_line(w, api):
+def test_lines_summarize_each_bill_line(w, api, sql):
     org, other = w.org(uid("O")[:10]), w.org(uid("O")[:10])
     pi, bill = uid("PI"), uid("MO")
     w.order(bill, org, "C1", pi, ("M1", 4, "120"), ("M2", 3, "080"))
@@ -257,6 +257,17 @@ def test_lines_summarize_each_bill_line(w, api):
         (1, "M1", "120", 3, 0),
         (2, "M2", "080", 3, 0),
     ]
+    # 分配时间：各物料行最近一次分配（页面单据头部显示）；转移改 updated_at，不改分配时间
+    for x in got:
+        at = sql.scalar(
+            "SELECT DATE_FORMAT(MAX(allocated_at), '%%Y-%%m-%%dT%%H:%%i:%%sZ') FROM sn_item "
+            "WHERE pi_no = %s AND bill_no = %s AND factory_code = %s AND bill_seq = %s",
+            pi,
+            bill,
+            org,
+            x["bill_seq"],
+        )
+        assert at and x["allocated_at"] == at
     # 单据所属的生产组织与分配详情同一口径（页面单据标题用）
     ctx = ok(api.get(f"/api/allocation/context?pi={pi}", w.admin)).body
     want = {(x["bill_org_code"], x["bill_org_name"]) for x in ctx["lines"] if x["bill_no"] == bill}

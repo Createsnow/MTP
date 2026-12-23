@@ -41,8 +41,9 @@
         <template v-if="tab === 'ALLOCATED'">
           <div v-if="pi && bill" class="tabs-wrap">
             <AllocatedPane ref="allocated" :pi="pi" :bill="bill" />
-            <!-- 页签右上角：去生成（带所选单据的 PI 到 SN 生成页） -->
+            <!-- 页签右上角：所选单据的分配时间、去生成（带所选单据的 PI 到 SN 生成页） -->
             <div class="tabs-extra">
+              <span v-if="allocated?.allocatedAt" class="muted num alloc-at">{{ t("allocate.allocatedAt") }} {{ fmtTime(allocated.allocatedAt) }}</span>
               <el-button type="primary" plain size="small" @click="goGenerate(pi)">{{ t("allocate.goGenerate") }}<el-icon class="el-icon--right"><Right /></el-icon></el-button>
             </div>
           </div>
@@ -720,6 +721,7 @@ onUnmounted(() => {
 .tabs-wrap { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .tabs-extra { position: absolute; top: 6px; right: 0; z-index: 2; display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .quota { font-size: 12px; }
+.alloc-at { white-space: nowrap; }
 .detail-pane > .tabs-box { flex: 1 1 0; min-height: max(240px, 40%); display: flex; flex-direction: column; padding: 0 12px 8px; }
 .tabs-box :deep(.el-tabs__header) { flex: none; }
 .tabs-box :deep(.el-tabs__content) { flex: 1; min-height: 0; overflow-y: auto; }

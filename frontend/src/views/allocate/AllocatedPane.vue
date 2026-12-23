@@ -100,6 +100,8 @@ const { nameOf } = useFactories();
 
 /** 单据所属的生产组织名称（与单据的物料编码一起取回）；取不到时不显示。 */
 const billOrg = ref("");
+/** 单据的分配时间（与单据的物料编码一起取回；分几次分配的取最近一次），由 Allocate.vue 显示在页签右上角。 */
+const allocatedAt = ref("");
 
 /** 筛选：物料编码（空 = 全部）、SN 起止号（含两端，可只填一端；须是本单据已分配的号）。 */
 const material = ref("");
@@ -133,15 +135,17 @@ function resetFilter() {
 async function open() {
   const { pi, bill } = props;
   billOrg.value = "";
+  allocatedAt.value = "";
   material.value = "";
   snFrom.value = "";
   snTo.value = "";
   materials.value = [];
   if (ready.value) sns.load(1);
-  const got: { material_code: string; bill_org_code: string; bill_org_name: string }[] = await api.exportLines({ pi, bill_no: bill });
+  const got: { material_code: string; bill_org_code: string; bill_org_name: string; allocated_at: string | null }[] = await api.exportLines({ pi, bill_no: bill });
   // 等返回时又点了别的单据：不用这次的结果
   if (pi !== props.pi || bill !== props.bill) return;
   materials.value = [...new Set(got.map((l) => l.material_code).filter(Boolean))];
+  allocatedAt.value = got.reduce((m, l) => ((l.allocated_at || "") > m ? l.allocated_at! : m), "");
   const org = got[0];
   billOrg.value = org ? org.bill_org_name || (org.bill_org_code ? nameOf(org.bill_org_code) : "") : "";
 }
@@ -165,7 +169,7 @@ async function download() {
 
 watch(() => [props.pi, props.bill], open, { immediate: true });
 
-defineExpose({ load: () => sns.load() });
+defineExpose({ load: () => sns.load(), allocatedAt });
 </script>
 
 <style scoped>

@@ -346,6 +346,7 @@
     "resumeBtn": "Đẩy tiếp (còn {n} lần)",
     "resumed": "Đã đẩy tiếp, còn {n} lần",
     "linesTitle": "Dòng vật tư của chứng từ",
+    "allocatedAt": "Thời gian phân bổ",
     "snQty": "Số lượng SN",
     "billCounts": "{n} dòng · {qty} SN",
     "billPicked": "Đã chọn {n} dòng",
