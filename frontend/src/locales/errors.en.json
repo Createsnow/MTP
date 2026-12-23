@@ -271,5 +271,7 @@
   "REPORT_RN_DAY": "Day must be 1–{max}",
   "REPORT_RN_PARTS": "Besides the serial, the name needs at least one part",
   "REPORT_RN_EXTRA": "At most {count} custom parts, each 1–{max} characters, without line breaks or tabs",
+  "REPORT_RN_SERIAL": "Serial must be a whole number from 1 to {max}; leave it blank for automatic",
+  "REPORT_RN_SERIAL_USED": "Serial {no} is already used by {name} (deleted names count too); pick another or leave it blank for automatic",
   "REPORT_RN_DELETE_COUNT": "Select the records to delete (at most {max} at a time)"
 }

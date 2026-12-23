@@ -288,5 +288,7 @@ E = {
 "REPORT_RN_DAY": ("Day must be 1–{max}", "Ngày phải từ 1 đến {max}"),
 "REPORT_RN_PARTS": ("Besides the serial, the name needs at least one part", "Ngoài số thứ tự, tên phải có ít nhất một thành phần"),
 "REPORT_RN_EXTRA": ("At most {count} custom parts, each 1–{max} characters, without line breaks or tabs", "Tối đa {count} mục tùy chỉnh, mỗi mục 1–{max} ký tự, không có xuống dòng hay tab"),
+"REPORT_RN_SERIAL": ("Serial must be a whole number from 1 to {max}; leave it blank for automatic", "Số thứ tự phải là số nguyên từ 1 đến {max}; để trống để tự động"),
+"REPORT_RN_SERIAL_USED": ("Serial {no} is already used by {name} (deleted names count too); pick another or leave it blank for automatic", "Số thứ tự {no} đã được {name} sử dụng (kể cả tên đã xóa); hãy chọn số khác hoặc để trống để tự động"),
 "REPORT_RN_DELETE_COUNT": ("Select the records to delete (at most {max} at a time)", "Hãy chọn bản ghi cần xóa (mỗi lần tối đa {max})"),
 }

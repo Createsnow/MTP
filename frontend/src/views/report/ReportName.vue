@@ -24,11 +24,11 @@
         <el-button v-if="moved" link type="primary" @click="resetOrder"><el-icon><RefreshLeft /></el-icon><span>{{ t("rn.resetOrder") }}</span></el-button>
         <!-- 名称各段：从左到右就是名称里的顺序；勾选才写进名称，拖动手柄（或在手柄上按 ← →）换位置 -->
         <TransitionGroup tag="div" name="seg" class="segs">
-          <div v-for="(x, i) in segs" :key="x.id" class="seg" :class="{ offed: !x.on, dragging: drag === x.id, manual: x.on && isManualDate(x.id) }"
+          <div v-for="(x, i) in segs" :key="x.id" class="seg" :class="{ offed: !x.on, dragging: drag === x.id, manual: x.on && (isManualDate(x.id) || (x.id === SERIAL && !!serial)) }"
             :data-seg="x.id" @dragover.prevent="dragOver(x.id, $event)" @drop.prevent>
             <span class="grip" draggable="true" tabindex="0" role="button" :title="t('rn.moveTip')" :aria-label="t('rn.move', { x: segLabel(x) })"
               @dragstart="dragStart(x.id, $event)" @dragend="drag = ''" @keydown.left.prevent="move(i, -1)" @keydown.right.prevent="move(i, 1)"><i v-for="n in 6" :key="n" /></span>
-            <span v-if="x.id === SERIAL">{{ segLabel(x) }}</span>
+            <el-tooltip v-if="x.id === SERIAL" :content="t('rn.serialTip')" placement="top"><span>{{ segLabel(x) }}</span></el-tooltip>
             <el-checkbox v-else v-model="x.on"><el-tooltip :content="segTip(x.id)" placement="top"><span>{{ segLabel(x) }}</span></el-tooltip></el-checkbox>
             <el-select v-if="pickOf(x.id)" :model-value="form[pickOf(x.id)!.field]" :style="{ width: `${selWidth(form[pickOf(x.id)!.field])}px` }" :placeholder="segLabel(x)"
               filterable allow-create default-first-option :disabled="!x.on" :reserve-keyword="false" @update:model-value="(v: string) => setPick(pickOf(x.id)!.field, v)">
@@ -36,7 +36,7 @@
             </el-select>
             <el-input-number v-else-if="isDate(x.id)" :model-value="x.id === 'year' ? dateVal.year % 100 : dateVal[x.id]" :min="x.id === 'year' ? 0 : 1" :max="dateMax[x.id]" :step="1" step-strictly
               controls-position="right" class="w-num" :disabled="!x.on" @update:model-value="(v?: number) => setDate(x.id as DateKey, v)" />
-            <span v-else-if="x.id === SERIAL" class="auto">{{ t("rn.auto") }}</span>
+            <el-input v-else-if="x.id === SERIAL" :model-value="serial" :placeholder="t('rn.auto')" :aria-label="segLabel(x)" inputmode="numeric" clearable class="w-serial" @update:model-value="setSerial" />
             <template v-else>
               <el-input v-model="x.v" :disabled="!x.on" :placeholder="t('rn.extraPh')" :maxlength="EXTRA_LEN" :style="{ width: `${Math.max(104, selWidth(x.v || ''))}px` }" />
               <el-button link class="x-del" :title="t('rn.extraRemove')" :aria-label="t('rn.extraRemove')" @click="segs.splice(i, 1)"><el-icon><Close /></el-icon></el-button>
@@ -188,6 +188,7 @@
  *   各段（含流水号）可拖动换位置；勾选、顺序、自定义内容记在本机；
  * - 工厂位置、产品文件类型（默认 ENT）、模式类型下拉选或直接输入（新值生成时自动加进下拉）；数量 1～50（一次连续排多个）；
  *   年月周日默认组织时区的当天，可手动改；流水号由后端在行锁内自增（按名称里有的位置、年、月、周、日计数），
+ *   也可手动填没用过的号（生成后回到自动），
  *   页面的预览也由后端算（撞上已有名称时会顺延），不占号；
  *   生成后自动复制到剪贴板（多个时每行一个）；
  * - 每次「生成名称」带幂等键：网络重试、连点不会多排号（成功后才换新键）；
@@ -402,6 +403,10 @@ function setDate(k: DateKey, v?: number) {
   else manual[k] = n;
 }
 
+/** 手动填的流水号（多个时为第一个）；空为自动。生成后清空，不记在本机 */
+const serial = ref("");
+const setSerial = (v: string) => (serial.value = v.replace(/\D/g, "").replace(/^0+/, "").slice(0, 6));
+
 /** 请求里的各段：没手动改的年月周日不传内容，由后端取当天（页面开着跨了天也不会用旧的） */
 const parts = computed<RnPart[]>(() =>
   segs.value
@@ -410,7 +415,8 @@ const parts = computed<RnPart[]>(() =>
       const pick = pickOf(id);
       if (pick) return { k: id, v: form[pick.field] };
       if (isDate(id)) return dateVal.value[id] === today.value[id] ? { k: id } : { k: id, v: dateVal.value[id] };
-      return id === SERIAL ? { k: id } : { k: "extra", v: (v || "").trim() };
+      if (id === SERIAL) return serial.value ? { k: id, v: Number(serial.value) } : { k: id };
+      return { k: "extra", v: (v || "").trim() };
     }),
 );
 /** 还不能生成的原因 */
@@ -483,6 +489,7 @@ async function generate() {
     });
     // 成功后才换新的幂等键：请求失败（含超时）时再点一次用的还是同一个键，后端返回原来那一批，不会多排号
     form.idem_key = newKey();
+    serial.value = "";
     remember();
     lastItems.value = r.items;
     const names = r.items.map((x) => x.report_name);
@@ -682,7 +689,7 @@ usePageRefresh(reload);
 .seg :deep(.el-checkbox) { height: auto; margin-right: 0; font-weight: 400; color: var(--el-text-color-regular); }
 .seg :deep(.el-checkbox__label) { padding-left: 6px; font-size: 13px; }
 .seg.offed :deep(.el-checkbox__label) { color: var(--el-text-color-placeholder); }
-.seg .auto { padding: 5px 8px; border-radius: 6px; background: #fff; color: var(--el-text-color-secondary); font-weight: 400; }
+.w-serial { width: 84px; }
 .w-num { width: 78px; }
 .x-del { margin-left: 0; padding: 2px; }
 .x-add { border-style: dashed; margin-left: 0; }

@@ -1782,7 +1782,7 @@
   },
   "rn": {
     "title": "Đặt tên báo cáo",
-    "desc": "Đặt tên báo cáo thử nghiệm điện tử, mặc định là vị trí nhà máy-loại tệp-chế độ-tuần-năm-số thứ tự (ví dụ AD-ENT-SM-51-26-1). Chỉ thành phần được đánh dấu mới ghi vào tên; kéo để đổi thứ tự, có thể thêm tháng, ngày và tối đa 5 mục tùy chỉnh; lựa chọn được lưu trên trình duyệt này. Chọn vị trí, loại tệp và chế độ trong danh sách hoặc nhập trực tiếp; năm, tháng, tuần, ngày mặc định theo ngày hiện tại ở múi giờ của tổ chức. Số thứ tự do hệ thống cấp: bắt đầu lại từ 1 khi vị trí, năm, tháng, tuần hoặc ngày trong tên thay đổi, và bỏ qua tên đã có. Có thể tạo nhiều tên một lần (số liên tiếp); tên không bao giờ trùng, kể cả sau khi xóa. Mỗi bước đều được ghi vết.",
+    "desc": "Đặt tên báo cáo thử nghiệm điện tử, mặc định là vị trí nhà máy-loại tệp-chế độ-tuần-năm-số thứ tự (ví dụ AD-ENT-SM-51-26-1). Chỉ thành phần được đánh dấu mới ghi vào tên; kéo để đổi thứ tự, có thể thêm tháng, ngày và tối đa 5 mục tùy chỉnh; lựa chọn được lưu trên trình duyệt này. Chọn vị trí, loại tệp và chế độ trong danh sách hoặc nhập trực tiếp; năm, tháng, tuần, ngày mặc định theo ngày hiện tại ở múi giờ của tổ chức. Số thứ tự do hệ thống cấp: bắt đầu lại từ 1 khi vị trí, năm, tháng, tuần hoặc ngày trong tên thay đổi, và bỏ qua tên đã có; cũng có thể tự nhập số chưa dùng. Có thể tạo nhiều tên một lần (số liên tiếp); tên không bao giờ trùng, kể cả sau khi xóa. Mỗi bước đều được ghi vết.",
     "seq": "STT",
     "serial": "Số thứ tự",
     "name": "Tên báo cáo thử nghiệm điện tử",
@@ -1801,6 +1801,7 @@
     "extraPh": "Nội dung bất kỳ",
     "extraRemove": "Bỏ mục này",
     "auto": "Tự động",
+    "serialTip": "Để trống để tự động. Nếu nhập, bắt đầu từ số này (liên tiếp khi tạo nhiều); số phải chưa dùng, kể cả tên đã xóa. Nếu lớn hơn số hiện tại, các số tự động sẽ tiếp tục sau số đó",
     "segTip": "Chỉ mục được đánh dấu mới ghi vào tên. ",
     "move": "Di chuyển {x}",
     "moveTip": "Kéo để đổi vị trí, hoặc nhấn ← →",

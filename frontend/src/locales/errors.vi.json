@@ -271,5 +271,7 @@
   "REPORT_RN_DAY": "Ngày phải từ 1 đến {max}",
   "REPORT_RN_PARTS": "Ngoài số thứ tự, tên phải có ít nhất một thành phần",
   "REPORT_RN_EXTRA": "Tối đa {count} mục tùy chỉnh, mỗi mục 1–{max} ký tự, không có xuống dòng hay tab",
+  "REPORT_RN_SERIAL": "Số thứ tự phải là số nguyên từ 1 đến {max}; để trống để tự động",
+  "REPORT_RN_SERIAL_USED": "Số thứ tự {no} đã được {name} sử dụng (kể cả tên đã xóa); hãy chọn số khác hoặc để trống để tự động",
   "REPORT_RN_DELETE_COUNT": "Hãy chọn bản ghi cần xóa (mỗi lần tối đa {max})"
 }

@@ -387,6 +387,8 @@ class ErrorCode(Enum):
     REPORT_RN_DAY = (400, "日须为 1～{max}")
     REPORT_RN_PARTS = (400, "除流水号外，名称里至少要有一段")
     REPORT_RN_EXTRA = (400, "自定义最多 {count} 段，每段须为 1～{max} 个字符，不能有换行、制表符")
+    REPORT_RN_SERIAL = (400, "流水号须为 1～{max} 的整数，不填则自动")
+    REPORT_RN_SERIAL_USED = (409, "流水号 {no} 已被 {name} 用过（已删除的也不能再用），请换一个或留空自动排")
     REPORT_RN_DELETE_COUNT = (400, "请勾选要删除的记录（一次最多 {max} 条）")
 
     @property

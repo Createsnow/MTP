@@ -125,7 +125,8 @@ class PltBatchIn(In):
 
 class RnPartIn(In):
     """报告名称的一段：k = location / file_type / mode_type / year / month / week / day / extra（自定义，可多段）
-    / serial（流水号）；v 为内容，年月周日不传取组织时区的当天，流水号不用传。"""
+    / serial（流水号）；v 为内容，年月周日不传取组织时区的当天，流水号不传为自动，
+    传了从这个号起（须没用过）。"""
 
     k: str
     v: str | int | None = None

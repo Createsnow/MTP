@@ -6,7 +6,7 @@
 - 组织限登录账户的授权组织；工厂位置、模式类型须是启用的下拉选项（所有页面账户都可维护，只增不删）；
 - 批量生成（1～50 个，连续流水号）；幂等键：重复提交返回原来那一批；
 - 名称各段可开关、可换顺序，另可加月、日、自定义（parts，2026-12-23）；流水号按名称里有的位置、年、月、周、日计数，
-  与已有名称相同时整批顺延；
+  与已有名称相同时整批顺延；流水号可手动填；
 - 删除（可批量）：页面、查询、导出不再显示，名称与流水号不回收；并发排号不撞号、不跳号；每步留操作痕迹。
 """
 
@@ -562,6 +562,100 @@ def test_rn_parts_concurrent_formats_same_names(app_client, w, api, sql, day):
     for r in got:
         s = [x["serial_no"] for x in r["items"]]
         assert s == [s[0], s[0] + 1, s[0] + 2]
+
+
+def test_rn_manual_serial(w, api, sql, day):
+    """手动填流水号：从填的号起连续；填大了之后自动接着排，补漏号不影响；用过的（含已删除、别的模式）报错、不顺延。"""
+    day(2026, 12, 23)
+    org = w.org(uid("O")[:10])
+    tok = w.user(_emp(), "operator", org)
+    api.get(f"{BASE}/options", tok)
+
+    def ps(serial=None, mode="SM"):
+        return [{"k": "location", "v": "AD"}, {"k": "mode_type", "v": mode}, {"k": "week"}, {"k": "year"}] + [
+            {"k": "serial", "v": serial} if serial is not None else {"k": "serial"}
+        ]
+
+    def nos(res):
+        return [x["serial_no"] for x in ok(res)["items"]]
+
+    def last():
+        return sql.count("SELECT last_no FROM rpt_rn_seq")
+
+    assert nos(_add_parts(api, tok, org, ps(5), 2)) == [5, 6]  # 第一次用这一组也能填
+    assert nos(_add_parts(api, tok, org, ps())) == [7]
+    assert nos(_add_parts(api, tok, org, ps("2"), 2)) == [2, 3]
+    assert last() == 7
+    assert ok(_preview(api, tok, org, ps(100), 3))["serial_no"] == 100
+    key = uid("k")
+    assert nos(_add_parts(api, tok, org, ps(100), 3, key)) == [100, 101, 102]
+    again = ok(_add_parts(api, tok, org, ps(100), 3, key))  # 重复提交返回原来那一批，不报「用过」
+    assert again["duplicate"] and [x["serial_no"] for x in again["items"]] == [100, 101, 102]
+    assert ok(_preview(api, tok, org, ps("")))["serial_no"] == 103  # 空串等于没填
+    assert nos(_add_parts(api, tok, org, ps())) == [103]
+
+    used = ok(_add_parts(api, tok, org, ps(50)))["items"][0]
+    ok(api.post(f"{BASE}/batch-delete", {"ids": [used["id"]]}, tok))
+    before = sql.count("SELECT COUNT(*) FROM rpt_rn_report")
+    for body, qty, no in ((ps(3), 1, 3), (ps(3, "MM"), 1, 3), (ps(50), 1, 50), (ps(98), 5, 100)):
+        for res in (_preview(api, tok, org, body, qty), _add_parts(api, tok, org, body, qty)):
+            assert res.status == 409, str(res)
+            assert res.code == "REPORT_RN_SERIAL_USED"
+            assert res["params"]["no"] == no
+    # 失败的不占号
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report") == before
+    assert last() == 103
+    for bad in (0, -1, 1000000, "1.5", "abc"):
+        for res in (_preview(api, tok, org, ps(bad)), _add_parts(api, tok, org, ps(bad))):
+            assert (res.status, res.code) == (400, "REPORT_RN_SERIAL")
+    rows = sql.all(
+        "SELECT detail FROM sn_audit WHERE action = 'REPORT_RN_CREATE' AND factory_code = %s "
+        "AND detail LIKE '生成%%' ORDER BY id",
+        org,
+    )
+    details = [r["detail"] for r in rows]
+    assert ["手动填流水号" in d for d in details] == [True, False, True, True, False, True]
+
+
+def test_rn_manual_serial_name_taken_by_other_format(w, api, sql, day):
+    """不同计数、不同格式拼出的名称相同：手动填的也报「用过」，不改成别的号。"""
+    day(2026, 12, 23)
+    org = w.org(uid("O")[:10])
+    tok = w.user(_emp(), "operator", org)
+    api.get(f"{BASE}/options", tok)
+    ok(_add_parts(api, tok, org, [{"k": "extra", "v": "X"}, {"k": "extra", "v": "9"}, {"k": "serial", "v": 4}]))
+    other = [{"k": "extra", "v": "X"}, {"k": "month", "v": 9}, {"k": "serial", "v": 4}]
+    res = _add_parts(api, tok, org, other)
+    assert (res.status, res["params"]) == (409, {"no": 4, "name": "X-9-4"})
+    assert ok(_add_parts(api, tok, org, [*other[:2], {"k": "serial", "v": 5}]))["items"][0]["report_name"] == "X-9-5"
+
+
+def test_rn_manual_serial_concurrent(app_client, w, api, sql, day):
+    """同时填同一个号：只有一个成功，其余提示用过；与自动排号同时进行也不撞号。"""
+    day(2026, 12, 23)
+    org = w.org(uid("O")[:10])
+    tok = w.user(_emp(), "operator", org)
+    api.get(f"{BASE}/options", tok)
+    base = [{"k": "location", "v": "AD"}, {"k": "week"}]
+    out, gate = [], threading.Barrier(8)
+
+    def run(serial):
+        gate.wait()
+        res = _add_parts(api, tok, org, [*base, {"k": "serial", "v": serial}])
+        out.append((serial, res.status, res.code))
+
+    ts = [threading.Thread(target=run, args=(s,)) for s in (20, 20, 20, 20, None, None, None, None)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    manual = [r for r in out if r[0] == 20]
+    assert sorted(r[1] for r in manual) == [200, 409, 409, 409]
+    assert {r[2] for r in manual if r[1] == 409} == {"REPORT_RN_SERIAL_USED"}
+    assert [r[1] for r in out if r[0] is None] == [200] * 4
+    nos = [r["serial_no"] for r in sql.all("SELECT serial_no FROM rpt_rn_report")]
+    assert len(nos) == len(set(nos)) == 5
+    assert sql.count("SELECT last_no FROM rpt_rn_seq") == max(nos)
 
 
 def test_rn_upgrade_keeps_old_data():

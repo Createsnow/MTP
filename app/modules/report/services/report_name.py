@@ -14,6 +14,8 @@
 - 名称不可重复：流水号在计数器行锁内自增（rpt_rn_seq 行锁，同一计数串行、不同计数互不阻塞）；不同格式拼出的名称
   可能相同（如「26 周」与「26 年」），撞上已有名称时整批往后顺延；唯一键 (report_name)、
   (location, year_no, month_no, week_no, day_no, serial_no) 是最后一道闸。
+- 流水号可手动填（2026-12-23）：serial 段带 v 时从这个号起连续排，同一计数里用过的（含已删除）不能再用、不自动顺延；
+  计数器取「原来的」与「填的最后一个」中大的：填大了之后接着往下排，补漏号不影响后面的自动号。
 - 批量生成（2026-12-18）：一次 1～QTY_MAX 个，同一位置同一周连续排号（计数器一次加 n，一个事务）。
 - 幂等：页面每次提交带 idem_key，重复提交（连点、网络重试）返回原来那一批，不会多排号。
   一批里第 1 条的幂等键就是 idem_key，第 i 条（i ≥ 2）为 idem_key#i（库里每行的幂等键唯一）。
@@ -31,7 +33,9 @@
 from __future__ import annotations
 
 import json
+import random
 import re
+import time
 import unicodedata
 from calendar import monthrange
 from collections.abc import Callable, Iterator
@@ -72,7 +76,9 @@ DATES = {YEAR: "年", MONTH: "月", WEEK: "周", DAY: "日"}
 #: 不传 parts 时的固定格式
 DEFAULT_PARTS = ("location", "file_type", "mode_type", WEEK, YEAR, SERIAL)
 #: 撞上别人刚生成的同名时重排几次
-CREATE_ATTEMPTS = 5
+CREATE_ATTEMPTS = 10
+#: 手动填的流水号最大值
+SERIAL_MAX = 999999
 #: status：1 有效 / 0 已删除（列名沿用 V1 的 voided_*）
 VALID, DELETED = 1, 0
 
@@ -97,7 +103,7 @@ EXPORT_HEADERS = [
 @dataclass(frozen=True)
 class Part:
     """名称的一段：k 见 PICKS、DATES、EXTRA、SERIAL；v 为写进名称的内容（年为 4 位）。
-    年月周日的 v 为 None 时取组织时区的当天，流水号的 v 不用。"""
+    年月周日的 v 为 None 时取组织时区的当天；流水号的 v 为手动填的起始号，None 为自动。"""
 
     k: str
     v: str | int | None = None
@@ -183,8 +189,24 @@ def _parts(body: dict) -> list[Part]:
             v = _text(v, EXTRA_LEN)
             if v is None:
                 raise biz(ErrorCode.REPORT_RN_EXTRA, count=EXTRA_MAX, max=EXTRA_LEN)
-        out.append(Part(k, None if k == SERIAL else v))
+        elif k == SERIAL:
+            v = _serial(v)
+        out.append(Part(k, v))
     return out
+
+
+def _serial(raw: object) -> int | None:
+    """手动填的流水号（一批的第一个）；没填返回 None（自动）。"""
+    s = util.trim(None if raw is None else str(raw))
+    if not s:
+        return None
+    if not re.fullmatch(r"[0-9]{1,6}", s) or not 1 <= int(s) <= SERIAL_MAX:
+        raise biz(ErrorCode.REPORT_RN_SERIAL, max=SERIAL_MAX)
+    return int(s)
+
+
+def _manual_serial(parts: list[Part]) -> int | None:
+    return next((int(p.v) for p in parts if p.k == SERIAL and p.v is not None), None)
 
 
 def _today(ks: set[str], tz_offset_min: int, now: datetime | None = None) -> dict[str, int]:
@@ -273,6 +295,23 @@ def _free_first(name_of: Callable[[int], str], last: int, qty: int) -> int:
             return first
 
 
+def _check_unused(parts: list[Part], cnt: Counter, first: int, qty: int) -> None:
+    """手动填的流水号：这一批里有同一计数用过的号、或拼出的名称已存在（含已删除）时报错，指出第一个。"""
+    names = {build_name(parts, n): n for n in range(first, first + qty)}
+    marks = ",".join(["%s"] * qty)
+    hits = db.all(
+        f"SELECT serial_no, report_name FROM rpt_rn_report WHERE {Counter.WHERE} AND serial_no BETWEEN %s AND %s "
+        f"UNION SELECT serial_no, report_name FROM rpt_rn_report WHERE report_name IN ({marks})",
+        *cnt.args,
+        first,
+        first + qty - 1,
+        *names,
+    )
+    if hits:
+        no, name = min((names.get(r["report_name"], r["serial_no"]), r["report_name"]) for r in hits)
+        raise biz(ErrorCode.REPORT_RN_SERIAL_USED, no=no, name=name)
+
+
 def seq(location: str | None, year: int | None, week: int | None) -> dict:
     """固定格式下某位置某年某周已排到的流水号（没刷新的旧页面预览用，不占号；新页面用 preview）。"""
     loc = util.trim(location)
@@ -297,7 +336,12 @@ def preview(cu: CurrentUser, factory_code: str | None, qty: object, parts_json: 
             r = db.one("SELECT enabled FROM rpt_rn_option WHERE kind = %s AND code = %s", PICKS[p.k], p.v)
             if r is not None and not r["enabled"]:
                 raise biz(ErrorCode.REPORT_RN_OPTION, value=util.cut(str(p.v), 20))
-    first = _free_first(lambda i: build_name(parts, i), Counter.of(parts).last(), n)
+    cnt = Counter.of(parts)
+    first = _manual_serial(parts)
+    if first is None:
+        first = _free_first(lambda i: build_name(parts, i), cnt.last(), n)
+    else:
+        _check_unused(parts, cnt, first, n)
     return {"first": _checked_name(parts, first), "last": _checked_name(parts, first + n - 1), "serial_no": first}
 
 
@@ -566,6 +610,8 @@ def create(cu: CurrentUser, body: dict) -> dict:
             if not left:
                 hit = re.search(r"Duplicate entry '(.*)' for key", str(e))
                 raise biz(ErrorCode.REPORT_RN_NAME_DUP, name=hit.group(1) if hit else "") from None
+            # 错开重做时间，免得两种格式一直同步顺延、又撞上
+            time.sleep(random.random() * 0.03 * (CREATE_ATTEMPTS - left))
     raise AssertionError("unreachable")
 
 
@@ -577,21 +623,30 @@ def _create(cu: CurrentUser, fac: dict, parts: list[Part], qty: int, key: str) -
         now = util.now()
         parts, today = _dates(parts, int(fac["tz_offset_min"]), now)
         cnt = Counter.of(parts)
-        # 计数器加 n：一条语句建行或加 n，直接拿到这一行的排他锁（到事务结束）。
+        given = _manual_serial(parts)
+        # 计数器加 n（手动填了流水号的取大的）：一条语句建行或加 n，直接拿到这一行的排他锁（到事务结束）。
         # 不用「INSERT IGNORE + SELECT FOR UPDATE」：并发时先拿共享锁再升级排他锁会互相死锁
         db.exec(
             "INSERT INTO rpt_rn_seq(location, year_no, month_no, week_no, day_no, last_no, updated_at) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE last_no = last_no + %s, updated_at = %s",
+            "VALUES (%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
+            f"last_no = {'last_no + %s' if given is None else 'GREATEST(last_no, %s)'}, updated_at = %s",
             *cnt.args,
-            qty,
+            qty if given is None else given + qty - 1,
             now,
-            qty,
+            qty if given is None else given + qty - 1,
             now,
         )
-        prev = cnt.last() - qty
-        first = _free_first(lambda i: build_name(parts, i), prev, qty)
-        if first != prev + 1:
-            db.exec(f"UPDATE rpt_rn_seq SET last_no = %s WHERE {Counter.WHERE}", first + qty - 1, *cnt.args)
+        skipped = False
+        if given is None:
+            prev = cnt.last() - qty
+            first = _free_first(lambda i: build_name(parts, i), prev, qty)
+            skipped = first != prev + 1
+            if skipped:
+                db.exec(f"UPDATE rpt_rn_seq SET last_no = %s WHERE {Counter.WHERE}", first + qty - 1, *cnt.args)
+        else:
+            # 用过的号报错，事务回滚，计数器不动；同时提交的撞在唯一键上，由 create 重试后再查出来
+            first = given
+            _check_unused(parts, cnt, first, qty)
         serials = list(range(first, first + qty))
         # 名称超长时事务回滚，计数器不动
         _checked_name(parts, serials[-1])
@@ -630,7 +685,8 @@ def _create(cu: CurrentUser, fac: dict, parts: list[Part], qty: int, key: str) -
                 f"生成报告名称 {span}（共 {qty} 个；"
                 + (f"{where}，" if where else "")
                 + (f"手动指定{manual}，当天为{_date_text(shown)}，" if dates != shown else "")
-                + (f"跳过已有名称、流水号从 {first} 起，" if first != prev + 1 else "")
+                + (f"跳过已有名称、流水号从 {first} 起，" if skipped else "")
+                + ("手动填流水号，" if given is not None else "")
                 + f"{fac['factory_name'] or fac['factory_code']}）"
             ),
         )

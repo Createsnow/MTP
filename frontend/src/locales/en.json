@@ -1782,7 +1782,7 @@
   },
   "rn": {
     "title": "Report naming",
-    "desc": "Names electronic test reports, by default as location-file type-mode-week-year-serial (e.g. AD-ENT-SM-51-26-1). Only ticked parts go into the name; drag parts to reorder them, and add month, day or up to 5 custom parts. Your choice is remembered in this browser. Pick the location, file type and mode from the lists or type them in; year, month, week and day default to today in the organization’s time zone. The system assigns the serial: it restarts at 1 whenever the location, year, month, week or day in the name changes, and skips names already taken. Several can be generated at once (consecutive serials); names never repeat, even after deletion. Every step is logged.",
+    "desc": "Names electronic test reports, by default as location-file type-mode-week-year-serial (e.g. AD-ENT-SM-51-26-1). Only ticked parts go into the name; drag parts to reorder them, and add month, day or up to 5 custom parts. Your choice is remembered in this browser. Pick the location, file type and mode from the lists or type them in; year, month, week and day default to today in the organization’s time zone. The system assigns the serial: it restarts at 1 whenever the location, year, month, week or day in the name changes, and skips names already taken; you can also enter an unused serial yourself. Several can be generated at once (consecutive serials); names never repeat, even after deletion. Every step is logged.",
     "seq": "No.",
     "serial": "Serial",
     "name": "Electronic test report name",
@@ -1801,6 +1801,7 @@
     "extraPh": "Any text",
     "extraRemove": "Remove this part",
     "auto": "Auto",
+    "serialTip": "Leave blank for automatic. If filled, numbering starts from it (consecutive for several); it must be unused, deleted names included. If it is higher than the current serial, automatic serials continue after it",
     "segTip": "Only ticked parts go into the name. ",
     "move": "Move {x}",
     "moveTip": "Drag to reorder, or press ← →",

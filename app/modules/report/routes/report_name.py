@@ -81,7 +81,7 @@ def rn_export(cu: UserDep, f: FilterDep):
     "",
     summary="生成报告名称（qty 个，1～50，连续流水号）：周、年默认取组织时区的当天，可传 year、week 手动指定，"
     "周流水号按「工厂位置 + 年 + 周」在行锁内自增；传 parts 时按各段的内容与顺序组成名称，"
-    "流水号按其中的位置、年、月、周、日计数；带幂等键，重复提交返回原来那一批",
+    "流水号按其中的位置、年、月、周、日计数，也可手动填；带幂等键，重复提交返回原来那一批",
 )
 def rn_create(body: RnCreateIn, cu: UserDep) -> dict:
     return report_name.create(cu, body.model_dump())

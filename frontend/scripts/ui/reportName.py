@@ -5,11 +5,11 @@ M = {
 "rn.title": ("报告命名排号", "Report naming", "Đặt tên báo cáo"),
 "rn.desc": (
     "给电子档测试报告排名称，默认为 工厂位置-产品文件类型-模式类型-周-年-流水号（如 AD-ENT-SM-51-26-1）。各段勾选才写进名称，可拖动换位置，另可加月、日和最多 5 段自定义；勾选与顺序记在本机。"
-    "工厂位置、产品文件类型、模式类型可从下拉选，也可直接输入；年、月、周、日默认取组织所在时区的当天；流水号由系统自增，名称里的工厂位置、年、月、周、日有一个变了就另从 1 起，与已有名称相同时自动顺延。一次可生成多个（连续流水号）；名称不可重复，删除后也不回收。每步留操作痕迹。",
+    "工厂位置、产品文件类型、模式类型可从下拉选，也可直接输入；年、月、周、日默认取组织所在时区的当天；流水号由系统自增，名称里的工厂位置、年、月、周、日有一个变了就另从 1 起，与已有名称相同时自动顺延；也可手动填没用过的流水号。一次可生成多个（连续流水号）；名称不可重复，删除后也不回收。每步留操作痕迹。",
     "Names electronic test reports, by default as location-file type-mode-week-year-serial (e.g. AD-ENT-SM-51-26-1). Only ticked parts go into the name; drag parts to reorder them, and add month, day or up to 5 custom parts. Your choice is remembered in this browser. "
-    "Pick the location, file type and mode from the lists or type them in; year, month, week and day default to today in the organization’s time zone. The system assigns the serial: it restarts at 1 whenever the location, year, month, week or day in the name changes, and skips names already taken. Several can be generated at once (consecutive serials); names never repeat, even after deletion. Every step is logged.",
+    "Pick the location, file type and mode from the lists or type them in; year, month, week and day default to today in the organization’s time zone. The system assigns the serial: it restarts at 1 whenever the location, year, month, week or day in the name changes, and skips names already taken; you can also enter an unused serial yourself. Several can be generated at once (consecutive serials); names never repeat, even after deletion. Every step is logged.",
     "Đặt tên báo cáo thử nghiệm điện tử, mặc định là vị trí nhà máy-loại tệp-chế độ-tuần-năm-số thứ tự (ví dụ AD-ENT-SM-51-26-1). Chỉ thành phần được đánh dấu mới ghi vào tên; kéo để đổi thứ tự, có thể thêm tháng, ngày và tối đa 5 mục tùy chỉnh; lựa chọn được lưu trên trình duyệt này. "
-    "Chọn vị trí, loại tệp và chế độ trong danh sách hoặc nhập trực tiếp; năm, tháng, tuần, ngày mặc định theo ngày hiện tại ở múi giờ của tổ chức. Số thứ tự do hệ thống cấp: bắt đầu lại từ 1 khi vị trí, năm, tháng, tuần hoặc ngày trong tên thay đổi, và bỏ qua tên đã có. Có thể tạo nhiều tên một lần (số liên tiếp); tên không bao giờ trùng, kể cả sau khi xóa. Mỗi bước đều được ghi vết.",
+    "Chọn vị trí, loại tệp và chế độ trong danh sách hoặc nhập trực tiếp; năm, tháng, tuần, ngày mặc định theo ngày hiện tại ở múi giờ của tổ chức. Số thứ tự do hệ thống cấp: bắt đầu lại từ 1 khi vị trí, năm, tháng, tuần hoặc ngày trong tên thay đổi, và bỏ qua tên đã có; cũng có thể tự nhập số chưa dùng. Có thể tạo nhiều tên một lần (số liên tiếp); tên không bao giờ trùng, kể cả sau khi xóa. Mỗi bước đều được ghi vết.",
 ),
 "rn.seq": ("序号", "No.", "STT"),
 "rn.serial": ("流水号", "Serial", "Số thứ tự"),
@@ -29,6 +29,11 @@ M = {
 "rn.extraPh": ("任意文字", "Any text", "Nội dung bất kỳ"),
 "rn.extraRemove": ("移除这一段", "Remove this part", "Bỏ mục này"),
 "rn.auto": ("自动", "Auto", "Tự động"),
+"rn.serialTip": (
+    "不填则自动接着排。填了从这个号开始（多个时连续），须没用过，已删除的也算用过；填的号比当前大时，之后的自动号接着往下排",
+    "Leave blank for automatic. If filled, numbering starts from it (consecutive for several); it must be unused, deleted names included. If it is higher than the current serial, automatic serials continue after it",
+    "Để trống để tự động. Nếu nhập, bắt đầu từ số này (liên tiếp khi tạo nhiều); số phải chưa dùng, kể cả tên đã xóa. Nếu lớn hơn số hiện tại, các số tự động sẽ tiếp tục sau số đó",
+),
 "rn.segTip": ("勾选才写进名称。", "Only ticked parts go into the name. ", "Chỉ mục được đánh dấu mới ghi vào tên. "),
 "rn.move": ("移动{x}", "Move {x}", "Di chuyển {x}"),
 "rn.moveTip": ("拖动换位置，也可按键盘 ← →", "Drag to reorder, or press ← →", "Kéo để đổi vị trí, hoặc nhấn ← →"),
