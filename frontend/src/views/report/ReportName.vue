@@ -5,7 +5,7 @@
       <el-button :loading="exporting" :disabled="!state.total" @click="exportXlsx"><el-icon><Download /></el-icon><span>{{ t("common.export") }}</span></el-button>
     </PageHead>
 
-    <!-- 第一行：生成（选组织、工厂位置、模式类型、数量，其余自动），右侧预览将生成的名称 -->
+    <!-- 生成：组织、数量；名称各段（可开关、可换顺序）；预览与「生成」 -->
     <div class="surface entry">
       <template v-if="opts.factories.length">
         <label class="fld">
@@ -15,42 +15,48 @@
           </el-select>
           <b v-else class="fixed-val">{{ curFactory?.name || curFactory?.code }}</b>
         </label>
-        <!-- 工厂位置、产品文件类型、模式类型：下拉选，或直接输入（新值生成时自动加进下拉） -->
-        <label v-for="p in PICKS" :key="p.field" class="fld pick">
-          <el-tooltip :content="t('rn.pickTip')" placement="top"><span>{{ t(p.label) }}</span></el-tooltip>
-          <el-select :model-value="form[p.field]" class="w-opt" :style="{ width: `${selWidth(form[p.field])}px` }" :placeholder="t(p.label)" filterable allow-create default-first-option
-            :reserve-keyword="false" @update:model-value="(v: string) => setPick(p.field, v)">
-            <el-option v-for="o in p.list()" :key="o.code" :value="o.code" :label="o.code" />
-          </el-select>
-        </label>
         <label class="fld pick">
           <el-tooltip :content="t('rn.qtyTip', { max: QTY_MAX })" placement="top"><span>{{ t("rn.qty") }}</span></el-tooltip>
           <el-input-number v-model="form.qty" :min="1" :max="QTY_MAX" :step="1" step-strictly controls-position="right" class="w-qty" />
         </label>
-        <div v-if="curFactory" class="fld yw" :class="{ manual: manualYW }">
-          <el-tooltip :content="t('rn.ywTip')" placement="top"><span>{{ t("rn.week") }}</span></el-tooltip>
-          <el-input-number :model-value="pickWeek" :min="1" :max="weeksIn(pickYear)" :step="1" step-strictly controls-position="right"
-            class="w-wk" @update:model-value="(v?: number) => setYW(pickYear, v)" />
-          <span>{{ t("rn.year") }}</span>
-          <el-input-number :model-value="pickYear % 100" :min="YEAR_MIN % 100" :max="YEAR_MAX % 100" :step="1" step-strictly
-            controls-position="right" class="w-yr" @update:model-value="(v?: number) => setYW(v == null ? pickYear : 2000 + v, pickWeek)" />
-          <el-tooltip v-if="manualYW" :content="t('rn.thisWeek')" placement="top">
-            <el-button link type="warning" class="back-wk" :aria-label="t('rn.thisWeek')" @click="manualYW = false"><el-icon :size="16"><RefreshLeft /></el-icon></el-button>
-          </el-tooltip>
-        </div>
+        <span class="grow" />
+        <el-button v-if="isManual" link type="warning" @click="clearManual"><el-icon><RefreshLeft /></el-icon><span>{{ t("rn.today") }}</span></el-button>
+        <el-button v-if="moved" link type="primary" @click="resetOrder"><el-icon><RefreshLeft /></el-icon><span>{{ t("rn.resetOrder") }}</span></el-button>
+        <!-- 名称各段：从左到右就是名称里的顺序；勾选才写进名称，拖动手柄（或在手柄上按 ← →）换位置 -->
+        <TransitionGroup tag="div" name="seg" class="segs">
+          <div v-for="(x, i) in segs" :key="x.id" class="seg" :class="{ offed: !x.on, dragging: drag === x.id, manual: x.on && isManualDate(x.id) }"
+            :data-seg="x.id" @dragover.prevent="dragOver(x.id, $event)" @drop.prevent>
+            <span class="grip" draggable="true" tabindex="0" role="button" :title="t('rn.moveTip')" :aria-label="t('rn.move', { x: segLabel(x) })"
+              @dragstart="dragStart(x.id, $event)" @dragend="drag = ''" @keydown.left.prevent="move(i, -1)" @keydown.right.prevent="move(i, 1)"><i v-for="n in 6" :key="n" /></span>
+            <span v-if="x.id === SERIAL">{{ segLabel(x) }}</span>
+            <el-checkbox v-else v-model="x.on"><el-tooltip :content="segTip(x.id)" placement="top"><span>{{ segLabel(x) }}</span></el-tooltip></el-checkbox>
+            <el-select v-if="pickOf(x.id)" :model-value="form[pickOf(x.id)!.field]" :style="{ width: `${selWidth(form[pickOf(x.id)!.field])}px` }" :placeholder="segLabel(x)"
+              filterable allow-create default-first-option :disabled="!x.on" :reserve-keyword="false" @update:model-value="(v: string) => setPick(pickOf(x.id)!.field, v)">
+              <el-option v-for="o in pickOf(x.id)!.list()" :key="o.code" :value="o.code" :label="o.code" />
+            </el-select>
+            <el-input-number v-else-if="isDate(x.id)" :model-value="x.id === 'year' ? dateVal.year % 100 : dateVal[x.id]" :min="x.id === 'year' ? 0 : 1" :max="dateMax[x.id]" :step="1" step-strictly
+              controls-position="right" class="w-num" :disabled="!x.on" @update:model-value="(v?: number) => setDate(x.id as DateKey, v)" />
+            <span v-else-if="x.id === SERIAL" class="auto">{{ t("rn.auto") }}</span>
+            <template v-else>
+              <el-input v-model="x.v" :disabled="!x.on" :placeholder="t('rn.extraPh')" :maxlength="EXTRA_LEN" :style="{ width: `${Math.max(104, selWidth(x.v || ''))}px` }" />
+              <el-button link class="x-del" :title="t('rn.extraRemove')" :aria-label="t('rn.extraRemove')" @click="segs.splice(i, 1)"><el-icon><Close /></el-icon></el-button>
+            </template>
+          </div>
+          <el-button v-if="extraCount < EXTRA_MAX" key="add" class="x-add" @click="addExtra"><el-icon><Plus /></el-icon><span>{{ t("rn.extra") }}</span></el-button>
+        </TransitionGroup>
         <!-- 预览与「生成」按钮放一起：一行放不下时一起换到下一行 -->
-        <div class="gen-group" :style="{ minWidth: `${previewWidth + 140}px` }">
+        <div class="gen-group">
           <div class="preview" :class="{ empty: !previewName }" :title="previewName">
           <template v-if="previewName">
             <el-tooltip :content="t('rn.nextTip')" placement="top"><span class="muted">{{ t("rn.next") }}</span></el-tooltip>
             <b class="mono">{{ previewName }}</b>
             <template v-if="qty > 1">
-              <el-tooltip :content="previewLast" placement="top"><b class="mono">～ {{ nextSerial + qty - 1 }}</b></el-tooltip>
+              <b class="mono">～ {{ previewLast }}</b>
             </template>
           </template>
-          <span v-else>{{ t("rn.pickAll") }}</span>
+          <span v-else>{{ hint || previewError }}</span>
         </div>
-        <el-button type="primary" class="gen-btn" :loading="busy === 'gen'" :disabled="!previewName" @click="generate">
+        <el-button type="primary" class="gen-btn" :loading="busy === 'gen'" :disabled="!canGenerate" @click="generate">
           <el-icon><Plus /></el-icon><span>{{ qty > 1 ? t("rn.addMany", { n: qty }) : t("rn.add") }}</span>
         </el-button>
         </div>
@@ -103,21 +109,30 @@
         <el-table ref="tableRef" :data="state.items" size="small" height="100%" border row-key="id"
           :empty-text="filtered ? t('rn.emptyFilter') : t('rn.empty')" @selection-change="(rows: RnItem[]) => (selected = rows)">
           <el-table-column type="selection" width="40" align="center" />
-          <!-- 列顺序（2026-12-21 确认）：序号、工厂位置、产品文件类型、模式类型、周、年、周流水号、名称、创建人、创建时间、操作 -->
+          <!-- 列顺序（2026-12-23 确认）：序号、工厂位置、产品文件类型、模式类型、自定义、年、月、周、日、流水号、名称、创建人、创建时间、操作；名称里没有的段留空 -->
           <el-table-column :label="t('rn.seq')" width="56" align="center">
             <template #default="{ $index }"><span class="num muted">{{ (state.page - 1) * state.pageSize + $index + 1 }}</span></template>
           </el-table-column>
           <el-table-column :label="t('rn.location')" min-width="90" align="center" prop="location" show-overflow-tooltip />
           <el-table-column :label="t('rn.fileType')" min-width="100" align="center" prop="file_type" show-overflow-tooltip />
           <el-table-column :label="t('rn.mode')" min-width="90" align="center" prop="mode_type" show-overflow-tooltip />
-          <el-table-column :label="t('rn.week')" width="56" align="center" prop="week" />
-          <el-table-column :label="t('rn.year')" width="56" align="center">
-            <template #default="{ row }">{{ yy(row.year_full) }}</template>
+          <el-table-column :label="t('rn.extra')" min-width="90" align="center" prop="extra" show-overflow-tooltip />
+          <el-table-column :label="t('rn.year')" width="64" align="center">
+            <template #default="{ row }">{{ row.year_full ? yy(row.year_full) : "" }}</template>
+          </el-table-column>
+          <el-table-column :label="t('rn.month')" width="64" align="center">
+            <template #default="{ row }">{{ row.month || "" }}</template>
+          </el-table-column>
+          <el-table-column :label="t('rn.week')" width="64" align="center">
+            <template #default="{ row }">{{ row.week || "" }}</template>
+          </el-table-column>
+          <el-table-column :label="t('rn.day')" width="64" align="center">
+            <template #default="{ row }">{{ row.day || "" }}</template>
           </el-table-column>
           <el-table-column :label="t('rn.serial')" width="76" align="center">
             <template #default="{ row }"><span class="num">{{ row.serial_no }}</span></template>
           </el-table-column>
-          <el-table-column :label="t('rn.name')" min-width="240">
+          <el-table-column :label="t('rn.name')" min-width="260">
             <template #default="{ row }">
               <span class="chip mono">{{ row.report_name }}</span>
               <el-button link size="small" class="copy-btn" @click="copyName(row.report_name)"><el-icon><DocumentCopy /></el-icon></el-button>
@@ -168,10 +183,12 @@
 <script setup lang="ts">
 /**
  * 登记管理 · 报告命名排号（2026-12-18，按需求表「数据报告命名排号」）：
- * - 名称 = 工厂位置-产品文件类型-模式类型-周-年-周流水号（如 AD-ENT-SM-51-26-1）；
- * - 生成行：组织（只绑一个时自动带出）；工厂位置、产品文件类型（默认 ENT）、模式类型下拉选或直接输入
- *   （新值生成时自动加进下拉）；数量 1～50（一次连续排多个）；
- *   周、年按组织时区的当天自动取；周流水号由后端在行锁内自增（按工厂位置 + 周，每周从 1 起），页面只预览；
+ * - 名称默认 = 工厂位置-产品文件类型-模式类型-周-年-流水号（如 AD-ENT-SM-51-26-1）；
+ * - 名称各段（2026-12-23）：工厂位置、产品文件类型、模式类型、年、月、周、日各段可去掉勾选（不写进名称），可加最多 5 段自定义，
+ *   各段（含流水号）可拖动换位置；勾选、顺序、自定义内容记在本机；
+ * - 工厂位置、产品文件类型（默认 ENT）、模式类型下拉选或直接输入（新值生成时自动加进下拉）；数量 1～50（一次连续排多个）；
+ *   年月周日默认组织时区的当天，可手动改；流水号由后端在行锁内自增（按名称里有的位置、年、月、周、日计数），
+ *   页面的预览也由后端算（撞上已有名称时会顺延），不占号；
  *   生成后自动复制到剪贴板（多个时每行一个）；
  * - 每次「生成名称」带幂等键：网络重试、连点不会多排号（成功后才换新键）；
  * - 列表按组织、工厂位置、产品文件类型、模式类型、年、周筛选（需求表黄色列），可导出；
@@ -179,11 +196,11 @@
  * - 下拉选项（工厂位置、产品文件类型、模式类型）所有账户都可在「选项设置」里维护（只增不删，可停用）。
  * 所有页面账户都可用，与号池、MES 接口无关。
  */
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox, type TableInstance } from "element-plus";
 import { api, urls } from "@/api";
-import type { RnItem, RnOption, RnOptions } from "@/types/api";
+import type { RnItem, RnOption, RnOptions, RnPart } from "@/types/api";
 import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import { copyText } from "@/utils/clipboard";
@@ -200,7 +217,6 @@ const opts = ref<RnOptions>({
   modes: [],
   file_types: [],
   file_type: "ENT",
-  seq: [],
   years: [],
 });
 const loading = ref(false);
@@ -226,13 +242,13 @@ function newKey(): string {
   if (c?.randomUUID) return c.randomUUID();
   return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 }
-/** 上次选的位置、模式记在本机（文员常用同一组合） */
+/** 上次选的位置、模式，以及名称各段的勾选、顺序、自定义内容记在本机（文员常用同一组合） */
 const LAST_KEY = "rn.lastPick";
 const saved = (() => {
   try {
-    return JSON.parse(localStorage.getItem(LAST_KEY) || "{}") as Record<string, string>;
+    return JSON.parse(localStorage.getItem(LAST_KEY) || "{}") as Record<string, string> & { segs?: unknown };
   } catch {
-    return {};
+    return {} as Record<string, string> & { segs?: unknown };
   }
 })();
 const form = reactive({
@@ -264,60 +280,183 @@ function setPick(field: PickField, v: string) {
 }
 const curFactory = computed(() => opts.value.factories.find((f) => f.code === form.factory_code));
 
-// 年、周：默认组织时区的当周（ISO 周），可手动改（补录别的周）；改过的高亮，可「回到本周」；不记在本机
-const YEAR_MIN = 2000;
-const YEAR_MAX = 2099;
+// ---------------------------------------------------------------- 名称各段：开关、顺序、自定义
+
+/** id：location / file_type / mode_type / year / month / week / day / serial，自定义段为 x 开头 */
+interface Seg {
+  id: string;
+  on: boolean;
+  /** 自定义段的内容 */
+  v?: string;
+}
+type DateKey = "year" | "month" | "week" | "day";
+const DATE_KEYS: DateKey[] = ["year", "month", "week", "day"];
+const isDate = (id: string): id is DateKey => (DATE_KEYS as string[]).includes(id);
+const SERIAL = "serial";
+/** 自定义段：最多几段、每段最多几个字符（与后端 EXTRA_MAX、EXTRA_LEN 一致） */
+const EXTRA_MAX = 5;
+const EXTRA_LEN = 32;
+const SEG_LABEL: Record<string, string> = {
+  location: "rn.location", file_type: "rn.fileType", mode_type: "rn.mode",
+  year: "rn.year", month: "rn.month", week: "rn.week", day: "rn.day", serial: "rn.serial",
+};
+/** 默认顺序；月、日默认不勾选，名称为「位置-文件类型-模式-周-年-流水号」 */
+const DEFAULT_ORDER = ["location", "file_type", "mode_type", "month", "day", "week", "year", SERIAL];
+const isExtra = (id: string) => !DEFAULT_ORDER.includes(id);
+let extraNo = 0;
+/** 本机记住的各段：固定的段须各有一个，否则（没记过、内容不对）用默认 */
+function initSegs(raw: unknown): Seg[] {
+  const list = (Array.isArray(raw) ? raw : []).filter((x) => x && typeof x.id === "string");
+  const fixed = list.filter((x) => !isExtra(x.id)).map((x) => x.id);
+  if (fixed.length !== DEFAULT_ORDER.length || new Set(fixed).size !== fixed.length)
+    return DEFAULT_ORDER.map((id) => ({ id, on: id !== "month" && id !== "day" }));
+  let n = 0;
+  return list
+    .filter((x) => !isExtra(x.id) || n++ < EXTRA_MAX)
+    .map((x) => (isExtra(x.id) ? { id: `x${++extraNo}`, on: !!x.on, v: String(x.v ?? "").slice(0, EXTRA_LEN) } : { id: x.id, on: x.id === SERIAL || !!x.on }));
+}
+const segs = ref<Seg[]>(initSegs(saved.segs));
+const extraCount = computed(() => segs.value.filter((x) => isExtra(x.id)).length);
+const segLabel = (x: Seg) => {
+  if (SEG_LABEL[x.id]) return t(SEG_LABEL[x.id]);
+  const n = segs.value.filter((y) => isExtra(y.id)).findIndex((y) => y.id === x.id) + 1;
+  return extraCount.value > 1 ? t("rn.extraN", { n }) : t("rn.extra");
+};
+const pickOf = (id: string) => PICKS.find((p) => p.field === id);
+const segTip = (id: string) => `${t("rn.segTip")}${pickOf(id) ? t("rn.pickTip") : isDate(id) ? t("rn.dateTip") : ""}`;
+const isOn = (id: string) => segs.value.some((x) => x.id === id && x.on);
+function addExtra() {
+  // 放在流水号前面；流水号不在末尾时放最后
+  const n = segs.value.length;
+  segs.value.splice(segs.value[n - 1].id === SERIAL ? n - 1 : n, 0, { id: `x${++extraNo}`, on: true, v: "" });
+}
+const moved = computed(() => segs.value.filter((x) => !isExtra(x.id)).map((x) => x.id).join() !== DEFAULT_ORDER.join());
+function resetOrder() {
+  const fixed = DEFAULT_ORDER.map((id) => segs.value.find((x) => x.id === id)!);
+  segs.value = [...fixed.slice(0, -1), ...segs.value.filter((x) => isExtra(x.id)), fixed[fixed.length - 1]];
+}
+
+// 拖动：经过哪一段就排到它的左 / 右边（按指针在它的哪半边）；换位有动画，间隔短于动画时不再换，免得来回跳
+const drag = ref("");
+let lastMove = 0;
+function dragStart(id: string, e: DragEvent) {
+  if (!e.dataTransfer) return;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", id);
+  e.dataTransfer.setDragImage((e.currentTarget as HTMLElement).parentElement!, 10, 16);
+  drag.value = id;
+}
+function dragOver(id: string, e: DragEvent) {
+  if (!drag.value || id === drag.value || Date.now() - lastMove < 160) return;
+  const from = segs.value.findIndex((x) => x.id === drag.value);
+  const to = segs.value.findIndex((x) => x.id === id);
+  const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const at = to + (e.clientX > box.left + box.width / 2 ? 1 : 0) - (from < to ? 1 : 0);
+  if (from < 0 || at === from) return;
+  lastMove = Date.now();
+  segs.value.splice(at, 0, ...segs.value.splice(from, 1));
+}
+function move(i: number, d: number) {
+  const j = i + d;
+  if (j < 0 || j >= segs.value.length) return;
+  const id = segs.value[i].id;
+  segs.value.splice(j, 0, ...segs.value.splice(i, 1));
+  nextTick(() => document.querySelector<HTMLElement>(`[data-seg="${id}"] .grip`)?.focus());
+}
+
+// 年月周日：默认组织时区的当天，可各自手动改；改过的高亮，可「回到今天」；不记在本机
+const YEAR_BASE = 2000;
 /** 这一年有几个 ISO 周：1 月 1 日是周四，或闰年且 1 月 1 日是周三，为 53 周 */
 function weeksIn(year: number): number {
   const d = new Date(Date.UTC(year, 0, 1)).getUTCDay();
   const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
   return d === 4 || (leap && d === 3) ? 53 : 52;
 }
-const manualYW = ref(false);
-const manual = reactive({ year: 0, week: 0 });
-const pickYear = computed(() => (manualYW.value ? manual.year : curFactory.value?.year || 0));
-const pickWeek = computed(() => (manualYW.value ? manual.week : curFactory.value?.week || 0));
-function setYW(year: number, week?: number) {
+const manual = reactive<Partial<Record<DateKey, number>>>({});
+const isManualDate = (id: string) => isDate(id) && manual[id] != null;
+const isManual = computed(() => DATE_KEYS.some((k) => manual[k] != null));
+const clearManual = () => DATE_KEYS.forEach((k) => delete manual[k]);
+const today = computed<Record<DateKey, number>>(() => {
   const fac = curFactory.value;
-  if (!fac) return;
-  const y = Math.min(YEAR_MAX, Math.max(YEAR_MIN, year));
-  const w = Math.min(weeksIn(y), Math.max(1, week || 1));
-  manual.year = y;
-  manual.week = w;
-  // 改回当周就等于没改
-  manualYW.value = !(y === fac.year && w === fac.week);
+  // 名称里只有周、没有月日时，年取 ISO 周所属的年（跨年那几天与周对得上）；否则取日历年（与后端一致）
+  const iso = isOn("week") && !isOn("month") && !isOn("day");
+  return { year: (iso ? fac?.year : fac?.cal_year) || YEAR_BASE, month: fac?.month || 1, week: fac?.week || 1, day: fac?.day || 1 };
+});
+/** 上限：周按所选的年，日按所选的年、月；名称里没有年 / 月时取最多的 */
+const dateMax = computed<Record<DateKey, number>>(() => {
+  const y = manual.year ?? today.value.year;
+  const mon = manual.month ?? today.value.month;
+  return {
+    year: 99,
+    month: 12,
+    week: isOn("year") ? weeksIn(y) : 53,
+    day: isOn("month") ? new Date(Date.UTC(isOn("year") ? y : 2024, mon, 0)).getUTCDate() : 31,
+  };
+});
+const dateVal = computed(
+  () => Object.fromEntries(DATE_KEYS.map((k) => [k, k === "year" ? manual.year ?? today.value.year : Math.min(manual[k] ?? today.value[k], dateMax.value[k])])) as Record<DateKey, number>,
+);
+function setDate(k: DateKey, v?: number) {
+  const n = v == null ? undefined : k === "year" ? YEAR_BASE + v : v;
+  if (n == null || n === today.value[k]) delete manual[k];
+  else manual[k] = n;
 }
-/** 手动改了年 / 周时，那一周这个位置已排到的流水号（向后端查，不占号） */
-const otherSeq = ref<{ key: string; last_no: number } | null>(null);
-const ywKey = computed(() => `${form.location}|${pickYear.value}|${pickWeek.value}`);
-async function loadOtherSeq() {
-  if (!manualYW.value || !form.location) return;
-  const key = ywKey.value;
-  const r = await api.rnSeq({ location: form.location, year: pickYear.value, week: pickWeek.value });
-  if (key === ywKey.value) otherSeq.value = { key, last_no: r.last_no };
-}
-watch([ywKey, manualYW], loadOtherSeq);
 
-/** 预览将生成的名称（不占号）：所选周这个位置已排到的流水号 + 1 起，共 qty 个 */
-const previewPrefix = computed(() => {
-  const fac = curFactory.value;
-  if (!fac || !form.location || !form.mode_type) return "";
-  if (!form.file_type) return "";
-  return `${form.location}-${form.file_type}-${form.mode_type}-${pickWeek.value}-${yy(pickYear.value)}-`;
+/** 请求里的各段：没手动改的年月周日不传内容，由后端取当天（页面开着跨了天也不会用旧的） */
+const parts = computed<RnPart[]>(() =>
+  segs.value
+    .filter((x) => x.on)
+    .map(({ id, v }) => {
+      const pick = pickOf(id);
+      if (pick) return { k: id, v: form[pick.field] };
+      if (isDate(id)) return dateVal.value[id] === today.value[id] ? { k: id } : { k: id, v: dateVal.value[id] };
+      return id === SERIAL ? { k: id } : { k: "extra", v: (v || "").trim() };
+    }),
+);
+/** 还不能生成的原因 */
+const hint = computed(() => {
+  for (const x of segs.value) {
+    if (!x.on) continue;
+    const pick = pickOf(x.id);
+    if (pick && !form[pick.field]) return t("rn.needPick", { x: segLabel(x) });
+    if (isExtra(x.id) && !(x.v || "").trim()) return t("rn.needExtra", { x: segLabel(x) });
+  }
+  return parts.value.length > 1 ? "" : t("rn.needPart");
 });
-const nextSerial = computed(() => {
-  if (manualYW.value) return (otherSeq.value?.key === ywKey.value ? otherSeq.value.last_no : 0) + 1;
-  const fac = curFactory.value;
-  const s = fac && opts.value.seq.find((x) => x.location === form.location && x.year === fac.year && x.week === fac.week);
-  return (s?.last_no || 0) + 1;
+
+/** 预览将生成的名称（后端算，不占号）；内容变了稍等再查，结果对不上当前内容的不显示 */
+const previewKey = computed(() => (curFactory.value && !hint.value ? JSON.stringify([form.factory_code, qty.value, parts.value]) : ""));
+const preview = ref({ key: "", first: "", last: "", error: "" });
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
+async function loadPreview() {
+  clearTimeout(previewTimer);
+  const key = previewKey.value;
+  if (!key) return;
+  const done = (r: { first?: string; last?: string; error?: string }) => {
+    if (key === previewKey.value) preview.value = { key, first: r.first || "", last: r.last || "", error: r.error || "" };
+  };
+  try {
+    done(await api.rnPreview({ factory_code: form.factory_code, qty: qty.value, parts: JSON.stringify(parts.value) }));
+  } catch (e) {
+    done({ error: (e as Error).message });
+  }
+}
+watch(previewKey, () => {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(loadPreview, 200);
 });
-const previewName = computed(() => (previewPrefix.value ? previewPrefix.value + nextSerial.value : ""));
-const previewLast = computed(() => (previewPrefix.value ? previewPrefix.value + (nextSerial.value + qty.value - 1) : ""));
-const previewWidth = computed(() => {
-  const n = previewName.value;
-  const tail = qty.value > 1 ? ` ～ ${nextSerial.value + qty.value - 1}` : "";
-  return Math.max(200, Math.ceil(textWidth(n + tail, 16) + 90));
-});
+onBeforeUnmount(() => clearTimeout(previewTimer));
+const previewName = computed(() => (previewKey.value ? preview.value.first : ""));
+const previewLast = computed(() => preview.value.last);
+const previewError = computed(() => (previewKey.value ? preview.value.error : ""));
+/** 预览是当前内容的、没有错误才能生成：点下去的就是看到的这种格式 */
+const canGenerate = computed(() => !!previewName.value && preview.value.key === previewKey.value);
+
+function remember() {
+  const { factory_code, location, file_type, mode_type } = form;
+  localStorage.setItem(LAST_KEY, JSON.stringify({ factory_code, location, file_type, mode_type, segs: segs.value }));
+}
+watch(segs, remember, { deep: true });
 const lastItems = ref<RnItem[]>([]);
 
 /** 选项载入后：组织不在授权内时取第一个；位置、文件类型、模式还没选或已停用时取第一个（直接输入的新值保留） */
@@ -333,23 +472,18 @@ function fixPick() {
 watch(opts, fixPick);
 
 async function generate() {
-  if (!previewName.value || busy.value) return;
+  if (!canGenerate.value || busy.value) return;
   busy.value = "gen";
   try {
     const r = await api.rnCreate({
       factory_code: form.factory_code,
-      location: form.location,
-      file_type: form.file_type,
-      mode_type: form.mode_type,
       qty: qty.value,
-      // 没改年 / 周时不传，由后端取组织时区的当周（页面开着跨了周也不会用旧的周）
-      ...(manualYW.value ? { year: pickYear.value, week: pickWeek.value } : {}),
+      parts: parts.value,
       idem_key: form.idem_key,
     });
     // 成功后才换新的幂等键：请求失败（含超时）时再点一次用的还是同一个键，后端返回原来那一批，不会多排号
     form.idem_key = newKey();
-    const last = { factory_code: form.factory_code, location: form.location, file_type: form.file_type, mode_type: form.mode_type };
-    localStorage.setItem(LAST_KEY, JSON.stringify(last));
+    remember();
     lastItems.value = r.items;
     const names = r.items.map((x) => x.report_name);
     const name = names.length > 1 ? `${names[0]} ～ ${names[names.length - 1]}` : names[0];
@@ -397,7 +531,7 @@ const filterFactories = computed(() => {
 /** 年：已有记录的年 + 当前年 */
 const yearOptions = computed(() => {
   const s = new Set(opts.value.years);
-  for (const x of opts.value.factories) s.add(x.year);
+  for (const x of opts.value.factories) s.add(x.year).add(x.cal_year);
   return [...s].sort((a, b) => b - a);
 });
 const tableRef = ref<TableInstance>();
@@ -435,7 +569,8 @@ async function loadOptions() {
   opts.value = await api.rnOptions();
 }
 async function reload() {
-  await Promise.all([loadOptions(), load(), loadOtherSeq()]);
+  await Promise.all([loadOptions(), load()]);
+  await loadPreview();
 }
 
 /** 删除（单行或勾选的多行）：打删除标记，列表、查询、导出不再显示；名称与流水号不回收 */
@@ -528,24 +663,36 @@ usePageRefresh(reload);
 .grow { flex: 1; }
 .small { font-size: 12px; }
 
-/* 新增行：需求表里蓝色为手动选取（工厂位置、模式类型），其余自动 */
+/* 生成：第一行组织、数量，第二行名称各段，第三行预览与按钮 */
 .entry { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 16px; border-color: var(--el-color-primary-light-7); }
 .fld { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--el-text-color-regular); white-space: nowrap; }
-.fld.pick :deep(.el-select__wrapper) { background: var(--el-color-primary-light-9); }
 .fixed-val { color: var(--el-text-color-primary); padding: 4px 10px; border-radius: 6px; background: var(--el-fill-color-light); font-weight: 600; }
 .w-org { width: 200px; }
-.w-opt { width: 84px; }
 .w-qty { width: 78px; }
-.w-wk, .w-yr { width: 82px; }
-.yw.manual :deep(.el-input__wrapper) { background: var(--el-color-warning-light-9); box-shadow: 0 0 0 1px var(--el-color-warning) inset; }
-.back-wk { margin-left: -6px; }
+.segs { position: relative; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 4px; border: 1px solid var(--el-border-color-light); border-radius: 8px; background: var(--el-color-primary-light-9); font-size: 13px; white-space: nowrap; }
+.seg.offed { background: var(--el-fill-color-light); border-style: dashed; }
+.seg.dragging { opacity: 0.45; border-color: var(--el-color-primary); }
+.seg.manual { background: var(--el-color-warning-light-9); border-color: var(--el-color-warning); }
+.seg-move { transition: transform 0.15s ease; }
+.grip { display: grid; grid-template-columns: 3px 3px; gap: 3px; padding: 7px 5px; cursor: grab; border-radius: 5px; }
+.grip:active { cursor: grabbing; }
+.grip:hover, .grip:focus-visible { background: var(--el-color-primary-light-7); outline: none; }
+.grip i { width: 3px; height: 3px; border-radius: 50%; background: var(--el-text-color-secondary); }
+.seg :deep(.el-checkbox) { height: auto; margin-right: 0; font-weight: 400; color: var(--el-text-color-regular); }
+.seg :deep(.el-checkbox__label) { padding-left: 6px; font-size: 13px; }
+.seg.offed :deep(.el-checkbox__label) { color: var(--el-text-color-placeholder); }
+.seg .auto { padding: 5px 8px; border-radius: 6px; background: #fff; color: var(--el-text-color-secondary); font-weight: 400; }
+.w-num { width: 78px; }
+.x-del { margin-left: 0; padding: 2px; }
+.x-add { border-style: dashed; margin-left: 0; }
 .preview {
-  flex: 1; display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 8px;
+  flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 8px;
   background: var(--el-color-primary-light-9); white-space: nowrap; overflow: hidden;
 }
 .preview b { font-size: 16px; color: var(--el-color-primary); }
 .preview.empty { background: var(--el-fill-color-light); color: var(--el-text-color-secondary); }
-.gen-group { flex: 1; display: flex; align-items: center; gap: 10px; }
+.gen-group { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; }
 .gen-btn { min-width: 120px; }
 
 /* 刚生成 */
@@ -572,7 +719,4 @@ usePageRefresh(reload);
 .opt-row { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border-bottom: 1px solid var(--app-line); }
 .opt-row .off { color: var(--el-text-color-placeholder); text-decoration: line-through; }
 .opt-add { display: flex; gap: 6px; margin-top: 10px; }
-@media (max-width: 1199px) {
-  .gen-group { flex-basis: 100%; order: 9; }
-}
 </style>

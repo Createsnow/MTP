@@ -262,10 +262,14 @@
   "REPORT_RN_NAME_DUP": "Tên báo cáo {name} đã tồn tại; hãy làm mới rồi thử lại",
   "REPORT_RN_NOT_FOUND": "Tên báo cáo đã chọn không tồn tại hoặc đã bị xóa; hãy làm mới",
   "REPORT_RN_OPTION_CODE": "Vị trí, loại tệp và chế độ phải có 1–{max} ký tự, không có xuống dòng hay tab",
-  "REPORT_RN_NAME_LONG": "Tên báo cáo {name} dài hơn {max} ký tự; hãy rút ngắn vị trí, loại tệp hoặc chế độ",
+  "REPORT_RN_NAME_LONG": "Tên báo cáo {name} dài hơn {max} ký tự; hãy rút ngắn nội dung hoặc bớt thành phần",
   "REPORT_RN_OPTION_EXISTS": "Tùy chọn “{value}” đã tồn tại (mục đã ngừng có thể bật lại)",
   "REPORT_RN_QTY": "Số lượng phải là số nguyên từ 1 đến {max}",
   "REPORT_RN_YEAR": "Năm phải từ {min} đến {max} (2 chữ số)",
   "REPORT_RN_WEEK": "Tuần phải từ 1 đến {max} (năm {year} có {max} tuần)",
+  "REPORT_RN_MONTH": "Tháng phải từ 1 đến 12",
+  "REPORT_RN_DAY": "Ngày phải từ 1 đến {max}",
+  "REPORT_RN_PARTS": "Ngoài số thứ tự, tên phải có ít nhất một thành phần",
+  "REPORT_RN_EXTRA": "Tối đa {count} mục tùy chỉnh, mỗi mục 1–{max} ký tự, không có xuống dòng hay tab",
   "REPORT_RN_DELETE_COUNT": "Hãy chọn bản ghi cần xóa (mỗi lần tối đa {max})"
 }

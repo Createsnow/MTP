@@ -5,18 +5,23 @@
 - 周、年取组织时区的当天（ISO 周）；创建人取登录账户（需求表的「填写人-厂区」列不要）；
 - 组织限登录账户的授权组织；工厂位置、模式类型须是启用的下拉选项（所有页面账户都可维护，只增不删）；
 - 批量生成（1～50 个，连续流水号）；幂等键：重复提交返回原来那一批；
+- 名称各段可开关、可换顺序，另可加月、日、自定义（parts，2026-12-23）；流水号按名称里有的位置、年、月、周、日计数，
+  与已有名称相同时整批顺延；
 - 删除（可批量）：页面、查询、导出不再显示，名称与流水号不回收；并发排号不撞号、不跳号；每步留操作痕迹。
 """
 
 from __future__ import annotations
 
+import json
 import threading
 from datetime import datetime
 
 import pytest
 from conftest import m, ok, q, raw_conn, uid, xlsx_rows
+from pymysql.err import IntegrityError
 
 from app.core.security import CurrentUser
+from app.db.migrate import migrations
 from app.modules.report.services import report_name as rn
 
 BASE = "/api/report/report-name"
@@ -61,8 +66,13 @@ def test_week_of_iso_and_name():
     # 2027-01-01 属 2026 年第 53 周；2027-01-04 是 2027 年第 1 周
     assert rn.week_of(480, datetime(2027, 1, 1)) == (2026, 53)
     assert rn.week_of(480, datetime(2027, 1, 4)) == (2027, 1)
-    assert rn.build_name("AD", "ENT", "SM", 51, 2026, 1) == "AD-ENT-SM-51-26-1"
-    assert rn.build_name("81", "ENT", "MM", 1, 2105, 149) == "81-ENT-MM-1-05-149"
+
+    def name(loc, mode, week, year, serial):
+        vals = {"location": loc, "file_type": "ENT", "mode_type": mode, "week": week, "year": year}
+        return rn.build_name([rn.Part(k, vals.get(k)) for k in rn.DEFAULT_PARTS], serial)
+
+    assert name("AD", "SM", 51, 2026, 1) == "AD-ENT-SM-51-26-1"
+    assert name("81", "MM", 1, 2105, 149) == "81-ENT-MM-1-05-149"
 
 
 def test_rn_serial_per_location_and_week_like_requirement(w, api, sql, monkeypatch):
@@ -168,9 +178,9 @@ def test_rn_batch_delete_hidden_not_reused_and_export(w, api, sql):
     assert res.status == 200
     rows = xlsx_rows(res.raw)
     # 与页面列表同一顺序（2026-12-21 确认）
-    head = ["序号", "工厂位置", "产品文件类型", "模式类型", "周", "年", "周流水号", "电子档测试报告名称", "创建人"]
-    assert rows[0] == [*head, "创建时间"]
-    assert [r[7] for r in rows[1:]] == [items[3]["report_name"], nxt["report_name"]]
+    head = ["序号", "工厂位置", "产品文件类型", "模式类型", "自定义", "年", "月", "周", "日", "流水号"]
+    assert rows[0] == [*head, "电子档测试报告名称", "创建人", "创建时间"]
+    assert [r[10] for r in rows[1:]] == [items[3]["report_name"], nxt["report_name"]]
 
 
 def test_rn_rejects_other_org_and_bad_options(w, api):
@@ -306,7 +316,7 @@ def test_rn_options_typed_or_picked(w, api, sql):
 
 def test_rn_options_any_characters(w, api, sql):
     """可填任意字符（2026-12-21）：中文、小写、「-」、空格都原样写进名称；区分大小写（ad 与 AD 各自排号）；
-    名称超过 64 个字符的不生成、不占号；「-」拼出的名称撞了已有的，不重复生成。"""
+    名称超过 64 个字符的不生成、不占号；「-」拼出的名称撞了已有的，流水号顺延。"""
     org = w.org(uid("O")[:10])
     op = w.user(_emp(), "operator", org)
 
@@ -335,7 +345,260 @@ def test_rn_options_any_characters(w, api, sql):
     sql.exec("UPDATE rpt_rn_seq SET last_no = 99999999 WHERE location = %s", long16)
     assert add(long16, long16, long16).code == "REPORT_RN_NAME_LONG"
     assert sql.count("SELECT last_no FROM rpt_rn_seq WHERE location = %s", long16) == 99999999
-    # 「-」拼出同一个名称：A-B + C 与 A + B-C 都是 A-B-C-…-1，后一个提示已存在，不重复生成
+    # 「-」拼出同一个名称：A-B + C 与 A + B-C 都是 A-B-C-…-1，后一个顺延到 2（2026-12-23 起，原来报名称已存在）
     assert _one(add("A-B", "C", "SM"))["serial_no"] == 1
-    assert add("A", "B-C", "SM").code == "REPORT_RN_NAME_DUP"
-    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report WHERE report_name LIKE 'A-B-C-%%'") == 1
+    assert _one(add("A", "B-C", "SM"))["serial_no"] == 2
+    assert _one(add("A", "B-C", "SM"))["serial_no"] == 3
+    assert sql.count("SELECT COUNT(DISTINCT report_name) FROM rpt_rn_report WHERE report_name LIKE 'A-B-C-%%'") == 3
+
+
+# ------------------------------------------------ 名称各段可开关、换顺序，加月、日、自定义（2026-12-23）
+
+
+def _p(*items) -> list[dict]:
+    """_p("location=AD", "extra=RoHS", "month", "serial") → parts。"""
+    out = []
+    for x in items:
+        k, _, v = x.partition("=")
+        out.append({"k": k, "v": v} if v else {"k": k})
+    return out
+
+
+def _add_parts(api, tok, org, parts, qty=1, key=None):
+    return api.post(BASE, m(factory_code=org, parts=parts, qty=qty, idem_key=key or uid("k")), tok)
+
+
+def _preview(api, tok, org, parts, qty=1):
+    return api.get(f"{BASE}/preview" + q(factory_code=org, qty=qty, parts=json.dumps(parts)), tok)
+
+
+@pytest.fixture
+def day(monkeypatch):
+    """设定「现在」（UTC）；组织时区为东八区。"""
+    return lambda *d: monkeypatch.setattr(rn.util, "now", lambda: datetime(*d, 2))
+
+
+def test_rn_parts_switch_order_extra_month_day(w, api, sql, day):
+    """各段可不写、可换顺序；月、日、多段自定义；流水号位置也可换。没有的段存空；默认格式与原来一样、接同一个计数。"""
+    day(2026, 12, 23)  # 第 52 周
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    base = _p("location=AD", "file_type=ENT", "mode_type=SM", "week", "year", "serial")
+    assert _one(_add(api, op, org, "AD"))["report_name"] == "AD-ENT-SM-52-26-1"
+    assert _one(_add_parts(api, op, org, base))["report_name"] == "AD-ENT-SM-52-26-2"
+    assert _one(_add(api, op, org, "AD"))["report_name"] == "AD-ENT-SM-52-26-3"
+
+    def name(*items, qty=1):
+        return [x["report_name"] for x in ok(_add_parts(api, op, org, _p(*items), qty))["items"]]
+
+    # 去掉文件类型：还是按「AD + 26 年 + 52 周」接着排
+    assert name("location=AD", "mode_type=SM", "week", "year", "serial") == ["AD-SM-52-26-4"]
+    # 去掉周：按年计数，从 1 起；两段自定义
+    parts = ("location=AD", "mode_type=SM", "extra=RoHS", "extra=V2", "year", "serial")
+    assert name(*parts, qty=2) == ["AD-SM-RoHS-V2-26-1", "AD-SM-RoHS-V2-26-2"]
+    # 月、日，自定义放最前，流水号放中间
+    got = _one(_add_parts(api, op, org, _p("extra=甲 a", "location=AD", "serial", "year", "month", "day")))
+    assert got["report_name"] == "甲 a-AD-1-26-12-23"
+    assert (got["extra"], got["month"], got["day"], got["week"], got["year_full"]) == ("甲 a", 12, 23, 0, 2026)
+    assert (got["file_type"], got["mode_type"]) == ("", "")
+    # 只有自定义
+    assert name("extra=X", "serial") == ["X-1"]
+
+    page = ok(api.get(BASE + q(keyword="RoHS"), op))
+    assert page["total"] == 2 and {x["extra"] for x in page["items"]} == {"RoHS-V2"}
+    # 没有年的记录不出现在年份筛选里
+    assert ok(api.get(f"{BASE}/options", op))["years"] == [2026]
+    # 导出：没有的段留空
+    rows = xlsx_rows(api.call("GET", BASE + "/export", None, op).raw)
+    by = {r[10]: [str(c or "") for c in r[1:10]] for r in rows[1:]}
+    assert by["X-1"] == ["", "", "", "X", "", "", "", "", "1"]
+    assert by["甲 a-AD-1-26-12-23"] == ["AD", "", "", "甲 a", "26", "12", "", "23", "1"]
+    assert by["AD-ENT-SM-52-26-1"] == ["AD", "ENT", "SM", "", "26", "", "52", "", "1"]
+    # 没刷新的旧页面：预览用的流水号不受别的格式影响
+    assert ok(api.get(f"{BASE}/seq" + q(location="AD", year=26, week=52), op))["last_no"] == 4
+
+
+def test_rn_parts_counter_restarts_by_date(w, api, sql, day):
+    """流水号按名称里有的时间段计数：有日每天从 1 起、有月每月从 1 起、只有年每年从 1 起、都没有则一直累计。"""
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+
+    def add(*dates):
+        return _one(_add_parts(api, op, org, _p("location=AD", *dates, "serial")))["report_name"]
+
+    day(2026, 12, 30)
+    assert [add("year", "month", "day"), add("year", "month", "day")] == ["AD-26-12-30-1", "AD-26-12-30-2"]
+    assert [add("year", "month"), add("year"), add()] == ["AD-26-12-1", "AD-26-1", "AD-1"]
+    assert add("week", "year") == "AD-53-26-1"
+    day(2026, 12, 31)
+    assert [add("year", "month", "day"), add("year", "month"), add("year")] == [
+        "AD-26-12-31-1",
+        "AD-26-12-2",
+        "AD-26-2",
+    ]
+    day(2027, 1, 1)
+    # 只用周时年取 ISO 周所属的年（2026 年第 53 周）；有月日或没有周时取日历年
+    assert add("week", "year") == "AD-53-26-2"
+    assert [add("year", "month", "day"), add("year", "month"), add("year"), add()] == [
+        "AD-27-1-1-1",
+        "AD-27-1-1",
+        "AD-27-1",
+        "AD-2",
+    ]
+
+
+def test_rn_parts_skip_taken_names(w, api, sql, day):
+    """不同格式拼出同一个名称时整批顺延、保持连续；预览与实际一致；计数器接在顺延后的号上。"""
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    day(2026, 6, 24)  # 第 26 周、26 年
+    wk, yr = _p("location=AD", "week", "serial"), _p("location=AD", "year", "serial")
+    assert [x["report_name"] for x in ok(_add_parts(api, op, org, wk, 3))["items"]] == ["AD-26-1", "AD-26-2", "AD-26-3"]
+    # 预览不占号
+    for _ in range(2):
+        assert ok(_preview(api, op, org, yr, 2))["first"] == "AD-26-4"
+    assert [x["report_name"] for x in ok(_add_parts(api, op, org, yr, 2))["items"]] == ["AD-26-4", "AD-26-5"]
+    assert _one(_add_parts(api, op, org, wk))["report_name"] == "AD-26-6"
+    assert _one(_add_parts(api, op, org, yr))["report_name"] == "AD-26-7"
+    # 已删除的名称也不再用
+    ids = [x["id"] for x in ok(api.get(BASE, op))["items"]]
+    ok(api.post(f"{BASE}/batch-delete", m(ids=ids), op))
+    assert _one(_add_parts(api, op, org, wk))["report_name"] == "AD-26-8"
+    # 连着很多个被占用（超过一次查的 100 个）：中间只空 2 个放不下 3 个，继续往后
+    ok(_add_parts(api, op, org, _p("location=B", "week", "serial"), 50))
+    ok(_add_parts(api, op, org, _p("location=B", "week", "serial"), 50))
+    ok(_add_parts(api, op, org, _p("location=B", "week", "serial"), 50))
+    sql.exec("UPDATE rpt_rn_report SET report_name = CONCAT('gone', id) WHERE report_name IN ('B-26-60', 'B-26-61')")
+    assert ok(_preview(api, op, org, _p("location=B", "year", "serial"), 3))["last"] == "B-26-153"
+    assert ok(_preview(api, op, org, _p("location=B", "year", "serial"), 2))["first"] == "B-26-60"
+    skipped = "SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_RN_CREATE' AND detail LIKE '%%跳过已有名称%%'"
+    assert sql.count(skipped) == 4
+
+
+def test_rn_parts_manual_dates(w, api, sql, day):
+    """年月周日可各自手动改并校验；改了的留痕迹。"""
+    day(2026, 12, 23)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+
+    def add(*items):
+        return _add_parts(api, op, org, _p("location=AD", *items, "serial"))
+
+    assert _one(add("year", "month=2", "day=28"))["report_name"] == "AD-26-2-28-1"
+    assert add("year", "month=2", "day=29").code == "REPORT_RN_DAY"
+    assert _one(add("month=2", "day=29"))["report_name"] == "AD-2-29-1"  # 没有年：2 月按 29 天
+    assert _one(add("year=28", "month=2", "day=29"))["report_name"] == "AD-28-2-29-1"
+    assert _one(add("day=31"))["report_name"] == "AD-31-1"
+    assert add("day=32").code == "REPORT_RN_DAY" and add("month=13").code == "REPORT_RN_MONTH"
+    assert add("month=0").code == "REPORT_RN_MONTH" and add("month=x").code == "REPORT_RN_MONTH"
+    assert add("year=1999").code == "REPORT_RN_YEAR"
+    assert add("year=27", "week=53").code == "REPORT_RN_WEEK"
+    assert _one(add("week=53"))["report_name"] == "AD-53-1" and add("week=54").code == "REPORT_RN_WEEK"
+    d = sql.one("SELECT detail FROM sn_audit WHERE action = 'REPORT_RN_CREATE' AND result = 'OK' ORDER BY id LIMIT 1")
+    assert "手动指定年月日，当天为12 月 / 23 日 / 2026 年" in d["detail"]
+
+
+def test_rn_parts_rejected(w, api, sql, day):
+    """不合格的组成不生成、不占号、不加下拉；预览的校验与生成相同，且不把新值加进下拉。"""
+    day(2026, 12, 23)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    bad = [
+        (_p("serial"), "REPORT_RN_PARTS"),
+        (_p("location=AD"), "VALIDATION"),
+        ([], "VALIDATION"),
+        (_p("location=AD", "location=81", "serial"), "VALIDATION"),
+        (_p("location=AD", "serial", "serial"), "VALIDATION"),
+        (_p("other=1", "serial"), "VALIDATION"),
+        (_p("location=AD", "extra", "serial"), "REPORT_RN_EXTRA"),
+        (_p("extra=" + "长" * 33, "serial"), "REPORT_RN_EXTRA"),
+        ([{"k": "extra", "v": "a\nb"}, {"k": "serial"}], "REPORT_RN_EXTRA"),
+        (_p(*["extra=a"] * 6, "serial"), "REPORT_RN_EXTRA"),
+        (_p("location", "serial"), "REPORT_RN_OPTION_CODE"),
+        (_p("location=NEW", "month=13", "serial"), "REPORT_RN_MONTH"),
+        (_p("extra=" + "a" * 32, "extra=" + "b" * 32, "serial"), "REPORT_RN_NAME_LONG"),
+    ]
+    for parts, code in bad:
+        assert _add_parts(api, op, org, parts).code == code, parts
+        assert _preview(api, op, org, parts).code == code, parts
+    assert api.get(f"{BASE}/preview" + q(factory_code=org, parts="{"), op).code == "VALIDATION"
+    assert api.get(f"{BASE}/preview" + q(factory_code=org), op).code == "VALIDATION"
+    assert _preview(api, op, "没有的组织", _p("location=AD", "serial")).code == "REPORT_RN_FACTORY"
+    assert ok(_preview(api, op, org, _p("location=NEW", "serial")))["first"] == "NEW-1"
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_option WHERE code = 'NEW'") == 0
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report") == 0 and sql.count("SELECT COUNT(*) FROM rpt_rn_seq") == 0
+    # 5 段自定义可以；停用的选项预览与生成都不行；幂等照旧
+    assert _one(_add_parts(api, op, org, _p(*["extra=a"] * 5, "serial")))["extra"] == "a-a-a-a-a"
+    ok(api.post(f"{BASE}/options/state", m(kind="location", code="82", enabled=False), op))
+    off = _p("location=82", "serial")
+    assert _preview(api, op, org, off).code == _add_parts(api, op, org, off).code == "REPORT_RN_OPTION"
+    key = uid("k")
+    one = ok(_add_parts(api, op, org, _p("location=AD", "day", "serial"), 2, key))
+    two = ok(_add_parts(api, op, org, _p("location=AD", "day", "serial"), 2, key))
+    assert two["duplicate"] and [x["id"] for x in two["items"]] == [x["id"] for x in one["items"]]
+
+
+def test_rn_parts_concurrent_formats_same_names(app_client, w, api, sql, day):
+    """两种格式（26 周、26 年）同时生成会拼出相同的名称：各自顺延，不报错、不重名，每批内连续。"""
+    day(2026, 6, 24)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    api.get(f"{BASE}/options", op)
+    got, bad = [], []
+
+    def run(kind):
+        for _ in range(4):
+            res = _add_parts(api, op, org, _p("location=AD", kind, "serial"), 3)
+            (got if res.status == 200 else bad).append(res)
+
+    ts = [threading.Thread(target=run, args=(k,)) for k in ("week", "year") * 2]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert not bad, [x.body for x in bad]
+    names = [x["report_name"] for r in got for x in r["items"]]
+    assert len(names) == len(set(names)) == 48
+    for r in got:
+        s = [x["serial_no"] for x in r["items"]]
+        assert s == [s[0], s[0] + 1, s[0] + 2]
+
+
+def test_rn_upgrade_keeps_old_data():
+    """V2、V3 在有数据的 V1 库上执行：旧记录、旧计数原样，月日为 0；旧版代码的写法照常可用。"""
+    name = "sndb_test_rn_up"
+    with raw_conn(None) as conn, conn.cursor() as c:
+        c.execute(f"DROP DATABASE IF EXISTS {name}")
+        c.execute(f"CREATE DATABASE {name} CHARACTER SET utf8mb4")
+        c.execute(f"USE {name}")
+        try:
+            v1, *rest = migrations()
+            for s in v1.statements():
+                if "rpt_rn_" in s:
+                    c.execute(s)
+            old = (
+                "INSERT INTO rpt_rn_report(report_name, factory_code, factory_name, location, file_type, mode_type, "
+                "year_no, week_no, serial_no, status, idem_key, created_by, created_name, created_at) "
+                "VALUES (%s,'O','','AD','ENT','SM',2026,52,%s,1,%s,'u','',NOW())"
+            )
+            seq = (
+                "INSERT INTO rpt_rn_seq(location, year_no, week_no, last_no, updated_at) VALUES ('AD',2026,52,1,NOW()) "
+                "ON DUPLICATE KEY UPDATE last_no = last_no + 1, updated_at = NOW()"
+            )
+            c.execute(seq)
+            c.execute(old, ("AD-ENT-SM-52-26-1", 1, "k1"))
+            for mig in rest:
+                for s in mig.statements():
+                    c.execute(s)
+            c.execute(seq)
+            c.execute(old, ("AD-ENT-SM-52-26-2", 2, "k2"))
+            with pytest.raises(IntegrityError):
+                c.execute(old, ("other", 2, "k3"))
+            c.execute("SELECT * FROM rpt_rn_seq")
+            (row,) = c.fetchall()
+            assert (row["last_no"], row["month_no"], row["day_no"]) == (2, 0, 0)
+            c.execute("SELECT * FROM rpt_rn_report ORDER BY id")
+            for r in c.fetchall():
+                assert (r["month_no"], r["day_no"], r["parts"], rn._extra(r)) == (0, 0, None, "")
+        finally:
+            c.execute(f"DROP DATABASE IF EXISTS {name}")

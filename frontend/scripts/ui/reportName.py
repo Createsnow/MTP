@@ -1,17 +1,18 @@
 # 登记管理 · 报告命名排号（2026-12-18，按需求表「数据报告命名排号」）：给电子档测试报告排名称
-# 「工厂位置-产品文件类型-模式类型-周-年-周流水号」（views/report/ReportName.vue）
+# 默认「工厂位置-产品文件类型-模式类型-周-年-流水号」，各段可开关、换顺序，可加月、日、自定义（2026-12-23）
+# （views/report/ReportName.vue）
 M = {
 "rn.title": ("报告命名排号", "Report naming", "Đặt tên báo cáo"),
 "rn.desc": (
-    "给电子档测试报告排名称：工厂位置-产品文件类型-模式类型-周-年-周流水号（如 AD-ENT-SM-51-26-1）。工厂位置、产品文件类型（默认 ENT）、模式类型可从下拉选，也可直接输入；"
-    "周、年取组织所在时区的当天（ISO 周）；周流水号按「工厂位置 + 周」由系统自增，每周从 1 开始；一次可生成多个（连续流水号）；名称不可重复，删除后也不回收。创建人、创建时间自动记为登录账户与当前时间，每步留操作痕迹。",
-    "Names electronic test reports as location-file type-mode-week-year-weekly serial (e.g. AD-ENT-SM-51-26-1). Pick the location, file type (default ENT) and mode from the lists or type them in; "
-    "week and year come from today in the organization’s time zone (ISO week); the weekly serial is assigned by the system per location and week, restarting at 1 every week; several can be generated at once (consecutive serials); names never repeat, even after deletion. Creator and time are taken from the logged-in account; every step is logged.",
-    "Đặt tên báo cáo thử nghiệm điện tử: vị trí nhà máy-loại tệp-chế độ-tuần-năm-số thứ tự tuần (ví dụ AD-ENT-SM-51-26-1). Chọn vị trí, loại tệp (mặc định ENT) và chế độ trong danh sách hoặc nhập trực tiếp; "
-    "tuần, năm lấy theo ngày hiện tại ở múi giờ của tổ chức (tuần ISO); số thứ tự do hệ thống tăng theo vị trí và tuần, mỗi tuần bắt đầu lại từ 1; có thể tạo nhiều tên một lần (số thứ tự liên tiếp); tên không bao giờ trùng, kể cả sau khi xóa. Người tạo, thời gian lấy theo tài khoản đăng nhập; mỗi bước đều được ghi vết.",
+    "给电子档测试报告排名称，默认为 工厂位置-产品文件类型-模式类型-周-年-流水号（如 AD-ENT-SM-51-26-1）。各段勾选才写进名称，可拖动换位置，另可加月、日和最多 5 段自定义；勾选与顺序记在本机。"
+    "工厂位置、产品文件类型、模式类型可从下拉选，也可直接输入；年、月、周、日默认取组织所在时区的当天；流水号由系统自增，名称里的工厂位置、年、月、周、日有一个变了就另从 1 起，与已有名称相同时自动顺延。一次可生成多个（连续流水号）；名称不可重复，删除后也不回收。每步留操作痕迹。",
+    "Names electronic test reports, by default as location-file type-mode-week-year-serial (e.g. AD-ENT-SM-51-26-1). Only ticked parts go into the name; drag parts to reorder them, and add month, day or up to 5 custom parts. Your choice is remembered in this browser. "
+    "Pick the location, file type and mode from the lists or type them in; year, month, week and day default to today in the organization’s time zone. The system assigns the serial: it restarts at 1 whenever the location, year, month, week or day in the name changes, and skips names already taken. Several can be generated at once (consecutive serials); names never repeat, even after deletion. Every step is logged.",
+    "Đặt tên báo cáo thử nghiệm điện tử, mặc định là vị trí nhà máy-loại tệp-chế độ-tuần-năm-số thứ tự (ví dụ AD-ENT-SM-51-26-1). Chỉ thành phần được đánh dấu mới ghi vào tên; kéo để đổi thứ tự, có thể thêm tháng, ngày và tối đa 5 mục tùy chỉnh; lựa chọn được lưu trên trình duyệt này. "
+    "Chọn vị trí, loại tệp và chế độ trong danh sách hoặc nhập trực tiếp; năm, tháng, tuần, ngày mặc định theo ngày hiện tại ở múi giờ của tổ chức. Số thứ tự do hệ thống cấp: bắt đầu lại từ 1 khi vị trí, năm, tháng, tuần hoặc ngày trong tên thay đổi, và bỏ qua tên đã có. Có thể tạo nhiều tên một lần (số liên tiếp); tên không bao giờ trùng, kể cả sau khi xóa. Mỗi bước đều được ghi vết.",
 ),
 "rn.seq": ("序号", "No.", "STT"),
-"rn.serial": ("周流水号", "Weekly serial", "Số thứ tự tuần"),
+"rn.serial": ("流水号", "Serial", "Số thứ tự"),
 "rn.name": ("电子档测试报告名称", "Electronic test report name", "Tên báo cáo thử nghiệm điện tử"),
 "rn.creator": ("创建人", "Created by", "Người tạo"),
 "rn.createdAt": ("创建时间", "Created at", "Thời gian tạo"),
@@ -21,6 +22,21 @@ M = {
 "rn.mode": ("模式类型", "Mode", "Chế độ"),
 "rn.week": ("周", "Week", "Tuần"),
 "rn.year": ("年", "Year", "Năm"),
+"rn.month": ("月", "Month", "Tháng"),
+"rn.day": ("日", "Day", "Ngày"),
+"rn.extra": ("自定义", "Custom", "Tùy chỉnh"),
+"rn.extraN": ("自定义{n}", "Custom {n}", "Tùy chỉnh {n}"),
+"rn.extraPh": ("任意文字", "Any text", "Nội dung bất kỳ"),
+"rn.extraRemove": ("移除这一段", "Remove this part", "Bỏ mục này"),
+"rn.auto": ("自动", "Auto", "Tự động"),
+"rn.segTip": ("勾选才写进名称。", "Only ticked parts go into the name. ", "Chỉ mục được đánh dấu mới ghi vào tên. "),
+"rn.move": ("移动{x}", "Move {x}", "Di chuyển {x}"),
+"rn.moveTip": ("拖动换位置，也可按键盘 ← →", "Drag to reorder, or press ← →", "Kéo để đổi vị trí, hoặc nhấn ← →"),
+"rn.resetOrder": ("恢复默认顺序", "Default order", "Thứ tự mặc định"),
+"rn.today": ("回到今天", "Back to today", "Về hôm nay"),
+"rn.needPick": ("请选择{x}", "Pick: {x}", "Hãy chọn: {x}"),
+"rn.needExtra": ("请填写{x}，或去掉勾选", "Fill in “{x}” or untick it", "Hãy nhập “{x}” hoặc bỏ đánh dấu"),
+"rn.needPart": ("除流水号外，至少勾选一段", "Tick at least one part besides the serial", "Hãy đánh dấu ít nhất một mục ngoài số thứ tự"),
 "rn.add": ("生成名称", "Generate name", "Tạo tên"),
 "rn.addMany": ("生成 {n} 个", "Generate {n}", "Tạo {n} tên"),
 "rn.next": ("将生成", "Next name", "Tên sẽ tạo"),
@@ -28,7 +44,6 @@ M = {
 "rn.qtyTip": ("一次生成几个名称（1～{max}），流水号连续", "How many names to generate at once (1–{max}), with consecutive serials", "Số tên tạo một lần (1–{max}), số thứ tự liên tiếp"),
 "rn.count": ("共 {n} 个", "{n} names", "{n} tên"),
 "rn.nextTip": ("预览：实际流水号以点「生成名称」时为准（别人同时生成时会顺延）", "Preview only: the actual serial is assigned when you click Generate (it moves on if someone else generates first)", "Chỉ xem trước: số thứ tự thực tế được cấp khi bấm Tạo tên (nếu người khác tạo trước thì lùi sang số sau)"),
-"rn.pickAll": ("请选择组织、工厂位置和模式类型", "Pick the organization, location and mode", "Hãy chọn tổ chức, vị trí và chế độ"),
 "rn.noFactory": ("您的账户没有可登记的组织，请联系管理员授权", "Your account has no organization to register under; ask an administrator", "Tài khoản của bạn chưa có tổ chức để đăng ký; hãy liên hệ quản trị viên"),
 "rn.generated": ("已生成 {name}，已复制到剪贴板", "Generated {name} and copied it to the clipboard", "Đã tạo {name} và sao chép vào bộ nhớ tạm"),
 "rn.generatedNoCopy": ("已生成 {name}", "Generated {name}", "Đã tạo {name}"),
@@ -62,7 +77,7 @@ M = {
 ),
 "rn.deleted": ("已删除 {n} 条", "Deleted {n}", "Đã xóa {n}"),
 "rn.deletedSkipped": ("已删除 {n} 条；另有 {skipped} 条已被别人删除", "Deleted {n}; {skipped} had already been deleted by someone else", "Đã xóa {n}; {skipped} mục đã bị người khác xóa trước"),
-"rn.empty": ("还没有报告名称：在上方选好工厂位置、模式类型，点「生成名称」", "No report names yet: pick a location and mode above and click Generate name", "Chưa có tên báo cáo: chọn vị trí và chế độ ở trên rồi bấm Tạo tên"),
+"rn.empty": ("还没有报告名称：在上方选好名称各段，点「生成名称」", "No report names yet: set the name parts above and click Generate name", "Chưa có tên báo cáo: chọn các thành phần ở trên rồi bấm Tạo tên"),
 "rn.emptyFilter": ("没有符合条件的报告名称", "No report names match the filters", "Không có tên báo cáo phù hợp"),
 "rn.options": ("选项设置", "Options", "Tùy chọn"),
 "rn.optionsTitle": ("报告命名排号 · 下拉选项", "Report naming · list options", "Đặt tên báo cáo · tùy chọn danh sách"),
@@ -82,10 +97,9 @@ M = {
     "Pick from the list or type any value (up to 16 characters, case-sensitive); a new value is added to the list when you generate",
     "Chọn trong danh sách hoặc nhập bất kỳ ký tự nào (tối đa 16 ký tự, phân biệt hoa thường); giá trị mới được thêm vào danh sách khi tạo tên",
 ),
-"rn.ywTip": (
-    "默认本周（组织所在时区，ISO 周）；可改成别的年、周（如补录上周），流水号按所选周接着排",
-    "Defaults to this week (organization time zone, ISO week); change it to another year or week (e.g. to backfill last week) and serials continue in that week",
-    "Mặc định là tuần này (múi giờ của tổ chức, tuần ISO); có thể đổi sang năm, tuần khác (ví dụ nhập bù tuần trước), số thứ tự tiếp tục theo tuần đã chọn",
+"rn.dateTip": (
+    "默认当天（组织所在时区，周为 ISO 周）；可改成别的日期（如补录上周），流水号按所选日期接着排",
+    "Defaults to today (organization time zone, ISO week); change it to another date (e.g. to backfill last week) and serials continue for that date",
+    "Mặc định là hôm nay (múi giờ của tổ chức, tuần ISO); có thể đổi sang ngày khác (ví dụ nhập bù tuần trước), số thứ tự tiếp tục theo ngày đã chọn",
 ),
-"rn.thisWeek": ("回到本周", "This week", "Về tuần này"),
 }

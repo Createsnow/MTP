@@ -566,6 +566,10 @@ export interface RnFactory {
   /** 组织时区的当天所在 ISO 周的年（4 位）、周 */
   year: number;
   week: number;
+  /** 组织时区当天的日历年（4 位）、月、日 */
+  cal_year: number;
+  month: number;
+  day: number;
 }
 export interface RnOptions {
   factories: RnFactory[];
@@ -575,9 +579,12 @@ export interface RnOptions {
   file_types: RnOption[];
   /** 默认的产品文件类型（ENT） */
   file_type: string;
-  /** 当前周各位置已排到的流水号（只供预览，不占号） */
-  seq: { location: string; year: number; week: number; last_no: number }[];
   years: number[];
+}
+/** 名称的一段：k 为 location / file_type / mode_type / year / month / week / day / extra（自定义）/ serial（流水号） */
+export interface RnPart {
+  k: string;
+  v?: string | number;
 }
 export interface RnItem {
   id: number;
@@ -588,7 +595,12 @@ export interface RnItem {
   location: string;
   file_type: string;
   mode_type: string;
+  /** 自定义内容（多段用「-」连接） */
+  extra: string;
+  /** 名称里没有的段：年月周日为 0，文字为空串 */
+  month: number;
   week: number;
+  day: number;
   /** 2 位年 */
   year: number;
   year_full: number;

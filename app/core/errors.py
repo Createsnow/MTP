@@ -378,11 +378,15 @@ class ErrorCode(Enum):
     REPORT_RN_NAME_DUP = (409, "报告名称 {name} 已存在，请刷新后重试")
     REPORT_RN_NOT_FOUND = (404, "所选的报告名称不存在或已被删除，请刷新")
     REPORT_RN_OPTION_CODE = (400, "工厂位置、产品文件类型、模式类型须为 1～{max} 个字符，不能有换行、制表符")
-    REPORT_RN_NAME_LONG = (400, "报告名称 {name} 超过 {max} 个字符，请把工厂位置、产品文件类型或模式类型改短")
+    REPORT_RN_NAME_LONG = (400, "报告名称 {name} 超过 {max} 个字符，请把其中的内容改短或少写几段")
     REPORT_RN_OPTION_EXISTS = (409, "选项「{value}」已存在（停用的可重新启用）")
     REPORT_RN_QTY = (400, "生成数量须为 1～{max} 的整数")
     REPORT_RN_YEAR = (400, "年须为 {min}～{max}（2 位）")
     REPORT_RN_WEEK = (400, "周须为 1～{max}（{year} 年共 {max} 周）")
+    REPORT_RN_MONTH = (400, "月须为 1～12")
+    REPORT_RN_DAY = (400, "日须为 1～{max}")
+    REPORT_RN_PARTS = (400, "除流水号外，名称里至少要有一段")
+    REPORT_RN_EXTRA = (400, "自定义最多 {count} 段，每段须为 1～{max} 个字符，不能有换行、制表符")
     REPORT_RN_DELETE_COUNT = (400, "请勾选要删除的记录（一次最多 {max} 条）")
 
     @property

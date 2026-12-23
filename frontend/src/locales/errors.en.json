@@ -262,10 +262,14 @@
   "REPORT_RN_NAME_DUP": "Report name {name} already exists; refresh and try again",
   "REPORT_RN_NOT_FOUND": "The selected report names do not exist or have been deleted; please refresh",
   "REPORT_RN_OPTION_CODE": "Locations, file types and modes must be 1–{max} characters, without line breaks or tabs",
-  "REPORT_RN_NAME_LONG": "Report name {name} is longer than {max} characters; shorten the location, file type or mode",
+  "REPORT_RN_NAME_LONG": "Report name {name} is longer than {max} characters; shorten its content or use fewer parts",
   "REPORT_RN_OPTION_EXISTS": "Option “{value}” already exists (a disabled one can be enabled again)",
   "REPORT_RN_QTY": "Quantity must be a whole number from 1 to {max}",
   "REPORT_RN_YEAR": "Year must be {min}–{max} (2 digits)",
   "REPORT_RN_WEEK": "Week must be 1–{max} ({year} has {max} weeks)",
+  "REPORT_RN_MONTH": "Month must be 1–12",
+  "REPORT_RN_DAY": "Day must be 1–{max}",
+  "REPORT_RN_PARTS": "Besides the serial, the name needs at least one part",
+  "REPORT_RN_EXTRA": "At most {count} custom parts, each 1–{max} characters, without line breaks or tabs",
   "REPORT_RN_DELETE_COUNT": "Select the records to delete (at most {max} at a time)"
 }

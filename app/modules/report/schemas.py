@@ -123,6 +123,14 @@ class PltBatchIn(In):
 # ---------------------------------------------------------------- 报告命名排号（2026-12-18）
 
 
+class RnPartIn(In):
+    """报告名称的一段：k = location / file_type / mode_type / year / month / week / day / extra（自定义，可多段）
+    / serial（流水号）；v 为内容，年月周日不传取组织时区的当天，流水号不用传。"""
+
+    k: str
+    v: str | int | None = None
+
+
 class RnCreateIn(In):
     """生成报告名称：组织（授权组织之一）、工厂位置、产品文件类型、模式类型（下拉选或直接输入，新值自动加进下拉）、
     数量（1～50，不传为 1）、幂等键（页面每次提交生成，≤ 56 位）。周 / 年默认取组织时区的当天（可手动指定）、
@@ -137,6 +145,8 @@ class RnCreateIn(In):
     #: 手动指定年（2 位或 4 位）、周；都不传取组织时区的当周
     year: int | None = None
     week: int | None = None
+    #: 名称各段（按顺序，2026-12-23）：传了就按它组成名称，上面的位置、文件类型、模式、年、周不再看；不传为固定格式
+    parts: list[RnPartIn] | None = None
     idem_key: str | None = None
 
 

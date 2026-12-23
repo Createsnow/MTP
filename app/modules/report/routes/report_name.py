@@ -1,4 +1,5 @@
-"""登记管理 · 报告命名排号（2026-12-18）：给电子档测试报告排名称（位置-文件类型-模式-周-年-周流水号）。
+"""登记管理 · 报告命名排号（2026-12-18）：给电子档测试报告排名称（位置-文件类型-模式-周-年-周流水号；
+各段可开关、换顺序，可加月、日、自定义）。
 所有页面账户都可查看、生成（可批量；组织限授权组织）、删除（可批量）、维护下拉选项。每步留操作痕迹。
 只在 /api/report/report-name 下，与号池、MES 接口无关。"""
 
@@ -48,6 +49,14 @@ def rn_seq(cu: UserDep, location: str | None = None, year: OptInt = None, week: 
     return report_name.seq(location, year, week)
 
 
+@router.get(
+    "/preview",
+    summary="按名称各段预览将生成的第一个、最后一个名称（不占号）：parts 为 JSON 数组 [{k, v}]，含义同生成",
+)
+def rn_preview(cu: UserDep, factory_code: str | None = None, qty: OptInt = None, parts: str | None = None) -> dict:
+    return report_name.preview(cu, factory_code, qty, parts)
+
+
 @router.post("/options", summary="新增下拉选项（kind = location 工厂位置 / mode 模式类型；所有页面账户）")
 def rn_option_add(body: RnOptionIn, cu: UserDep) -> dict:
     return report_name.add_option(cu, body.kind, body.code)
@@ -71,7 +80,8 @@ def rn_export(cu: UserDep, f: FilterDep):
 @router.post(
     "",
     summary="生成报告名称（qty 个，1～50，连续流水号）：周、年默认取组织时区的当天，可传 year、week 手动指定，"
-    "周流水号按「工厂位置 + 年 + 周」在行锁内自增；带幂等键，重复提交返回原来那一批",
+    "周流水号按「工厂位置 + 年 + 周」在行锁内自增；传 parts 时按各段的内容与顺序组成名称，"
+    "流水号按其中的位置、年、月、周、日计数；带幂等键，重复提交返回原来那一批",
 )
 def rn_create(body: RnCreateIn, cu: UserDep) -> dict:
     return report_name.create(cu, body.model_dump())

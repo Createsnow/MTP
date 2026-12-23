@@ -13,6 +13,7 @@ import type {
   RnItem,
   RnOptions,
   RnPage,
+  RnPart,
   UnpushedBill,
 } from "@/types/api";
 
@@ -259,13 +260,14 @@ export const api = {
   pltReopen: (pi: string) => post<PltPi>(`/report/pallet/${enc(pi)}/reopen`),
   pltDeletePi: (pi: string) => post(`/report/pallet/${enc(pi)}/delete`),
 
-  // ---------------- 登记管理 · 报告命名排号（2026-12-18）：名称 = 位置-文件类型-模式-周-年-周流水号；流水号按位置 + 年 + 周自增
+  // ---------------- 登记管理 · 报告命名排号（2026-12-18）：名称各段可开关、换顺序（2026-12-23），默认 位置-文件类型-模式-周-年-流水号
   rnOptions: () => get<RnOptions>("/report/report-name/options"),
   rnList: (params: Q) => get<RnPage>("/report/report-name", params),
-  /** 新增：周、年、流水号由后端计算，创建人取登录账户；idem_key 防重复提交（重复时返回原记录） */
-  rnSeq: (params: { location: string; year: number; week: number }) =>
-    get<{ location: string; year: number; week: number; last_no: number }>("/report/report-name/seq", params),
-  rnCreate: (data: { factory_code: string; location: string; file_type: string; mode_type: string; qty: number; year?: number; week?: number; idem_key: string }) =>
+  /** 按当前各段（parts 为 JSON）预览将生成的第一个、最后一个名称，不占号；错误由页面显示在预览处 */
+  rnPreview: (params: { factory_code: string; qty: number; parts: string }) =>
+    http.get<any, { first: string; last: string; serial_no: number }>("/report/report-name/preview", { params, silent: true }),
+  /** 生成：流水号由后端计算，创建人取登录账户；idem_key 防重复提交（重复时返回原记录） */
+  rnCreate: (data: { factory_code: string; qty: number; parts: RnPart[]; idem_key: string }) =>
     post<{ items: RnItem[]; duplicate: boolean }>("/report/report-name", data),
   rnDelete: (ids: number[]) =>
     post<{ deleted: number; skipped: number; names: string[] }>("/report/report-name/batch-delete", { ids }),
