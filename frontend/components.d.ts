@@ -7,6 +7,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    BatchBulkConfirmDialog: typeof import('./src/components/batch/BatchBulkConfirmDialog.vue')['default']
     BatchManualDialog: typeof import('./src/components/batch/BatchManualDialog.vue')['default']
     DeliveryBatchDrawer: typeof import('./src/components/batch/DeliveryBatchDrawer.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']

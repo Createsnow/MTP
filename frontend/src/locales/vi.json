@@ -416,7 +416,20 @@
     "confirmTip": "Chỉ dùng khi MES xác nhận bằng văn bản đã xử lý hết nhưng không gửi được biên nhận: lô được ghi là thành công (xác nhận thủ công) và không thử lại; SN của lô giao chuyển thành đã đẩy.",
     "voidTip": "Chỉ cho lô MES chưa xử lý: SN của lô giao trở về chờ đẩy (chưa vào lô) và được gom lô lại; lô chuyển ra được tạo lại từ chi tiết cũ và tự động đẩy.",
     "basis": "Căn cứ",
-    "basisPlaceholder": "Ví dụ xác nhận bằng văn bản của MES, tối đa 500 ký tự"
+    "basisPlaceholder": "Ví dụ xác nhận bằng văn bản của MES, tối đa 500 ký tự",
+    "bulkConfirm": "Xác nhận thủ công đã chọn ({n})",
+    "bulkTip": "Có thể chọn: lô thất bại do MES trả lại hoặc phản hồi bất thường (như “SN已存在”, SN đã tồn tại), và lô đã hết lượt đẩy lại mà vẫn chưa có biên nhận MES.\nKhông thể chọn: lô đang được đẩy; lô dừng do sai địa chỉ, xác thực thất bại, gói tin quá lớn, mất kết nối hoặc chờ phản hồi quá thời gian (MES có thể chưa nhận được, hãy bấm số lô để xử lý từng lô).",
+    "bulkTitle": "Xác nhận thủ công: {n} lô, {qty} SN",
+    "bulkWarn": "Kiểm tra từng lô trước: MES có số lô này và số lượng khớp. Không thể hoàn tác sau khi xác nhận: lô được ghi là thành công, không đẩy lại, các SN còn lại của cùng PI tự động được đẩy tiếp.",
+    "bulkState": "Kết quả xử lý",
+    "bulkStates": {
+      "wait": "Chưa xác nhận",
+      "doing": "Đang xác nhận",
+      "ok": "Đã xác nhận"
+    },
+    "bulkSubmit": "Xác nhận {n} lô",
+    "bulkDone": "Đã xác nhận {n} lô",
+    "bulkPartial": "Đã xác nhận {ok} lô; {n} lô chưa thành công, xem “Kết quả xử lý”"
   },
   "box0832": {
     "title": "Đăng ký số thùng 0832",

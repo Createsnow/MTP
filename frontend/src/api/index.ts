@@ -140,7 +140,7 @@ export const api = {
   deliveryBatches: (params?: Q) => get("/delivery/batches", params),
   deliveryBatch: (batchNo: string) => get(`/delivery/batches/${enc(batchNo)}`),
   deliveryBatchItems: (batchNo: string, params?: Q) => get(`/delivery/batches/${enc(batchNo)}/items`, params),
-  confirmBatch: (batchNo: string, reason: string, basis: string) => post(`/delivery/batches/${enc(batchNo)}/confirm`, { reason, basis }),
+  confirmBatch: (batchNo: string, reason: string, basis: string, silent = false) => post(`/delivery/batches/${enc(batchNo)}/confirm`, { reason, basis }, silent),
   voidBatch: (batchNo: string, reason: string, basis: string) => post(`/delivery/batches/${enc(batchNo)}/void`, { reason, basis }),
   resumePush: (factory_code: string, key: string) => post("/delivery/resume", { factory_code, key }),
   remainingPush: (factory_code: string, key: string) => get("/delivery/remaining", { factory_code, key }),

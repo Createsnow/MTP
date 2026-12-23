@@ -1,4 +1,4 @@
-# 交付批次共用组件（人工确认 / 作废，5.2.5 第 7 条）：分配页、SN 转移页、SN 查询页共用。
+# 交付批次共用组件（人工确认 / 作废，5.2.5 第 7 条）：分配页、SN 转移页、SN 查询页共用；批量人工确认只在 SN 查询页「交付批次」。
 M = {
 "batch.confirmTitle": ("人工确认批次 {no}", "Confirm batch {no} manually", "Xác nhận thủ công lô {no}"),
 "batch.voidTitle": ("作废批次 {no}", "Void batch {no}", "Hủy lô {no}"),
@@ -10,4 +10,19 @@ M = {
   "Chỉ cho lô MES chưa xử lý: SN của lô giao trở về chờ đẩy (chưa vào lô) và được gom lô lại; lô chuyển ra được tạo lại từ chi tiết cũ và tự động đẩy."),
 "batch.basis": ("依据", "Basis", "Căn cứ"),
 "batch.basisPlaceholder": ("如 MES 方书面确认，不超过 500 字", "e.g. written confirmation from MES, at most 500 characters", "Ví dụ xác nhận bằng văn bản của MES, tối đa 500 ký tự"),
+"batch.bulkConfirm": ("批量人工确认（{n}）", "Confirm selected manually ({n})", "Xác nhận thủ công đã chọn ({n})"),
+"batch.bulkTip": ("可勾选：MES 退回或应答异常而失败的批次（如「SN已存在」），以及等 MES 回执超时、重推用尽的批次。\n不能勾选：正在推送的批次；因地址错误、认证失败、报文过大、连接中断或等待应答超时而停下的批次（MES 可能没收到，请点批次号逐批处理）。",
+  "Can be ticked: batches that failed because MES rejected them or answered abnormally (e.g. “SN已存在”, SN already exists), and batches whose MES receipt timed out after all re-pushes.\nCannot be ticked: batches still being pushed; batches stopped by a wrong address, failed authentication, an oversized message, a broken connection or a response timeout (MES may not have received them; open the batch number and handle them one by one).",
+  "Có thể chọn: lô thất bại do MES trả lại hoặc phản hồi bất thường (như “SN已存在”, SN đã tồn tại), và lô đã hết lượt đẩy lại mà vẫn chưa có biên nhận MES.\nKhông thể chọn: lô đang được đẩy; lô dừng do sai địa chỉ, xác thực thất bại, gói tin quá lớn, mất kết nối hoặc chờ phản hồi quá thời gian (MES có thể chưa nhận được, hãy bấm số lô để xử lý từng lô)."),
+"batch.bulkTitle": ("批量人工确认：{n} 批，{qty} 枚", "Confirm manually: {n} batches, {qty} SNs", "Xác nhận thủ công: {n} lô, {qty} SN"),
+"batch.bulkWarn": ("确认前逐批核对：MES 里有这个批次号，且枚数一致。确认后不能撤回：批次记为成功、不再推送，同一 PI 后面的号自动接着推送。",
+  "Check every batch first: MES has this batch number with the same quantity. Confirming cannot be undone: the batch becomes succeeded and is not pushed again, and the remaining SNs of the same PI continue to be pushed automatically.",
+  "Kiểm tra từng lô trước: MES có số lô này và số lượng khớp. Không thể hoàn tác sau khi xác nhận: lô được ghi là thành công, không đẩy lại, các SN còn lại của cùng PI tự động được đẩy tiếp."),
+"batch.bulkState": ("处理结果", "Outcome", "Kết quả xử lý"),
+"batch.bulkStates.wait": ("待确认", "Not confirmed yet", "Chưa xác nhận"),
+"batch.bulkStates.doing": ("确认中", "Confirming", "Đang xác nhận"),
+"batch.bulkStates.ok": ("已确认", "Confirmed", "Đã xác nhận"),
+"batch.bulkSubmit": ("确认 {n} 批", "Confirm {n} batches", "Xác nhận {n} lô"),
+"batch.bulkDone": ("已确认 {n} 批", "{n} batches confirmed", "Đã xác nhận {n} lô"),
+"batch.bulkPartial": ("已确认 {ok} 批；{n} 批没有成功，见「处理结果」", "{ok} batches confirmed; {n} not confirmed, see “Outcome”", "Đã xác nhận {ok} lô; {n} lô chưa thành công, xem “Kết quả xử lý”"),
 }

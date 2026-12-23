@@ -416,7 +416,20 @@
     "confirmTip": "Use only when MES confirms in writing that everything was processed but cannot send a receipt: the batch becomes succeeded (confirmed manually) and is not retried; SNs of a delivery batch become pushed.",
     "voidTip": "Only for batches MES has not processed: SNs of a delivery batch go back to to-push (unbatched) and are re-batched; a transfer-out batch is rebuilt from its items and pushed automatically.",
     "basis": "Basis",
-    "basisPlaceholder": "e.g. written confirmation from MES, at most 500 characters"
+    "basisPlaceholder": "e.g. written confirmation from MES, at most 500 characters",
+    "bulkConfirm": "Confirm selected manually ({n})",
+    "bulkTip": "Can be ticked: batches that failed because MES rejected them or answered abnormally (e.g. “SN已存在”, SN already exists), and batches whose MES receipt timed out after all re-pushes.\nCannot be ticked: batches still being pushed; batches stopped by a wrong address, failed authentication, an oversized message, a broken connection or a response timeout (MES may not have received them; open the batch number and handle them one by one).",
+    "bulkTitle": "Confirm manually: {n} batches, {qty} SNs",
+    "bulkWarn": "Check every batch first: MES has this batch number with the same quantity. Confirming cannot be undone: the batch becomes succeeded and is not pushed again, and the remaining SNs of the same PI continue to be pushed automatically.",
+    "bulkState": "Outcome",
+    "bulkStates": {
+      "wait": "Not confirmed yet",
+      "doing": "Confirming",
+      "ok": "Confirmed"
+    },
+    "bulkSubmit": "Confirm {n} batches",
+    "bulkDone": "{n} batches confirmed",
+    "bulkPartial": "{ok} batches confirmed; {n} not confirmed, see “Outcome”"
   },
   "box0832": {
     "title": "0832 carton numbers",
