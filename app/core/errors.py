@@ -237,6 +237,15 @@ class ErrorCode(Enum):
         "批次 {batch_no} MES 可能已处理（应答无效或不符、回执或内容不符），不能作废，只能由 MES 补交回执或人工确认",
     )
     BATCH_BASIS_REQUIRED = (400, "须填写依据（如 MES 方书面确认，不超过 500 字）")
+    BILL_CONFIRM_BLOCKED = (409, "PI {pi} 没有因「SN已存在」失败的批次，不能按单据确认，请刷新列表")
+    BILL_CONFIRM_RESENT = (
+        409,
+        "批次 {batch_no} 的号推送过不止一次，后面的号 MES 不一定有，不能按单据确认；请先核对并人工确认这一批",
+    )
+    BILL_CONFIRM_CHANGED = (
+        409,
+        "单据 {bill_no} 待确认的号已从 {seen} 枚变为 {now} 枚，请刷新列表，在 MES 重新核对后再确认",
+    )
     DALERT_NOT_FOUND = (404, "交付告警不存在或已处理")
     # ---------- SN 导出 ----------
     EXPORT_NOTHING = (404, "PI {pi} 的单据 {bill_no} 没有已分配的号")

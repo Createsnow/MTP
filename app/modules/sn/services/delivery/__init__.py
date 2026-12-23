@@ -19,6 +19,7 @@ SELECT … FOR UPDATE SKIP LOCKED 认领，短事务内完成，互不阻塞、�
 - receipts  回执核对、确认与失败
 - push      推送任务与调度线程
 - manual    批次人工确认、作废，交付告警处理
+- bills     按单据人工确认
 - pull      MES 拉取与只读核对接口
 - views     页面查询（批次列表、详情、明细、导出）
 - self_check 每日交付自检
@@ -35,6 +36,7 @@ from app.modules.sn.services.delivery.batches import (
     claim,
     must_batch,
 )
+from app.modules.sn.services.delivery.bills import confirm_bills, list_bills
 from app.modules.sn.services.delivery.manual import (
     after_void,
     frozen_by_transfer_out,
@@ -77,12 +79,14 @@ __all__ = [
     "build_delivery_now",
     "build_transfer_out",
     "claim",
+    "confirm_bills",
     "export_rows",
     "frozen_by_transfer_out",
     "handle_alert",
     "kick_bill",
     "list_alerts",
     "list_batches",
+    "list_bills",
     "manual_confirm",
     "must_batch",
     "next_batch",

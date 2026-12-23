@@ -1,4 +1,4 @@
-"""交付批次（F-11、F-18）：系统管理员、普通操作员（授权组织）可查询、续推、人工确认、作废、处理告警。"""
+"""交付批次（F-11、F-18）：系统管理员、普通操作员（授权组织）可查询、续推、人工确认（按批次、按单据）、作废、处理告警。"""
 
 from fastapi import APIRouter
 
@@ -6,7 +6,7 @@ from app.api.deps import OperatorDep, download, page_of
 from app.modules.sn.services import delivery
 from app.platform import files
 from app.schemas.common import Flag, OptInt
-from app.schemas.misc import BatchManualIn, DeliveryAlertIn, ResumeIn
+from app.schemas.misc import BatchManualIn, BillConfirmIn, DeliveryAlertIn, ResumeIn
 
 router = APIRouter(prefix="/delivery", tags=["delivery"])
 
@@ -57,6 +57,27 @@ def batch_confirm(batch_no: str, body: BatchManualIn, cu: OperatorDep) -> dict:
 @router.post("/batches/{batch_no}/void", summary="作废（MES 没有处理的批次）：原因、依据必填")
 def batch_void(batch_no: str, body: BatchManualIn, cu: OperatorDep) -> dict:
     return delivery.void(cu, batch_no, body.reason, body.basis)
+
+
+@router.get("/bills", summary="按单据人工确认：PI 被失败批次挡住、还有号没推成功的单据，附 MES 应有枚数")
+def bill_list(
+    cu: OperatorDep,
+    factory_code: str | None = None,
+    pi: str | None = None,
+    bill_no: str | None = None,
+    page: OptInt = None,
+    page_size: OptInt = None,
+) -> dict:
+    return delivery.list_bills(cu, factory_code, pi, bill_no, page_of(page, page_size))
+
+
+@router.post(
+    "/bills/confirm",
+    summary="按单据人工确认（MES 里早已有这些单据的号）：一次一张 PI，原因、依据必填；应答 bills 不为空时照它接着调",
+)
+def bill_confirm(body: BillConfirmIn, cu: OperatorDep) -> dict:
+    picked = {b.bill_no: b.qty for b in body.bills}
+    return delivery.confirm_bills(cu, body.factory_code, body.pi, picked, body.reason, body.basis)
 
 
 @router.post("/resume", summary="继续推送：先用原批次号、原内容重推未确认或失败的批次，再认领后续的号")

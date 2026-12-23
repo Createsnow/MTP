@@ -51,6 +51,9 @@ ADDED: set[tuple[str, str]] = {
     ("/api/modules", "app.platform.module.list_modules"),
     # SN 导入页按导入单号汇总的列表（只读，非 MES 接口）
     ("/api/sn-import/imports", "app.modules.sn.routes.sn_import.import_list"),
+    # 按单据人工确认（2026-12-23，交付批次页内部接口，非 MES 接口）
+    ("/api/delivery/bills", "app.modules.sn.routes.delivery.bill_list"),
+    ("/api/delivery/bills/confirm", "app.modules.sn.routes.delivery.bill_confirm"),
     # 登记管理（2026-12-08 新模块 report，原名报表管理）：SN号登记（原登记表）；SN 报表 2026-12-09 已移除；
     # 只在 /api/report 下，不碰已有接口与 MES 接口
     *(

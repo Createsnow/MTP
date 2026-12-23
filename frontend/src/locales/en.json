@@ -429,7 +429,34 @@
     },
     "bulkSubmit": "Confirm {n} batches",
     "bulkDone": "{n} batches confirmed",
-    "bulkPartial": "{ok} batches confirmed; {n} not confirmed, see “Outcome”"
+    "bulkPartial": "{ok} batches confirmed; {n} not confirmed, see “Outcome”",
+    "billConfirm": "Confirm by bill",
+    "billTip": "For bills whose SNs are all in MES already, so that every batch fails with “SN已存在” (SN already exists): the whole bill is handled at once instead of batch by batch.\nNot for bills of which MES has only some of the SNs.",
+    "billPickTip": "First look up the SN count of each bill in MES, and tick only the bills whose count equals “Expected in MES”. Do not tick bills of which MES has only some of the SNs: after confirming, the missing ones are never pushed.",
+    "billEmpty": "No bills are blocked by a failed batch",
+    "billPushed": "Pushed",
+    "billTodo": "To confirm",
+    "billExpect": "Expected in MES",
+    "billSkipped": "Not handled",
+    "billSkip": {
+      "pending": "Unallocated {n}",
+      "suspended": "Delivery on hold {n}",
+      "other": "Other batches or transfers {n}"
+    },
+    "billBlock": {
+      "RESENT": "Cannot be confirmed by bill: the SNs of batch {no} were pushed more than once, so MES may not have the later ones. Check this batch and confirm it manually first, then see how the next batch turns out",
+      "OTHER": "Cannot be confirmed by bill: batch {no} did not fail because its SNs already exist; handle it according to the reason",
+      "EMPTY": "No SNs to confirm"
+    },
+    "billNext": "Next ({n} selected)",
+    "billBack": "Back to selection",
+    "billWarn": "Confirming cannot be undone: the SNs under “To confirm” become pushed and are never sent to MES.",
+    "billChecked": "Checked in MES by bill number: the SN count of every bill above equals “Expected in MES”",
+    "billSubmit": "Confirm {n} bills, {qty} SNs",
+    "billDoing": "Confirming, {n} SNs left",
+    "billDone": "{n} bills confirmed, {qty} SNs",
+    "billPart": "{n} SNs of this PI were not handled: they were being pushed or were handled by someone else meanwhile; go back to the list and check again",
+    "billPartial": "{qty} SNs confirmed; {n} bills not finished, see “Outcome”"
   },
   "box0832": {
     "title": "0832 carton numbers",

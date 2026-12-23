@@ -18,6 +18,10 @@
       <el-button :disabled="!picked.length" @click="bulk?.open(picked)">{{ t("batch.bulkConfirm", { n: picked.length }) }}</el-button>
       <HelpTip :content="t('batch.bulkTip')" />
     </span>
+    <span>
+      <el-button @click="byBill?.open({ factory_code: f.factory_code, pi: f.pi })">{{ t("batch.billConfirm") }}</el-button>
+      <HelpTip :content="t('batch.billTip')" />
+    </span>
   </div>
   <div class="fill-body">
     <el-table v-loading="state.loading" height="100%" :data="items" size="small" :empty-text="t('common.empty')">
@@ -62,10 +66,11 @@
   <el-pagination class="pager" layout="total, sizes, prev, pager, next" :total="state.total" :page-size="state.pageSize"
     :current-page="state.page" :page-sizes="[20, 50, 100]" @current-change="load" @size-change="onSize" />
   <BatchBulkConfirmDialog ref="bulk" @done="fetchPage()" />
+  <BatchBillConfirmDialog ref="byBill" @done="fetchPage()" />
 </template>
 
 <script setup lang="ts">
-/** 交付批次（推送、拉取、转出）列表；点批次号打开详情，勾选后可批量人工确认。 */
+/** 交付批次（推送、拉取、转出）列表；点批次号打开详情，勾选后可批量人工确认；也可按单据人工确认。 */
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "@/api";
@@ -80,6 +85,7 @@ import {
 } from "@/constants";
 import FactorySelect from "@/components/FactorySelect.vue";
 import HelpTip from "@/components/HelpTip.vue";
+import BatchBillConfirmDialog from "@/components/batch/BatchBillConfirmDialog.vue";
 import BatchBulkConfirmDialog from "@/components/batch/BatchBulkConfirmDialog.vue";
 import { trimmed } from "./filters";
 
@@ -106,6 +112,7 @@ function pick(rows: any[], on: boolean) {
     else pickedNos.value.delete(b.batch_no);
   }
 }
+const byBill = ref<InstanceType<typeof BatchBillConfirmDialog> | null>(null);
 function load(page: number) {
   pickedNos.value.clear();
   return fetchPage(page);

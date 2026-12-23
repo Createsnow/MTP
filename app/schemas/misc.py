@@ -1,3 +1,5 @@
+from pydantic import Field
+
 from app.schemas.common import In
 
 
@@ -63,6 +65,21 @@ class MesToggleIn(In):
 
 
 class BatchManualIn(In):
+    reason: str | None = None
+    basis: str | None = None
+
+
+class BillTodoIn(In):
+    """所选单据与页面上看到的待确认枚数。"""
+
+    bill_no: str
+    qty: int = Field(ge=1)
+
+
+class BillConfirmIn(In):
+    factory_code: str | None = None
+    pi: str | None = None
+    bills: list[BillTodoIn] = Field(min_length=1)
     reason: str | None = None
     basis: str | None = None
 

@@ -315,6 +315,28 @@ export interface DeliveryBatch {
   created_at: string;
 }
 
+/** 按单据人工确认：PI 被失败批次挡住、还有号没推成功的单据 */
+export interface StuckBill {
+  factory_code: string;
+  pi_no: string;
+  bill_no: string;
+  /** 已推送、待确认、MES 应有（前两者之和） */
+  pushed: number;
+  todo: number;
+  expect: number;
+  /** 不处理的：待分配、暂停交付、在其他批次或转移的 */
+  pending: number;
+  suspended: number;
+  other: number;
+  /** 不能按单据确认的原因；可以时为 null */
+  block: "RESENT" | "OTHER" | "EMPTY" | null;
+  /** 挡住这张 PI 的失败批次 */
+  batch_no: string;
+  fail_reason: string | null;
+  push_count: number;
+  repush_count: number;
+}
+
 // ---------------- 登记管理 · 0832箱号登记（2026-12-15）
 
 /** 0832箱号登记的下拉项（2026-12-17 起为生产部门）：code 为存进批次的值（部门名称；旧批次为原厂区编码），

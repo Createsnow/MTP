@@ -442,6 +442,46 @@ def build_delivery_now(
     return out
 
 
+def pool_ids(org: str, pi: str, bills: list[str]) -> dict[tuple[str, bool], list[int]]:
+    """单据在号池里的首次下发（NEW）号：（单据编号，是否 SN 导入的号）→ 号池 id，按流水排（按单据人工确认用）。"""
+    out: dict[tuple[str, bool], list[int]] = {}
+    for r in db.all(
+        f"SELECT id, bill_no, {_IMPORTED} imp FROM sn_item WHERE {_POOL} AND bill_no IN ({marks(len(bills))}) "
+        f"AND {TYPE_SQL} = 'NEW' ORDER BY bill_no, imp, seq_pi_no, seq_dec, id",
+        pi,
+        org,
+        *bills,
+    ):
+        out.setdefault((r["bill_no"], bool(r["imp"])), []).append(r["id"])
+    return out
+
+
+def build_bill(cu: CurrentUser, org: str, pi: str, bill: str, ids: list[int]) -> dict | None:
+    """把 ids（pool_ids 里同一组的号）里仍在号池的建成一批（在调用方事务内；按单据人工确认用，不发给 MES）；
+    都不在了返回 None。"""
+    items = db.all(
+        f"SELECT {_CLAIM_COLS} FROM sn_item WHERE id IN ({marks(len(ids))}) AND {_POOL} AND {TYPE_SQL} = 'NEW' "
+        "ORDER BY seq_pi_no, seq_dec, id FOR UPDATE",
+        *ids,
+        pi,
+        org,
+    )
+    return _deliver(cu, org, pi, SRC_PUSH, NEW, items, bill) if items else None
+
+
+def split_bills(cu: CurrentUser, b: dict, bills: list[str]) -> dict:
+    """批次 b（已加锁、未确认或失败）里 bills 的号移到新建的同类型批次，其余的号仍在 b（在调用方事务内；按单据人工确认
+    用）。号直接换批次号、不经过号池：入批的号不暂停，单据暂停交付时也照样移过去。"""
+    cond = f"delivery_batch_no = %s AND status = 'TO_PUSH' AND bill_no IN ({marks(len(bills))})"
+    args = [b["batch_no"], *bills]
+    items = db.all(f"SELECT {_CLAIM_COLS} FROM sn_item WHERE {cond} ORDER BY seq_pi_no, seq_dec, id FOR UPDATE", *args)
+    db.exec(f"UPDATE sn_item SET delivery_batch_no = NULL WHERE {cond}", *args)
+    one = bills[0] if len(bills) == 1 else None
+    return _deliver(
+        cu, b["factory_code"], b["pi_no"], SRC_PUSH, b["batch_type"], items, one, rebuilt_from=b["batch_no"]
+    )
+
+
 def build_transfer_out(cu: CurrentUser, org: str, entries: list[dict], rebuilt_from: str | None = None) -> list[dict]:
     """转出批次（在转移事务内调用）：按转出前 PI、转入组织分批（一张转移单只有一张来源 PI、一个转入组织，批次头的
     pi、toOrgCode 都只有一个值），再按来源组织当前单批枚数拆分。

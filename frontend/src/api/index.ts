@@ -5,6 +5,7 @@ import type {
   Box0832GenResult,
   Box0832Overview,
   Box0832Pi,
+  PageResult,
   PltDetail,
   PltGenResult,
   PltOverview,
@@ -12,6 +13,7 @@ import type {
   RnItem,
   RnOptions,
   RnPage,
+  StuckBill,
 } from "@/types/api";
 
 type Q = Record<string, unknown>;
@@ -142,6 +144,9 @@ export const api = {
   deliveryBatchItems: (batchNo: string, params?: Q) => get(`/delivery/batches/${enc(batchNo)}/items`, params),
   confirmBatch: (batchNo: string, reason: string, basis: string, silent = false) => post(`/delivery/batches/${enc(batchNo)}/confirm`, { reason, basis }, silent),
   voidBatch: (batchNo: string, reason: string, basis: string) => post(`/delivery/batches/${enc(batchNo)}/void`, { reason, basis }),
+  /** 按单据人工确认：可处理的单据；确认一次一个组织的一张 PI，应答的 bills 是没处理完的，照它接着调。 */
+  deliveryBills: (params?: Q) => get<PageResult<StuckBill>>("/delivery/bills", params),
+  confirmBills: (data: Q, silent = false) => post<{ qty: number; bills: { bill_no: string; qty: number }[] }>("/delivery/bills/confirm", data, silent),
   resumePush: (factory_code: string, key: string) => post("/delivery/resume", { factory_code, key }),
   remainingPush: (factory_code: string, key: string) => get("/delivery/remaining", { factory_code, key }),
   deliveryAlerts: (params?: Q) => get("/delivery/alerts", params),

@@ -1,4 +1,4 @@
-"""人工处理（5.2.5 第 7 条）：批次人工确认、作废；交付告警处理（5.2.5 第 8 条）。"""
+"""人工处理（5.2.5 第 7 条）：批次人工确认、作废（按单据人工确认见 bills）；交付告警处理（5.2.5 第 8 条）。"""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from app.modules.sn.services.delivery.receipts import confirm, wake_task
 from app.platform import audit
 
 
-def _check_manual(reason: str | None, basis: str | None) -> tuple[str, str]:
+def check_manual(reason: str | None, basis: str | None) -> tuple[str, str]:
     r, b = util.trim(reason), util.trim(basis)
     if not r or len(r) > 500:
         raise biz(ErrorCode.REASON_REQUIRED)
@@ -38,42 +38,49 @@ def _check_manual(reason: str | None, basis: str | None) -> tuple[str, str]:
 
 def manual_confirm(cu: CurrentUser, batch_no: str | None, reason: str | None, basis: str | None) -> dict:
     """人工确认：MES 方确认已全部入库但回执交不上来。批次成功（确认方式「人工」），推送不再重试这一批。"""
-    r, bs = _check_manual(reason, basis)
+    r, bs = check_manual(reason, basis)
     with db.tx():
         b = must_batch(batch_no, lock=True)
         cu.check_write(b["factory_code"])
         if b["result"] not in (UNCONFIRMED, FAILED):
             raise biz(ErrorCode.BATCH_NOT_PENDING, batch_no=b["batch_no"], result=b["result"])
-        now = util.now()
-        confirm(cu, b, M_MANUAL, False, now)
-        db.exec(
-            "UPDATE sn_delivery_batch SET manual_reason = %s, manual_basis = %s, manual_by = %s, manual_at = %s "
-            "WHERE id = %s",
-            r,
-            bs,
-            cu.emp_no,
-            now,
-            b["id"],
-        )
-        audit.record(
-            cu,
-            audit.entry(audit.SN_BATCH_MANUAL)
-            .factory(b["factory_code"])
-            .pi(b["pi_no"])
-            .count(b["qty"])
-            .batch(b["batch_no"])
-            .why(r)
-            .info(f"basis={bs} was={b['result']}"),
-        )
+        confirm_in_tx(cu, b, r, bs, b["result"])
     wake_task(b, resume=True)
     return batch_json(must_batch(b["batch_no"]))
+
+
+def confirm_in_tx(cu: CurrentUser, b: dict, r: str, bs: str, was: str, bill: str | None = None) -> None:
+    """人工确认批次 b（已加锁、未确认或失败）的事务内部分：见 manual_confirm。也用于按单据人工确认（bills）。
+    was 为确认前的情形，记在操作痕迹里。"""
+    now = util.now()
+    confirm(cu, b, M_MANUAL, False, now)
+    db.exec(
+        "UPDATE sn_delivery_batch SET manual_reason = %s, manual_basis = %s, manual_by = %s, manual_at = %s "
+        "WHERE id = %s",
+        r,
+        bs,
+        cu.emp_no,
+        now,
+        b["id"],
+    )
+    audit.record(
+        cu,
+        audit.entry(audit.SN_BATCH_MANUAL)
+        .factory(b["factory_code"])
+        .pi(b["pi_no"])
+        .bill(bill)
+        .count(b["qty"])
+        .batch(b["batch_no"])
+        .why(r)
+        .info(f"basis={bs} was={was}"),
+    )
 
 
 def void(cu: CurrentUser, batch_no: str | None, reason: str | None, basis: str | None) -> dict:
     """作废：MES 没有处理的批次（整批拒绝、报文过大、认证或地址错误，或书面确认未处理的未确认批次）。
     交付类批次的号清除批次号、rev 不变：首次下发（NEW）的回到待推送（未入批）；其余类型（转移、改挂）按原号当场重建
     同类型的新批次（暂停交付的号留在号池）；转出批次按原明细重建新的转出批次。重建的都自动推送。"""
-    r, bs = _check_manual(reason, basis)
+    r, bs = check_manual(reason, basis)
     with db.tx():
         b = must_batch(batch_no, lock=True)
         cu.check_write(b["factory_code"])

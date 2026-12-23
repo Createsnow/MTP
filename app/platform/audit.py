@@ -289,6 +289,7 @@ _PATH_ACTIONS = (
     (r"/api/sn-import(/.*)?", SN_IMPORT),
     (r"/api/delivery/batches/[^/]+/confirm", SN_BATCH_MANUAL),
     (r"/api/delivery/batches/[^/]+/void", SN_BATCH_VOID),
+    (r"/api/delivery/bills/confirm", SN_BATCH_MANUAL),
     (r"/api/delivery/resume", SN_PUSH_RESUME),
     (r"/api/delivery/alerts/\d+/handle", SN_ALERT_HANDLE),
     (r"/api/transfers/bill.*", TRANSFER_BILL),

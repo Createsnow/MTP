@@ -429,7 +429,34 @@
     },
     "bulkSubmit": "Xác nhận {n} lô",
     "bulkDone": "Đã xác nhận {n} lô",
-    "bulkPartial": "Đã xác nhận {ok} lô; {n} lô chưa thành công, xem “Kết quả xử lý”"
+    "bulkPartial": "Đã xác nhận {ok} lô; {n} lô chưa thành công, xem “Kết quả xử lý”",
+    "billConfirm": "Xác nhận theo chứng từ",
+    "billTip": "Dùng khi MES đã có sẵn toàn bộ SN của chứng từ nên lô nào cũng báo “SN已存在” (SN đã tồn tại): xử lý một lần cho cả chứng từ, không cần xác nhận từng lô.\nKhông dùng cho chứng từ mà MES chỉ có một phần SN.",
+    "billPickTip": "Trước tiên tra số lượng SN theo số chứng từ trong MES, chỉ chọn chứng từ có số lượng khớp với “MES phải có”. Không chọn chứng từ mà MES chỉ có một phần: sau khi xác nhận, các SN còn thiếu sẽ không được đẩy nữa.",
+    "billEmpty": "Không có chứng từ nào bị lô thất bại chặn",
+    "billPushed": "Đã đẩy",
+    "billTodo": "Chờ xác nhận",
+    "billExpect": "MES phải có",
+    "billSkipped": "Không xử lý",
+    "billSkip": {
+      "pending": "Chờ phân bổ {n}",
+      "suspended": "Tạm dừng giao {n}",
+      "other": "Lô khác hoặc chuyển {n}"
+    },
+    "billBlock": {
+      "RESENT": "Không thể xác nhận theo chứng từ: SN của lô {no} đã được đẩy hơn một lần, MES chưa chắc có các SN phía sau. Hãy kiểm tra và xác nhận thủ công lô này trước, rồi xem kết quả lô tiếp theo",
+      "OTHER": "Không thể xác nhận theo chứng từ: lô {no} thất bại không phải vì SN đã tồn tại, hãy xử lý theo lý do",
+      "EMPTY": "Không có SN để xác nhận"
+    },
+    "billNext": "Tiếp theo (đã chọn {n})",
+    "billBack": "Quay lại chọn",
+    "billWarn": "Không thể hoàn tác sau khi xác nhận: các SN “Chờ xác nhận” được ghi là đã đẩy và không gửi cho MES nữa.",
+    "billChecked": "Đã kiểm tra trong MES theo số chứng từ: số lượng SN của mọi chứng từ trên đều khớp với “MES phải có”",
+    "billSubmit": "Xác nhận {n} chứng từ, {qty} SN",
+    "billDoing": "Đang xác nhận, còn {n} SN",
+    "billDone": "Đã xác nhận {n} chứng từ, {qty} SN",
+    "billPart": "PI này có {n} SN chưa được xử lý: trong lúc đó đang được đẩy hoặc đã có người khác xử lý; hãy quay lại danh sách và kiểm tra lại",
+    "billPartial": "Đã xác nhận {qty} SN; {n} chứng từ chưa xong, xem “Kết quả xử lý”"
   },
   "box0832": {
     "title": "Đăng ký số thùng 0832",
