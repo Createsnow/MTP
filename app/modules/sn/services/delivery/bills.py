@@ -8,7 +8,8 @@
 
 能按单据确认的前提（_stuck）：该 PI 有失败批次，是第一次推送就被 MES 以「SN 已存在」退回的。推送过不止一次的不行：
 MES 里的号可能只是前几次推送收下的（回执没回来），后面的号 MES 并没有，按单据确认就漏了，只能逐批处理。
-单据的号是不是都在 MES 里，由操作人先在 MES 按单据编号核对枚数（列表的 expect）。
+单据的号是不是都在 MES 里，由操作人先在 MES 按单据编号核对枚数（列表的 expect）；删号重新生成过的单据枚数一样、
+号不一样，列表另外标出（deleted）。
 
 失败批次挡着该 PI 的推送与 MES 拉取，所以放在最后处理：前面处理到一半中断，剩下的号也不会发给 MES，再来一次即可。
 """
@@ -151,6 +152,19 @@ def _counts(pis: set[str], bills: set[str], nos: set[str]) -> dict[tuple[str, st
     return out
 
 
+def _deleted(bills: set[str]) -> dict[str, int]:
+    """单据 → 分配以后删掉、单据现在也没有的号有多少枚：MES 里可能还是这些旧号，枚数对得上、号对不上。"""
+    if not bills:
+        return {}
+    rows = db.all(
+        "SELECT d.bill_no, COUNT(DISTINCT d.sn) n FROM sn_item_deleted d "
+        f"WHERE d.bill_no IN ({marks(len(bills))}) AND d.status <> 'PENDING_ALLOC' "
+        "AND NOT EXISTS (SELECT 1 FROM sn_item i WHERE i.sn = d.sn AND i.bill_no = d.bill_no) GROUP BY d.bill_no",
+        *sorted(bills),
+    )
+    return {r["bill_no"]: int(r["n"]) for r in rows}
+
+
 def list_bills(cu: CurrentUser, factory: str | None, pi: str | None, bill: str | None, page: util.Page) -> dict:
     """PI 被失败批次挡住、还有号没推成功的单据，能按单据确认的在前。
     expect = 已推送 + 待确认，即这张单据在 MES 里应有的枚数：核对一致才能确认。PI、单据编号按部分字符查。"""
@@ -176,6 +190,7 @@ def list_bills(cu: CurrentUser, factory: str | None, pi: str | None, bill: str |
     keys.sort(key=lambda k: (stuck[k[:2]]["block"] is not None, k[1], k[2], k[0]))
     part = keys[page.offset : page.offset + page.size]
     counts = _counts({k[1] for k in part}, {k[2] for k in part}, {n for s in stuck.values() for n in s["nos"]})
+    deleted = _deleted({k[2] for k in part})
     items = []
     for org, p, no in part:
         s, n = stuck[org, p], counts.get((org, p, no), Counter())
@@ -190,6 +205,7 @@ def list_bills(cu: CurrentUser, factory: str | None, pi: str | None, bill: str |
                 "pending": counts.get(("", p, no), Counter())["pending"],
                 "suspended": n["suspended"],
                 "other": n["other"],
+                "deleted": deleted.get(no, 0),
                 "block": s["block"] or (None if n["todo"] else EMPTY),
                 **{k: s["batch"][k] for k in ("batch_no", "fail_reason", "push_count", "repush_count")},
             }

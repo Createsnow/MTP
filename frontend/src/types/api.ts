@@ -328,6 +328,8 @@ export interface StuckBill {
   pending: number;
   suspended: number;
   other: number;
+  /** 分配以后删掉、单据现在也没有的号：MES 里可能还是这些旧号，枚数一致时号也不一样 */
+  deleted: number;
   /** 不能按单据确认的原因；可以时为 null */
   block: "RESENT" | "OTHER" | "EMPTY" | null;
   /** 挡住这张 PI 的失败批次 */

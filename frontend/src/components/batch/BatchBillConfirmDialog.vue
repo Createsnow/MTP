@@ -37,6 +37,7 @@
           <template #default="{ row }">
             <div>{{ row.fail_reason }}</div>
             <div v-if="row.block" class="error">{{ t(`batch.billBlock.${row.block}`, { no: row.batch_no }) }}</div>
+            <div v-else-if="row.deleted" class="error">{{ t("batch.billDeleted", { n: row.deleted }) }}</div>
           </template>
         </el-table-column>
       </el-table>
@@ -53,7 +54,10 @@
         <el-table-column prop="todo" :label="t('batch.billTodo')" width="90" align="right" />
         <el-table-column :label="t('batch.billExpect')" width="100" align="right"><template #default="{ row }"><b>{{ row.expect }}</b></template></el-table-column>
         <el-table-column :label="t('batch.bulkState')" min-width="230">
-          <template #default="{ row }"><span :class="row.state">{{ stateText(row) }}</span></template>
+          <template #default="{ row }">
+            <div :class="row.state">{{ stateText(row) }}</div>
+            <div v-if="row.deleted && row.state === 'wait'" class="error">{{ t("batch.billDeleted", { n: row.deleted }) }}</div>
+          </template>
         </el-table-column>
       </el-table>
       <el-form label-position="top" :disabled="busy" @submit.prevent>

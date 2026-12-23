@@ -443,6 +443,7 @@
       "suspended": "Delivery on hold {n}",
       "other": "Other batches or transfers {n}"
     },
+    "billDeleted": "{n} SNs were deleted here, so MES may still have the old ones: do not rely on the count alone, compare the first and last SN too",
     "billBlock": {
       "RESENT": "Cannot be confirmed by bill: the SNs of batch {no} were pushed more than once, so MES may not have the later ones. Check this batch and confirm it manually first, then see how the next batch turns out",
       "OTHER": "Cannot be confirmed by bill: batch {no} did not fail because its SNs already exist; handle it according to the reason",

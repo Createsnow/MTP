@@ -340,6 +340,34 @@ def test_only_counted_sns_are_confirmed(w, sql):
     } == {("TO_PUSH", "CHANGE"), ("PENDING_ALLOC", None)}
 
 
+def test_list_marks_bills_with_replaced_sns(w, sql):
+    """分配以后删号重新生成的单据：MES 里还是旧号，枚数一样、号不一样，列表标出删过的枚数。
+    待分配时删的（没有发过）、又生成出同样号的不算。"""
+    org, pi, (a, b, c) = make(w, 6, 7, 8)
+    mes = Held(org)
+    for no in (a, b, c):
+        mes.hold(sql, no)
+
+    def regen(no: str) -> list[str]:
+        ok(w.delete(pi, lines=[(no, 1)]))
+        w.generate(pi)
+        return [r["sn"] for r in sql.all("SELECT sn FROM sn_item WHERE bill_no = %s", no)]
+
+    def deleted() -> dict[str, int]:
+        return {k: r["deleted"] for k, r in rows(w, pi=pi).items()}
+
+    first = regen(b)
+    w.allocate(pi)
+    w.push()
+    assert deleted() == {a: 0, b: 0, c: 0}, "待分配时删的不算"
+    assert sorted(regen(b)) == sorted(first), "删的是前缀最后一段：重新生成的还是同样的号"
+    new = regen(c)
+    w.allocate(pi)
+    assert deleted() == {a: 0, b: 0, c: 8} and not mes.sns & set(new)
+    row = rows(w, pi=pi)[c]
+    assert (row["todo"], row["expect"], row["block"]) == (8, 8, None), "只看枚数看不出来"
+
+
 def test_suspended_bills_in_shared_batch(w, sql):
     """拆批时：选了的单据正暂停交付，已入批的号照样确认；没选的单据正暂停交付，号回号池后保持暂停、不推送。"""
     org, pi, (a, b), mes = stuck(w, sql, 3, 11)

@@ -443,6 +443,7 @@
       "suspended": "Tạm dừng giao {n}",
       "other": "Lô khác hoặc chuyển {n}"
     },
+    "billDeleted": "Đã xóa {n} SN, MES có thể vẫn giữ các SN cũ: không chỉ xem số lượng, phải đối chiếu cả SN đầu và SN cuối",
     "billBlock": {
       "RESENT": "Không thể xác nhận theo chứng từ: SN của lô {no} đã được đẩy hơn một lần, MES chưa chắc có các SN phía sau. Hãy kiểm tra và xác nhận thủ công lô này trước, rồi xem kết quả lô tiếp theo",
       "OTHER": "Không thể xác nhận theo chứng từ: lô {no} thất bại không phải vì SN đã tồn tại, hãy xử lý theo lý do",
