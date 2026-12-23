@@ -9,7 +9,7 @@
   （routes/pallet.py、services/pallet.py、services/pallet_rule.py）。原托号登记（装托单、箱号段、托盘重量）已移除。
   与 app/modules/pallet（托号管理模块模板，默认不启用）无关。
 - 报告命名排号（2026-12-18）：给电子档测试报告排名称，默认「工厂位置-产品文件类型-模式类型-周-年-流水号」，
-  各段可开关、换顺序，可加月、日、自定义（2026-12-23）（表 rpt_rn_option、rpt_rn_seq、rpt_rn_report，V1～V3）；
+  各段可开关、换顺序，可加月、日、自定义（2026-12-23）（表 rpt_rn_option、rpt_rn_seq、rpt_rn_report，V1）；
   流水号按名称里有的位置、年、月、周、日从 1 自增，名称不可重复；
   接口 /api/report/report-name（routes/report_name.py、services/report_name.py）。
 - SN 报表（执行订单批次数排行榜）：2026-12-09 移除（页面、接口 /api/report/sn* 一并去掉）。

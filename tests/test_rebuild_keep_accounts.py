@@ -184,7 +184,7 @@ def test_rebuild_keeps_accounts_and_rebuilds_others(cur) -> None:
     assert cur.fetchone()["mes_url"] == "http://mes/110"
     # 登记表一行不差（id、内容、创建 / 修改人与时间、版本），结构与 V1 一致
     assert {t: _rows(cur, t) for t in RPT} == register
-    assert all(rk.diff_table(cur, t, sql[t], after.alters.get(t)) == [] for t in RPT)
+    assert all(rk.diff_table(cur, t, sql[t]) == [] for t in RPT)
     # 批次号序号写回，其他序号清掉；订单同步状态回到初始一行；号池等业务表清空
     cur.execute("SELECT name, val FROM sn_seq ORDER BY name")
     assert [(r["name"], r["val"]) for r in cur.fetchall()] == [("PL-110-20261101", 2), ("PS-110-20261101", 7)]
@@ -307,7 +307,7 @@ def report_cur():
         for m in migrations():
             for s in m.statements():
                 # 登记表都不建（V1 里报告命名排号的默认下拉选项 INSERT INTO rpt_rn_option 也跳过）
-                if not s.startswith(("CREATE TABLE rpt_", "INSERT INTO rpt_", "ALTER TABLE rpt_")):
+                if not s.startswith(("CREATE TABLE rpt_", "INSERT INTO rpt_")):
                     c.execute(s)
         c.execute(OLD_REGISTER)
         c.execute("CREATE TABLE rpt_old (id INT PRIMARY KEY) ENGINE=InnoDB")
@@ -347,10 +347,6 @@ def test_carries_register_from_old_structure(report_cur) -> None:
     assert sorted(after.existing) == sorted(t for t, _ in after.creates)
     sql = dict(after.creates)
     assert rk.diff_table(cur, "rpt_register", sql["rpt_register"]) == []
-    # 增量脚本改过的表：新建时改表语句一起执行（字段、索引与正常升级的库相同）
-    for t in ("rpt_rn_report", "rpt_rn_seq"):
-        assert after.alters[t] and rk.diff_table(cur, t, sql[t], after.alters[t]) == []
-        assert rk.diff_table(cur, t, sql[t]), "只按 V1 建会缺增量脚本加的字段"
     # 登记表的数据原样搬过来（id、创建 / 修改人与时间、版本不变），新字段为空
     cur.execute(
         "SELECT id, order_text, remark, ver, created_by, created_name, updated_by, year_no, factory_code, ext "

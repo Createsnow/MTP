@@ -13,15 +13,20 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import shutil
+import subprocess
 import threading
 from datetime import datetime
+from pathlib import Path
 
 import pytest
-from conftest import m, ok, q, raw_conn, uid, xlsx_rows
+from conftest import DB, PASSWORD, USER, _host_port, m, ok, q, raw_conn, uid, xlsx_rows
 from pymysql.err import IntegrityError
 
 from app.core.security import CurrentUser
-from app.db.migrate import migrations
+from app.db.migrate import HISTORY, HISTORY_DDL, migrations
 from app.modules.report.services import report_name as rn
 
 BASE = "/api/report/report-name"
@@ -658,41 +663,137 @@ def test_rn_manual_serial_concurrent(app_client, w, api, sql, day):
     assert sql.count("SELECT last_no FROM rpt_rn_seq") == max(nos)
 
 
-def test_rn_upgrade_keeps_old_data():
-    """V2、V3 在有数据的 V1 库上执行：旧记录、旧计数原样，月日为 0；旧版代码的写法照常可用。"""
-    name = "sndb_test_rn_up"
+UPGRADE = Path(__file__).resolve().parents[1] / "ops" / "upgrade" / "20261223_report_name.sql"
+OLD_V1 = -2057861353
+#: 合并前的 V1 里这两张表（正式库、测试库现有的结构）
+OLD_TABLES = (
+    """CREATE TABLE rpt_rn_seq (
+  location VARCHAR(16) NOT NULL, year_no SMALLINT NOT NULL, week_no TINYINT NOT NULL,
+  last_no INT NOT NULL DEFAULT 0, updated_at DATETIME NOT NULL, PRIMARY KEY (location, year_no, week_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin""",
+    """CREATE TABLE rpt_rn_report (
+  id BIGINT NOT NULL AUTO_INCREMENT, report_name VARCHAR(64) NOT NULL, factory_code VARCHAR(64) NOT NULL,
+  factory_name VARCHAR(128) NOT NULL DEFAULT '', location VARCHAR(16) NOT NULL, file_type VARCHAR(16) NOT NULL,
+  mode_type VARCHAR(16) NOT NULL, year_no SMALLINT NOT NULL, week_no TINYINT NOT NULL, serial_no INT NOT NULL,
+  status TINYINT NOT NULL DEFAULT 1, idem_key VARCHAR(64) NOT NULL, created_by VARCHAR(32) NOT NULL,
+  created_name VARCHAR(64) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, voided_by VARCHAR(32) NULL,
+  voided_name VARCHAR(64) NULL, voided_at DATETIME NULL, PRIMARY KEY (id),
+  UNIQUE KEY uk_rpt_rn_name (report_name), UNIQUE KEY uk_rpt_rn_serial (location, year_no, week_no, serial_no),
+  UNIQUE KEY uk_rpt_rn_idem (idem_key), KEY ix_rpt_rn_week (year_no, week_no, location),
+  KEY ix_rpt_rn_factory (factory_code, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin""",
+)
+#: 原 V2、V3（已并进 V1）的改表语句：测试环境可能执行过
+OLD_ALTERS = (
+    "ALTER TABLE rpt_rn_report ADD COLUMN month_no TINYINT NOT NULL DEFAULT 0 AFTER year_no, "
+    "ADD COLUMN day_no TINYINT NOT NULL DEFAULT 0 AFTER week_no, ADD COLUMN parts JSON NULL, "
+    "DROP INDEX uk_rpt_rn_serial, "
+    "ADD UNIQUE KEY uk_rpt_rn_serial (location, year_no, month_no, week_no, day_no, serial_no)",
+    "ALTER TABLE rpt_rn_seq ADD COLUMN month_no TINYINT NOT NULL DEFAULT 0 AFTER year_no, "
+    "ADD COLUMN day_no TINYINT NOT NULL DEFAULT 0 AFTER week_no, DROP PRIMARY KEY, "
+    "ADD PRIMARY KEY (location, year_no, month_no, week_no, day_no)",
+)
+
+
+def _run_upgrade(name: str) -> subprocess.CompletedProcess:
+    h, p = _host_port()
+    with UPGRADE.open("rb") as f:
+        return subprocess.run(
+            ["mysql", "-h", h, "-P", str(p), "-u", USER, name],
+            env={**os.environ, "MYSQL_PWD": PASSWORD},
+            stdin=f,
+            capture_output=True,
+            text=True,
+        )
+
+
+@pytest.mark.skipif(shutil.which("mysql") is None, reason="需要 mysql 命令行客户端")
+@pytest.mark.parametrize("altered", [0, 1, 2])
+def test_rn_upgrade_keeps_old_data(altered):
+    """已有的库执行 ops/upgrade 脚本（altered：执行过原 V2、V3 的几个）：两张表与当前 V1 完全相同，名称、流水号原样，
+    其他表不动，V1 的校验和改成当前的；可重复执行；旧版代码的写法照常可用。"""
+    name = f"{DB}_rn_up"
+    v1 = migrations()[0]
     with raw_conn(None) as conn, conn.cursor() as c:
-        c.execute(f"DROP DATABASE IF EXISTS {name}")
-        c.execute(f"CREATE DATABASE {name} CHARACTER SET utf8mb4")
-        c.execute(f"USE {name}")
+
+        def rows(s: str) -> list[dict]:
+            c.execute(s)
+            return list(c.fetchall())
+
+        def shape() -> dict:
+            out = {}
+            for r in rows("SHOW TABLES"):
+                t = next(iter(r.values()))
+                ddl = rows(f"SHOW CREATE TABLE {t}")[0]["Create Table"]
+                out[t] = re.sub(r" AUTO_INCREMENT=\d+", "", ddl)
+            return out
+
+        def rebuild(statements) -> None:
+            c.execute(f"DROP DATABASE IF EXISTS {name}")
+            c.execute(f"CREATE DATABASE {name} CHARACTER SET utf8mb4")
+            c.execute(f"USE {name}")
+            for s in statements:
+                c.execute(s)
+
         try:
-            v1, *rest = migrations()
-            for s in v1.statements():
-                if "rpt_rn_" in s:
-                    c.execute(s)
+            rebuild([*v1.statements(), HISTORY_DDL])
+            want = shape()
+            mine = ("CREATE TABLE rpt_rn_seq ", "CREATE TABLE rpt_rn_report ")
+            rebuild([s for s in v1.statements() if not s.startswith(mine)] + [*OLD_TABLES, HISTORY_DDL])
+            hist = f"INSERT INTO {HISTORY} VALUES (%s,%s,'x','SQL',%s,%s,'u',NOW(),1,1)"
+            c.execute(hist, (1, "1", "V1__init.sql", OLD_V1))
+            c.execute("INSERT INTO rpt_rn_option VALUES ('mode','新值',0,9,'u',NOW(),NULL,NULL)")
+            options = rows("SELECT * FROM rpt_rn_option ORDER BY kind, code")
             old = (
                 "INSERT INTO rpt_rn_report(report_name, factory_code, factory_name, location, file_type, mode_type, "
-                "year_no, week_no, serial_no, status, idem_key, created_by, created_name, created_at) "
-                "VALUES (%s,'O','','AD','ENT','SM',2026,52,%s,1,%s,'u','',NOW())"
+                "year_no, week_no, serial_no, status, idem_key, created_by, created_name, created_at, voided_by) "
+                "VALUES (%s,'O','组织','AD','ENT','SM',2026,52,%s,%s,%s,'u','张三',NOW(),%s)"
             )
             seq = (
                 "INSERT INTO rpt_rn_seq(location, year_no, week_no, last_no, updated_at) VALUES ('AD',2026,52,1,NOW()) "
                 "ON DUPLICATE KEY UPDATE last_no = last_no + 1, updated_at = NOW()"
             )
             c.execute(seq)
-            c.execute(old, ("AD-ENT-SM-52-26-1", 1, "k1"))
-            for mig in rest:
-                for s in mig.statements():
-                    c.execute(s)
             c.execute(seq)
-            c.execute(old, ("AD-ENT-SM-52-26-2", 2, "k2"))
+            c.execute(old, ("AD-ENT-SM-52-26-1", 1, 1, "k1", None))
+            c.execute(old, ("AD-ENT-SM-52-26-2", 2, 0, "k2", "u2"))
+            c.execute("UPDATE rpt_rn_report SET id = 70 WHERE serial_no = 2")
+            scripts = ("V2__report_name_parts.sql", "V3__report_name_seq_month_day.sql")
+            for i in range(altered):
+                c.execute(OLD_ALTERS[i])
+                c.execute(hist, (i + 2, str(i + 2), scripts[i], 1))
+            if altered:
+                c.execute(
+                    'UPDATE rpt_rn_report SET month_no = 12, day_no = 23, parts = \'[{"k": "serial"}]\' WHERE id = 70'
+                )
+            if altered == 2:
+                c.execute("INSERT INTO rpt_rn_seq VALUES ('AD',2026,12,0,23,5,NOW())")
+            key = ("month_no", "day_no", "parts")
+            new = dict.fromkeys(key[:2], 0) | {"parts": None}
+            reports = [new | r for r in rows("SELECT * FROM rpt_rn_report ORDER BY id")]
+            seqs = [dict.fromkeys(key[:2], 0) | r for r in rows("SELECT * FROM rpt_rn_seq ORDER BY last_no")]
+
+            for _ in range(2):  # 重复执行结果相同
+                res = _run_upgrade(name)
+                assert res.returncode == 0, res.stderr
+                assert res.stdout.splitlines()[-1].split("\t") == ["完成", "2", str(len(seqs))]
+                assert shape() == want
+                assert rows("SELECT * FROM rpt_rn_report ORDER BY id") == reports
+                assert rows("SELECT * FROM rpt_rn_seq ORDER BY last_no") == seqs
+                assert rows("SELECT * FROM rpt_rn_option ORDER BY kind, code") == options
+                got = rows(f"SELECT version, checksum FROM {HISTORY}")
+                assert got == [{"version": "1", "checksum": v1.checksum()}]
+
+            # 旧版代码（回退后）照常排号，唯一键照常把关
+            c.execute(seq)
+            c.execute(old, ("AD-ENT-SM-52-26-3", 3, 1, "k3", None))
             with pytest.raises(IntegrityError):
-                c.execute(old, ("other", 2, "k3"))
-            c.execute("SELECT * FROM rpt_rn_seq")
-            (row,) = c.fetchall()
-            assert (row["last_no"], row["month_no"], row["day_no"]) == (2, 0, 0)
-            c.execute("SELECT * FROM rpt_rn_report ORDER BY id")
-            for r in c.fetchall():
-                assert (r["month_no"], r["day_no"], r["parts"], rn._extra(r)) == (0, 0, None, "")
+                c.execute(old, ("other", 3, 1, "k4", None))
+            # 不是这一版 V1 建的库：报错停下，什么都不改
+            c.execute(f"UPDATE {HISTORY} SET checksum = 1")
+            before = (shape(), rows("SELECT * FROM rpt_rn_report"), rows(f"SELECT * FROM {HISTORY}"))
+            res = _run_upgrade(name)
+            assert res.returncode != 0 and "more than 1 row" in res.stderr
+            assert (shape(), rows("SELECT * FROM rpt_rn_report"), rows(f"SELECT * FROM {HISTORY}")) == before
         finally:
             c.execute(f"DROP DATABASE IF EXISTS {name}")

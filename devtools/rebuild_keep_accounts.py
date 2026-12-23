@@ -1,8 +1,8 @@
 """保留账户相关表与登记表、按 V1 重建其他表（测试阶段 V1__init.sql 改过表结构，又不想重建账户时用；运维手册 6.3）。
 
-「按 V1」= 按全部建表脚本（V1__init.sql 及之后的增量脚本，ALTER TABLE 接在该表的建表语句后面执行）：
+「按 V1」= 按全部建表脚本（V1__init.sql 及之后只建表的增量脚本）：
 库须已执行到当前全部脚本（用当前版本启动一次服务即自动执行），重建后各脚本的校验和都改成当前的。
-之后的脚本里有建表、改表、初始行之外的语句时本工具不执行（按运维手册 6.2 删除整库重建）。正式库一律不用本工具。
+之后的脚本里有 ALTER 等建表之外的语句时本工具不执行（按运维手册 6.2 删除整库重建）。正式库一律不用本工具。
 
 保留（不删不改）：sn_user、sn_user_factory（账户与授权组织）、sn_factory（生产组织与 MES 对接配置）、
 sn_k3_config（金蝶连接）、flyway_schema_history（迁移记录）。保留的表先逐张与 V1 比对结构（字段、索引），
@@ -55,7 +55,6 @@ REPORT_PREFIX = "rpt_"
 
 _CREATE = re.compile(r"^CREATE TABLE (\w+) ", re.S)
 _INSERT = re.compile(r"^INSERT INTO (\w+)", re.S)
-_ALTER = re.compile(r"^ALTER TABLE (\w+)\s", re.S)
 _AUTO_INCREMENT = re.compile(r"\bAUTO_INCREMENT=(\d+)")
 
 _COLS = (
@@ -80,8 +79,6 @@ class Plan:
     keep: list[str]
     #: V1 的建表顺序，(表名, 语句)
     creates: list[tuple[str, str]]
-    #: 增量脚本里的改表语句：表名 → 语句（按脚本顺序，接在建表语句后面执行）
-    alters: dict[str, list[str]]
     #: V1 里建表之外的语句（sn_sync_state 的初始行），(表名, 语句)
     inserts: list[tuple[str, str]]
     #: 库里现有的 sn_、rpt_ 表
@@ -116,10 +113,10 @@ class Plan:
         return [t for t in self.drop if t not in v1]
 
 
-def v1() -> tuple[list[tuple[str, str]], dict[str, list[str]], list[tuple[str, str]], dict[str, int]]:
-    """全部建表脚本（V1 及之后的增量脚本，按版本顺序）的建表语句、改表语句、初始行与各脚本的校验和。
-    只认 CREATE TABLE、ALTER TABLE、INSERT INTO：有别的语句时不执行（按运维手册 6.2 删除整库重建）。"""
-    creates, alters, inserts, checksums = [], {}, [], {}
+def v1() -> tuple[list[tuple[str, str]], list[tuple[str, str]], dict[str, int]]:
+    """全部建表脚本（V1 及之后的增量脚本，按版本顺序）的建表语句、初始行与各脚本的校验和。
+    只认 CREATE TABLE、INSERT INTO：增量脚本里有 ALTER 等别的语句时不执行（按运维手册 6.2 删除整库重建）。"""
+    creates, inserts, checksums = [], [], {}
     for m in migrations():
         checksums[m.version] = m.checksum()
         for s in m.statements():
@@ -127,21 +124,11 @@ def v1() -> tuple[list[tuple[str, str]], dict[str, list[str]], list[tuple[str, s
                 creates.append((c.group(1), s))
             elif i := _INSERT.match(s):
                 inserts.append((i.group(1), s))
-            elif a := _ALTER.match(s):
-                alters.setdefault(a.group(1), []).append(s)
             else:
                 raise SystemExit(
                     f"V{m.version} 里有不认识的语句：{s[:60]}（本工具只处理建表脚本，按运维手册 6.2 删除整库重建）"
                 )
-    return creates, alters, inserts, checksums
-
-
-def _create(c, table: str, create_sql: str, alters: list[str], name: str | None = None) -> None:
-    """按建表语句建表，再依次执行增量脚本里这张表的改表语句；name 为另用的表名（比对用）。"""
-    to = f"`{name or table}`"
-    c.execute(create_sql.replace(f"CREATE TABLE {table} ", f"CREATE TABLE {to} ", 1))
-    for s in alters:
-        c.execute(_ALTER.sub(f"ALTER TABLE {to} ", s, count=1))
+    return creates, inserts, checksums
 
 
 def _shape(c, table: str) -> tuple[list[tuple], list[tuple], tuple]:
@@ -153,12 +140,12 @@ def _shape(c, table: str) -> tuple[list[tuple], list[tuple], tuple]:
     return cols, idx, tuple(c.fetchone().values())
 
 
-def diff_table(c, table: str, create_sql: str, alters: list[str] | None = None) -> list[str]:
+def diff_table(c, table: str, create_sql: str) -> list[str]:
     """库里的表与 V1 建表语句的差异（字段、索引、引擎与排序规则；注释不比）。"""
     probe = PROBE + table
     c.execute(f"DROP TABLE IF EXISTS `{probe}`")
+    c.execute(create_sql.replace(f"CREATE TABLE {table} ", f"CREATE TABLE `{probe}` ", 1))
     try:
-        _create(c, table, create_sql, alters or [], probe)
         have, want = _shape(c, table), _shape(c, probe)
     finally:
         c.execute(f"DROP TABLE IF EXISTS `{probe}`")
@@ -188,7 +175,7 @@ def diff_table(c, table: str, create_sql: str, alters: list[str] | None = None) 
 
 def inspect(c, keep: tuple[str, ...] = KEEP) -> Plan:
     """只读检查（只建、删比对用的临时表），返回执行计划。"""
-    creates, alters, inserts, checksums = v1()
+    creates, inserts, checksums = v1()
     v1_tables = {t for t, _ in creates}
     bad = [t for t in keep if t not in v1_tables]
     if bad:
@@ -207,11 +194,11 @@ def inspect(c, keep: tuple[str, ...] = KEEP) -> Plan:
         tuple(x.replace("_", "\\_") + "%" for x in PREFIXES),
     )
     existing = [r["t"] for r in c.fetchall()]
-    p = Plan(database, list(keep), creates, alters, inserts, existing, checksums=checksums)
+    p = Plan(database, list(keep), creates, inserts, existing, checksums=checksums)
     sql = dict(creates)
     for t in keep:
         if t in existing:
-            d = diff_table(c, t, sql[t], alters.get(t))
+            d = diff_table(c, t, sql[t])
             if d:
                 p.diffs[t] = d
     for t in existing:
@@ -327,7 +314,7 @@ def auto_increment(c, table: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def carry_over(c, table: str, create_sql: str, alters: list[str] | None = None) -> int:
+def carry_over(c, table: str, create_sql: str) -> int:
     """登记表：原表改名为 tmp_rebuild_old_<表>，按 V1 建新表，同名字段的数据搬过去，自增值接着原表的
     （删掉的行、列的 id 不会被新行占用），删掉原表。返回搬的行数。
     中途失败时原表留在 tmp_rebuild_old_<表>（数据还在），再执行本工具会先拦下（problems）：删掉同名的新表后
@@ -336,7 +323,7 @@ def carry_over(c, table: str, create_sql: str, alters: list[str] | None = None) 
     nxt = auto_increment(c, table)
     # 不先删同名的 tmp_ 表：那是上次失败留下的原数据，有它时改名会报错停下
     c.execute(f"RENAME TABLE `{table}` TO `{old}`")
-    _create(c, table, create_sql, alters or [])
+    c.execute(create_sql)
     have, want = _columns(c, old), _columns(c, table)
     common = [x for x in want if x in have]
     cols = ", ".join(f"`{x}`" for x in common)
@@ -353,7 +340,7 @@ def execute(c, p: Plan) -> None:
     sql = dict(p.creates)
     carried = set()
     for t in p.carry:
-        p.rows[t] = carry_over(c, t, sql[t], p.alters.get(t))
+        p.rows[t] = carry_over(c, t, sql[t])
         carried.add(t)
     for t in p.drop:
         if t not in carried:
@@ -363,7 +350,7 @@ def execute(c, p: Plan) -> None:
         if (t in p.keep and t in p.existing) or t in carried:
             continue
         c.execute(f"DROP TABLE IF EXISTS `{t}`")
-        _create(c, t, ddl, p.alters.get(t, []))
+        c.execute(ddl)
         created.add(t)
     for t, ins in p.inserts:
         if t in created:
