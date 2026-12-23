@@ -17,7 +17,7 @@ log = structlog.get_logger()
 
 def run() -> dict:
     """成功批次记为接收的枚数与批次枚数是否一致；未经转移，同一枚号（号池 id + rev；删号后重新生成的同名 SN
-    是另一枚号，不算）是否在两个成功交付批次（推送、拉取）中；
+    是另一枚号，不算）是否在两个成功交付批次（推送、拉取）中，没发给过 MES 的批次（按单据人工确认时当场建的）不算；
     未确认超过告警时长的批次。人工确认的批次没有回执，单列。问题列入首页告警并留痕。"""
     now = util.now()
     since = now - timedelta(days=2)
@@ -34,7 +34,8 @@ def run() -> dict:
         "SELECT MIN(d.sn) sn, d.rev, COUNT(DISTINCT d.batch_id) n, GROUP_CONCAT(DISTINCT b.batch_no) nos, "
         "MIN(b.factory_code) f "
         "FROM sn_delivery_item d JOIN sn_delivery_batch b ON b.id = d.batch_id WHERE b.batch_type <> 'TRANSFER_OUT' "
-        "AND b.result = 'SUCCESS' AND d.item_id IN (SELECT d2.item_id FROM sn_delivery_item d2 "
+        "AND b.result = 'SUCCESS' AND (b.push_count > 0 OR b.pulled_at IS NOT NULL) "
+        "AND d.item_id IN (SELECT d2.item_id FROM sn_delivery_item d2 "
         "JOIN sn_delivery_batch b2 ON b2.id = d2.batch_id WHERE b2.confirmed_at >= %s) GROUP BY d.item_id, d.rev "
         "HAVING n > 1 "
         "LIMIT 500",

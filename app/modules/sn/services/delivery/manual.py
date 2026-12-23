@@ -37,7 +37,8 @@ def check_manual(reason: str | None, basis: str | None) -> tuple[str, str]:
 
 
 def manual_confirm(cu: CurrentUser, batch_no: str | None, reason: str | None, basis: str | None) -> dict:
-    """人工确认：MES 方确认已全部入库但回执交不上来。批次成功（确认方式「人工」），推送不再重试这一批。"""
+    """人工确认：没有结论（未确认、失败）的批次都可以，不看推送到哪一步、失败原因和推送次数，MES 里有没有由操作人核对。
+    批次成功（确认方式「人工」），推送不再重试这一批，同一 PI 自动接着推后面的号。"""
     r, bs = check_manual(reason, basis)
     with db.tx():
         b = must_batch(batch_no, lock=True)

@@ -74,6 +74,9 @@ export const batchSourceLabel = (c?: string | null) => label("batchSource", c);
 export const batchTypeLabel = (c?: string | null) => label("batchType", c);
 export const confirmMethodLabel = (c?: string | null) => label("confirmMethod", c);
 export const pushStateLabel = (c?: string | null) => label("pushState", c);
+/** 批次推送到哪一步：失败、等待自动重试、等待 MES 回执、自动重试用尽……；正在推送、MES 取走还没回执的为「未确认」。 */
+export const batchProgressLabel = (b: { result: string | null; push_state: string | null }) =>
+  b.result === "UNCONFIRMED" && b.push_state !== "IDLE" ? pushStateLabel(b.push_state) : batchResultLabel(b.result);
 export const taskStateLabel = (c?: string | null) => label("taskState", c);
 export const cfgStatusLabel = (c?: string | null) => label("cfgStatus", c);
 export const leaveStateLabel = (c?: string | null) => label("leaveState", c);

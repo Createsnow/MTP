@@ -1,22 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SAME_TASK_GAP, canBulkConfirm, confirmEach } from "./bulkConfirm.js";
-
-const batch = (result, push_state, fail_code) => ({ result, push_state, fail_code });
-
-test("stopped batches MES may already hold can be ticked", () => {
-  assert.ok(canBulkConfirm(batch("FAILED", "IDLE", "REJECTED")), "整批退回（SN已存在）");
-  assert.ok(canBulkConfirm(batch("FAILED", "IDLE", "RESPONSE_INVALID")), "应答里直接报 SN已存在");
-  assert.ok(canBulkConfirm(batch("FAILED", "IDLE", "BAD_REQUEST")), "MES 用 HTTP 400 报 SN已存在");
-  assert.ok(canBulkConfirm(batch("UNCONFIRMED", "EXHAUSTED", "RECEIPT_TIMEOUT")), "等回执超时、重推用尽");
-});
-
-test("batches in progress, finished or possibly not received by MES cannot be ticked", () => {
-  for (const s of ["IDLE", "WAIT_RECEIPT", "WAIT_RETRY"]) assert.ok(!canBulkConfirm(batch("UNCONFIRMED", s, null)), s);
-  for (const r of ["SUCCESS", "VOIDED"]) assert.ok(!canBulkConfirm(batch(r, "IDLE", "REJECTED")), r);
-  for (const c of ["ADDRESS", "AUTH", "TOO_LARGE"]) assert.ok(!canBulkConfirm(batch("FAILED", "IDLE", c)), c);
-  for (const c of ["NETWORK", "TIMEOUT"]) assert.ok(!canBulkConfirm(batch("UNCONFIRMED", "EXHAUSTED", c)), c);
-});
+import { SAME_TASK_GAP, confirmEach } from "./bulkConfirm.js";
 
 const row = (batch_no, pi_no, more = {}) => ({ batch_no, factory_code: "100", pi_no, batch_type: "NEW", state: "wait", error: "", ...more });
 const states = (rows) => rows.map((r) => r.state);

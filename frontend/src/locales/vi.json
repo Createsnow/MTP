@@ -413,14 +413,14 @@
   "batch": {
     "confirmTitle": "Xác nhận thủ công lô {no}",
     "voidTitle": "Hủy lô {no}",
-    "confirmTip": "Chỉ dùng khi MES xác nhận bằng văn bản đã xử lý hết nhưng không gửi được biên nhận: lô được ghi là thành công (xác nhận thủ công) và không thử lại; SN của lô giao chuyển thành đã đẩy.",
+    "confirmTip": "Lô được ghi là thành công (xác nhận thủ công), không đẩy lại và không thể hoàn tác; SN của lô giao chuyển thành đã đẩy. Hãy kiểm tra trong MES trước: lô mà MES chưa xử lý cũng không được gửi lại sau khi xác nhận.",
     "voidTip": "Chỉ cho lô MES chưa xử lý: SN của lô giao trở về chờ đẩy (chưa vào lô) và được gom lô lại; lô chuyển ra được tạo lại từ chi tiết cũ và tự động đẩy.",
     "basis": "Căn cứ",
-    "basisPlaceholder": "Ví dụ xác nhận bằng văn bản của MES, tối đa 500 ký tự",
+    "basisPlaceholder": "Ví dụ kết quả đối chiếu trong MES hoặc xác nhận bằng văn bản của MES, tối đa 500 ký tự",
     "bulkConfirm": "Xác nhận thủ công đã chọn ({n})",
-    "bulkTip": "Có thể chọn: lô thất bại do MES trả lại hoặc phản hồi bất thường (như “SN已存在”, SN đã tồn tại), và lô đã hết lượt đẩy lại mà vẫn chưa có biên nhận MES.\nKhông thể chọn: lô đang được đẩy; lô dừng do sai địa chỉ, xác thực thất bại, gói tin quá lớn, mất kết nối hoặc chờ phản hồi quá thời gian (MES có thể chưa nhận được, hãy bấm số lô để xử lý từng lô).",
+    "bulkTip": "Mọi lô chưa có kết quả (chưa xác nhận, thất bại) đều có thể chọn, bất kể lý do thất bại hay số lần đẩy.\nChỉ xử lý các lô đã chọn; muốn xử lý một lần toàn bộ SN còn lại của chứng từ, hãy dùng “Xác nhận theo chứng từ”.",
     "bulkTitle": "Xác nhận thủ công: {n} lô, {qty} SN",
-    "bulkWarn": "Kiểm tra từng lô trước: MES có số lô này và số lượng khớp. Không thể hoàn tác sau khi xác nhận: lô được ghi là thành công, không đẩy lại, các SN còn lại của cùng PI tự động được đẩy tiếp.",
+    "bulkWarn": "Không thể hoàn tác sau khi xác nhận: lô được ghi là thành công và không đẩy lại, SN của lô giao chuyển thành đã đẩy, các SN còn lại của cùng PI tự động được đẩy tiếp. Hãy kiểm tra trong MES trước: lô mà MES chưa xử lý cũng không được gửi lại sau khi xác nhận.",
     "bulkState": "Kết quả xử lý",
     "bulkStates": {
       "wait": "Chưa xác nhận",
@@ -431,32 +431,26 @@
     "bulkDone": "Đã xác nhận {n} lô",
     "bulkPartial": "Đã xác nhận {ok} lô; {n} lô chưa thành công, xem “Kết quả xử lý”",
     "billConfirm": "Xác nhận theo chứng từ",
-    "billTip": "Dùng khi MES đã có sẵn toàn bộ SN của chứng từ nên lô nào cũng báo “SN已存在” (SN đã tồn tại): xử lý một lần cho cả chứng từ, không cần xác nhận từng lô.\nKhông dùng cho chứng từ mà MES chỉ có một phần SN.",
-    "billPickTip": "Trước tiên tra số lượng SN theo số chứng từ trong MES, chỉ chọn chứng từ có số lượng khớp với “MES phải có”. Không chọn chứng từ mà MES chỉ có một phần: sau khi xác nhận, các SN còn thiếu sẽ không được đẩy nữa.",
-    "billEmpty": "Không có chứng từ nào bị lô thất bại chặn",
+    "billTip": "Áp dụng cho mọi chứng từ “Chờ xử lý”, bất kể lý do thất bại hay số lần đẩy: sau khi xác nhận, toàn bộ SN chưa đẩy thành công được ghi là đã đẩy, không gửi cho MES nữa, và chứng từ chuyển thành “Đã phân bổ”.",
+    "billPickTip": "Sau khi xác nhận, toàn bộ SN “Chờ xác nhận” được ghi là đã đẩy, không gửi cho MES nữa, và chứng từ chuyển thành “Đã phân bổ”. Trước tiên hãy tra số lượng SN theo số chứng từ trong MES, phải khớp với “MES phải có”: SN mà MES không có cũng không được đẩy nữa sau khi xác nhận.",
+    "billEmpty": "Không có chứng từ chờ xử lý",
     "billPushed": "Đã đẩy",
     "billTodo": "Chờ xác nhận",
     "billExpect": "MES phải có",
-    "billSkipped": "Không xử lý",
-    "billSkip": {
-      "pending": "Chờ phân bổ {n}",
-      "suspended": "Tạm dừng giao {n}",
-      "other": "Lô khác hoặc chuyển {n}"
-    },
-    "billDeleted": "Đã xóa {n} SN, MES có thể vẫn giữ các SN cũ: không chỉ xem số lượng, phải đối chiếu cả SN đầu và SN cuối",
-    "billBlock": {
-      "RESENT": "Không thể xác nhận theo chứng từ: SN của lô {no} đã được đẩy hơn một lần, MES chưa chắc có các SN phía sau. Hãy kiểm tra và xác nhận thủ công lô này trước, rồi xem kết quả lô tiếp theo",
-      "OTHER": "Không thể xác nhận theo chứng từ: lô {no} thất bại không phải vì SN đã tồn tại, hãy xử lý theo lý do",
-      "EMPTY": "Không có SN để xác nhận"
+    "billPush": "Tình trạng đẩy",
+    "billNotSent": "Chưa đẩy",
+    "billNotes": "Lưu ý",
+    "billNote": {
+      "pending": "Còn {n} SN chờ phân bổ, cần phân bổ trước",
+      "suspended": "Trong đó {n} SN đang tạm dừng giao, cũng được xác nhận",
+      "deleted": "Đã xóa {n} SN, MES có thể vẫn giữ các SN cũ; hãy đối chiếu SN đầu và SN cuối"
     },
     "billNext": "Tiếp theo (đã chọn {n})",
     "billBack": "Quay lại chọn",
-    "billWarn": "Không thể hoàn tác sau khi xác nhận: các SN “Chờ xác nhận” được ghi là đã đẩy và không gửi cho MES nữa.",
-    "billChecked": "Đã kiểm tra trong MES theo số chứng từ: số lượng SN của mọi chứng từ trên đều khớp với “MES phải có”",
+    "billWarn": "Không thể hoàn tác sau khi xác nhận: toàn bộ SN “Chờ xác nhận” được ghi là đã đẩy, không gửi cho MES nữa, kể cả SN mà MES không có.",
     "billSubmit": "Xác nhận {n} chứng từ, {qty} SN",
     "billDoing": "Đang xác nhận, còn {n} SN",
     "billDone": "Đã xác nhận {n} chứng từ, {qty} SN",
-    "billPart": "PI này có {n} SN chưa được xử lý: trong lúc đó đang được đẩy hoặc đã có người khác xử lý; hãy quay lại danh sách và kiểm tra lại",
     "billPartial": "Đã xác nhận {qty} SN; {n} chứng từ chưa xong, xem “Kết quả xử lý”"
   },
   "box0832": {

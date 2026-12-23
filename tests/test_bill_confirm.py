@@ -1,4 +1,5 @@
-"""按单据人工确认（5.2.5 第 7 条）：MES 里早就有整张单据的号、每批都报「SN已存在」时，按单据一次处理。"""
+"""按单据人工确认（5.2.5 第 7 条）：所选单据还没推送成功的号一次全部记为已推送，不再发给 MES，单据变为已分配；
+不看推送到哪一步、为什么失败、推送过几次。"""
 
 from __future__ import annotations
 
@@ -8,13 +9,14 @@ import json
 import pymysql
 import pytest
 from conftest import MES, emp, m, mark_bill_stat, ok, uid
-from test_delivery import _expire_wait
 from test_dual_sn import dual_pi
 from test_sn_import import mk, rec, run, xlsx
+from test_transfers import org_direct
 
+from app.core.security import CurrentUser
 from app.modules.sn.services import delivery
 from app.modules.sn.services.delivery import bills
-from app.platform import locks
+from app.platform import locks, mes_client
 
 
 class Held:
@@ -89,6 +91,12 @@ def pushed(sql, no: str) -> int:
     return sql.count("SELECT COUNT(*) FROM sn_item WHERE bill_no = %s AND status = 'PUSHED'", no)
 
 
+def states(w, pi) -> dict[str, str]:
+    """分配页各单据的状态：PENDING 待分配 / PROCESSING 待处理 / ALLOCATED 已分配。"""
+    items = ok(w.api.get(f"/api/allocation/bills?q={pi}", w.admin))["items"]
+    return {r["bill_no"]: r["state"] for r in items}
+
+
 @pytest.mark.parametrize("reply", [True, False])
 def test_bills_confirmed_at_once_without_sending(w, sql, reply):
     """两张单据的号 MES 都有：一次确认完，不再发给 MES；批次、原因、依据、痕迹都留着，每日自检不报告警。"""
@@ -98,14 +106,15 @@ def test_bills_confirmed_at_once_without_sending(w, sql, reply):
         (5, "FAILED", 1, "SN已存在")
     ]
     got = rows(w, pi=pi)
-    assert [(got[x]["pushed"], got[x]["todo"], got[x]["expect"], got[x]["block"]) for x in (a, b)] == [
-        (0, 12, 12, None),
-        (0, 11, 11, None),
-    ]
-    assert got[b]["batch_no"] == first[0]["batch_no"] and got[b]["push_count"] == 1
+    assert [(got[x]["pushed"], got[x]["todo"], got[x]["expect"]) for x in (a, b)] == [(0, 12, 12), (0, 11, 11)]
+    assert {k: got[b][k] for k in ("batch_no", "result", "push_state", "fail_reason")} == {
+        k: first[0][k] for k in ("batch_no", "result", "push_state", "fail_reason")
+    }, "附上挡着该 PI 的批次"
     assert rows(w, pi=pi, bill_no=a[3:]).keys() == {a}, "单据编号按部分字符查"
+    assert set(states(w, pi).values()) == {"PROCESSING"}
     out = ok(confirm(w, org, pi, {a: 12, b: 11}))
     assert out["qty"] == 23 and out["bills"] == []
+    assert states(w, pi) == {a: "ALLOCATED", b: "ALLOCATED"}
     w.push()
     assert len(mes.got) == 1, "除了开头那一批，没有再发给 MES"
     done = batches(sql, pi)
@@ -158,7 +167,7 @@ def test_unpicked_bill_also_in_mes_can_be_confirmed_next(w, sql):
     ok(confirm(w, org, pi, {a: 3}))
     w.push()
     got = rows(w, pi=pi)
-    assert got.keys() == {b} and (got[b]["todo"], got[b]["block"]) == (11, None)
+    assert got.keys() == {b} and (got[b]["todo"], got[b]["result"]) == (11, "FAILED")
     ok(confirm(w, org, pi, {b: 11}))
     w.push()
     assert pushed(sql, a) + pushed(sql, b) == 14
@@ -191,7 +200,7 @@ def test_lock_conflict_returns_what_is_done(w, sql, monkeypatch):
         raise pymysql.err.OperationalError(1205, "Lock wait timeout exceeded")
 
     with monkeypatch.context() as mp:
-        mp.setattr(bills, "_confirm_failed", busy)
+        mp.setattr(bills, "_confirm_batch", busy)
         out = ok(confirm(w, org, pi, {a: 12}))
         assert out["qty"] == 7 and out["bills"] == [{"bill_no": a, "qty": 5}]
         assert confirm(w, org, pi, {a: 5}).code == "CONFLICT_RETRY"
@@ -199,145 +208,316 @@ def test_lock_conflict_returns_what_is_done(w, sql, monkeypatch):
     assert pushed(sql, a) == 12
 
 
-def test_batch_being_resent_meanwhile_is_left_alone(w, sql, monkeypatch):
-    """处理期间有人点了「继续推送」、MES 已收到失败的那一批：不动它，等它的回执。"""
-    org, pi, (a,), _mes = stuck(w, sql, 12)
-    real = bills._confirm_pool
+#: 一张 PI 推送停在各种情形：准备好以后第一批（5 枚）所处的状态
+def _mes(mode: str, **kw):
+    """模拟 MES 按 mode 应答（见 mes_mock.FAULT_MODES），分配后推送。"""
 
-    def resent(*args):
-        sql.exec("UPDATE sn_delivery_batch SET result = 'UNCONFIRMED' WHERE pi_no = %s", pi)
-        return real(*args)
+    def go(w, org, pi):
+        MES.set_fault(org, {"mode": mode, **kw})
+        w.allocate(pi)
+        delivery.run_pending()
+        while mode == "reject" and (box := MES.take_outbox()):
+            for o, r in box:
+                w.mes_receipt(w.receipt_token(o), r)
 
-    monkeypatch.setattr(bills, "_confirm_pool", resent)
-    out = ok(confirm(w, org, pi, {a: 12}))
-    assert out["qty"] == 7 and out["bills"] == []
-    assert [x["result"] for x in batches(sql, pi)] == ["UNCONFIRMED", "SUCCESS"]
-
-
-def refused(w, sql, org, pi, picked, code) -> None:
-    """拒绝，号和批次都没有变。"""
-    before = sql.all("SELECT sn, status, delivery_batch_no FROM sn_item WHERE pi_no = %s ORDER BY id", pi)
-    n = len(batches(sql, pi))
-    assert confirm(w, org, pi, picked).code == code
-    assert sql.all("SELECT sn, status, delivery_batch_no FROM sn_item WHERE pi_no = %s ORDER BY id", pi) == before
-    assert len(batches(sql, pi)) == n
+    return go
 
 
-def test_refused_when_earlier_push_may_have_been_stored(w, sql):
-    """MES 第一次已收下、回执没回来，自动重推才报「SN已存在」：后面的号 MES 没有，不能按单据确认；
-    作废后换批次号再推报的也一样。"""
-    org, pi, (a,) = make(w, 12)
-    MES.set_fault(org, {"mode": "no_receipt"})
+def _waiting_retry(w, org, pi):
+    """没送达，等自动重试（测试里重试间隔为 0，这里改成等着）。"""
+    _mes("http", status=503, retryAfter=600)(w, org, pi)
+
+
+def _idle(w, org, pi):
+    """分配了，推送任务还没轮到。"""
     w.allocate(pi)
-    w.push()
-    no = batches(sql, pi)[0]["batch_no"]
-    MES.clear_fault(org)
-    mes = Held(org)
-    mes.sns = {r["sn"] for r in sql.all("SELECT sn FROM sn_item WHERE delivery_batch_no = %s", no)}
-    _expire_wait(sql, no)
-    w.push()
-    b = batches(sql, pi)[0]
-    assert (b["result"], b["push_count"]) == ("FAILED", 2)
-    assert rows(w, pi=pi)[a]["block"] == "RESENT"
-    refused(w, sql, org, pi, {a: 12}, "BILL_CONFIRM_RESENT")
-    log = sql.one("SELECT * FROM sn_audit WHERE pi_no = %s AND action = 'SN_BATCH_MANUAL' ORDER BY id DESC LIMIT 1", pi)
-    assert (log["result"], log["factory_code"], log["reason"]) == ("FAIL", org, "MES 早已有这些号")
-    # 逐批人工确认这一批后，后面的号 MES 照常收下
-    ok(w.api.post(f"/api/delivery/batches/{no}/confirm", m(reason="r", basis="b"), w.admin))
-    w.push()
-    assert pushed(sql, a) == 12 and {sn for sns in mes.got[1:] for sn in sns}.isdisjoint(mes.sns)
 
 
-def test_refused_when_voided_after_mes_received(w, sql):
-    """等回执时作废、重新组批再推才报「SN已存在」：发送次数虽是 1，号其实是第二次发给 MES。"""
-    org, pi, (a,) = make(w, 12)
-    MES.set_fault(org, {"mode": "no_receipt"})
+def _pulled(w, org, pi):
+    """MES 取走了一批，还没回执。"""
     w.allocate(pi)
-    w.push()
-    MES.clear_fault(org)
-    mes, no = Held(org), batches(sql, pi)[0]["batch_no"]
-    mes.sns = {r["sn"] for r in sql.all("SELECT sn FROM sn_item WHERE delivery_batch_no = %s", no)}
-    ok(w.api.post(f"/api/delivery/batches/{no}/void", m(reason="r", basis="b"), w.admin))
-    w.push()
-    assert [(x["result"], x["push_count"]) for x in batches(sql, pi)] == [("VOIDED", 1), ("FAILED", 1)]
-    assert rows(w, pi=pi)[a]["block"] == "RESENT"
-    refused(w, sql, org, pi, {a: 12}, "BILL_CONFIRM_RESENT")
+    ok(w.mes_next(w.mes_account(org)[0]))
 
 
-def test_batch_built_by_mes_pull(w, sql):
-    """MES 拉取的批次被 ③ 回执退回「SN已存在」同样可以；再推一次又被退回就是第二次发给 MES，不行。"""
-    org, pi, (a,) = make(w, 7)
-    mes = Held(org)
-    mes.hold(sql, a)
-    w.allocate(pi)
-    token, _ = w.mes_account(org)
-    no = ok(w.mes_next(token))["batch"]["batchNo"]
-    ng = {"batchNo": no, "code": "NG", "message": "SN已存在", "processedAt": "2026-12-23 10:00:00.000"}
-    w.mes_receipt(token, ng)
-    b = batches(sql, pi)[0]
-    assert (b["source"], b["result"], b["push_count"]) == ("PULL", "FAILED", 0)
-    got = rows(w, pi=pi)[a]
-    assert (got["todo"], got["block"]) == (7, None)
+def _resent(w, org, pi):
+    """推送过不止一次：MES 退回后点「继续推送」，又退回。"""
+    _mes("reject", message="SN已存在")(w, org, pi)
     ok(w.api.post("/api/delivery/resume", m(factory_code=org, key=pi), w.admin))
     w.push()
-    assert batches(sql, pi)[0]["push_count"] == 1 and rows(w, pi=pi)[a]["block"] == "RESENT"
-    ok(w.api.post(f"/api/delivery/batches/{no}/confirm", m(reason="r", basis="b"), w.admin))
+
+
+STUCK = {
+    "未推送": (_idle, None),
+    "等回执": (_mes("no_receipt"), ("UNCONFIRMED", "WAIT_RECEIPT")),
+    "等重试": (_waiting_retry, ("UNCONFIRMED", "WAIT_RETRY")),
+    "重试用尽": (_mes("drop"), ("UNCONFIRMED", "EXHAUSTED")),
+    "MES取走": (_pulled, ("UNCONFIRMED", "IDLE")),
+    "SN已存在": (_mes("reject", message="SN已存在"), ("FAILED", "IDLE")),
+    "其他原因退回": (_mes("reject", message="物料编码不存在"), ("FAILED", "IDLE")),
+    "认证失败": (_mes("http", status=401), ("FAILED", "IDLE")),
+    "应答不符": (_mes("bad_response"), ("FAILED", "IDLE")),
+    "退回两次": (_resent, ("FAILED", "IDLE")),
+}
+#: 第一批 MES 已收到或已取走、还没给结论
+AT_MES = {"等回执", "MES取走"}
+
+
+def sent_after(org, n: int) -> set[str]:
+    """第 n 次以后发给 MES 的号。"""
+    return {x["sn"] for r in MES.received[n:] if r["org"] == org for x in r["batch"]["items"]}
+
+
+@pytest.mark.parametrize("how", STUCK)
+def test_any_state_can_be_confirmed(w, sql, how):
+    """推送到哪一步、为什么失败、推送过几次都能确认：两张单据一次变为已分配，确认后不再发给 MES。"""
+    go, first = STUCK[how]
+    org, pi, (a, b) = make(w, 3, 11)
+    go(w, org, pi)
+    assert [(x["qty"], x["result"], x["push_state"]) for x in batches(sql, pi)] == ([(5, *first)] if first else [])
+    got = rows(w, pi=pi)
+    assert [(got[x]["todo"], got[x]["result"], got[x]["push_state"]) for x in (a, b)] == [
+        (3, *(first or (None, None))),
+        (11, *(first or (None, None))),
+    ]
+    MES.clear_fault(org)
+    n = len(MES.received)
+    assert ok(confirm(w, org, pi, {a: 3, b: 11}))["bills"] == []
+    assert states(w, pi) == {a: "ALLOCATED", b: "ALLOCATED"} and rows(w, pi=pi) == {}
     w.push()
-    assert rows(w, pi=pi)[a]["block"] is None, "人工确认这一批后，下一批第一次就被退回"
-    ok(confirm(w, org, pi, {a: 2}))
-    assert pushed(sql, a) == 7
+    assert len(MES.received) == n and {x["result"] for x in batches(sql, pi)} == {"SUCCESS"}
 
 
-def test_refused_for_other_reasons_or_nothing_stuck(w, sql):
-    org, pi, (a,), _mes = stuck(w, sql, 7, message="物料编码不存在")
-    assert rows(w, pi=pi)[a]["block"] == "OTHER"
-    refused(w, sql, org, pi, {a: 7}, "BILL_CONFIRM_BLOCKED")
+@pytest.mark.parametrize("how", STUCK)
+def test_any_state_can_be_confirmed_one_bill_at_a_time(w, sql, how):
+    """只确认其中一张：这张变为已分配，它的号不再发给 MES；没选的不动，照常推送或接着确认。"""
+    go, first = STUCK[how]
+    org, pi, (a, b) = make(w, 3, 11)
+    go(w, org, pi)
+    MES.clear_fault(org)
+    MES.take_outbox()
+    n = len(MES.received)
+    ok(confirm(w, org, pi, {a: 3}))
+    assert states(w, pi) == {a: "ALLOCATED", b: "PROCESSING"}
+    old = batches(sql, pi)[0]
+    mine = {r["sn"] for r in sql.all("SELECT sn FROM sn_item WHERE bill_no = %s", a)}
+    if how in AT_MES:
+        # 原批次等 MES 的结论，其间后面的号照旧不发
+        assert (old["result"], old["push_state"]) == first
+        w.push()
+        assert len(MES.received) == n or how == "MES取走"
+        assert not sent_after(org, n) & mine
+        ok(confirm(w, org, pi, {b: 11 - pushed(sql, b)}))
+    else:
+        assert first is None or old["result"] == "VOIDED"
+        w.push()
+        assert not sent_after(org, n) & mine and len(sent_after(org, n)) == 11
+    assert states(w, pi) == {a: "ALLOCATED", b: "ALLOCATED"} and pushed(sql, a) + pushed(sql, b) == 14
+
+
+@pytest.mark.parametrize("receipt", ["OK", "NG"])
+def test_receipt_arrives_after_bill_split_from_waiting_batch(w, sql, receipt):
+    """MES 已收到、等回执的批次只确认了其中一张单据，随后回执才到：没选的按回执走，确认过的不受影响；
+    确认过的号在两个成功批次里，但只发过一次，每日自检不报告警。"""
+    org, pi, (a, b) = make(w, 3, 2)
+    _mes("no_receipt")(w, org, pi)
+    no = batches(sql, pi)[0]["batch_no"]
+    ok(confirm(w, org, pi, {a: 3}))
+    r = {"batchNo": no, "code": receipt, "message": "处理完", "processedAt": "2026-12-23 10:00:00.000"}
+    assert ok(w.mes_receipt(w.receipt_token(org), r))["batchResult"] == ("SUCCESS" if receipt == "OK" else "FAILED")
+    MES.clear_fault(org)
+    if receipt == "NG":
+        assert states(w, pi) == {a: "ALLOCATED", b: "PROCESSING"}
+        ok(confirm(w, org, pi, {b: 2}))
+    assert states(w, pi) == {a: "ALLOCATED", b: "ALLOCATED"}
+    delivery.self_check()
+    assert sql.count("SELECT COUNT(*) FROM sn_delivery_alert WHERE alert_type = 'CHECK'") == 0
+
+
+@pytest.mark.parametrize("both", [True, False])
+def test_confirmed_while_batch_is_being_sent(w, sql, monkeypatch, both):
+    """批次正在发送时确认：MES 随后的应答不把它改回去；没选的单据换新批次推送。"""
+    org, pi, (a, b) = make(w, 3, 11)
+    real = mes_client.send
+    seen: list[str] = []
+
+    def send(t, batch_no, body_gz, attempt, ping=False):
+        seen.append(batch_no)
+        if len(seen) == 1:
+            ok(confirm(w, org, pi, {a: 3, b: 11} if both else {a: 3}))
+        return real(t, batch_no, body_gz, attempt, ping)
+
+    monkeypatch.setattr(mes_client, "send", send)
+    w.allocate(pi)
+    w.push()
+    assert states(w, pi) == {a: "ALLOCATED", b: "ALLOCATED"}
+    assert len(seen) == (1 if both else 4)
+    assert [x["result"] for x in batches(sql, pi)][0] == ("SUCCESS" if both else "VOIDED")
+
+
+def test_sns_taken_by_push_meanwhile_are_continued(w, sql, monkeypatch):
+    """处理期间推送把没入批的号取走建批：返回剩余枚数，照它接着调就能处理完；一枚都没处理成时按稍后重试报错。"""
     org, pi, (a,) = make(w, 7)
     w.allocate(pi)
-    assert rows(w, pi=pi) == {}, "PI 没有失败批次：照常推送，不列出"
-    refused(w, sql, org, pi, {a: 7}, "BILL_CONFIRM_BLOCKED")
+    real = bills._confirm_pool
+
+    def taken(*args):
+        delivery.batches.build_delivery(CurrentUser.system(), org, pi, "PUSH")
+        return real(*args)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(bills, "_confirm_pool", taken)
+        out = ok(confirm(w, org, pi, {a: 7}))
+        assert (out["qty"], out["bills"]) == (2, [{"bill_no": a, "qty": 5}])
+        assert ok(confirm(w, org, pi, {a: 5}))["bills"] == []
+    assert states(w, pi) == {a: "ALLOCATED"}
+    org, pi, (a,) = make(w, 5)
+    w.allocate(pi)
+    monkeypatch.setattr(bills, "_confirm_pool", taken)
+    assert confirm(w, org, pi, {a: 5}).code == "CONFLICT_RETRY"
 
 
-@pytest.mark.parametrize(
-    ("text", "code", "hit"),
-    [
-        ("SN已存在", "REJECTED", True),
-        ("HTTP 200 但应答 code 不是 OK（收到 NG）：SN 已存在，请勿重复提交", "RESPONSE_INVALID", True),
-        ("序列号重复：P000001", "BAD_REQUEST", True),
-        ("SN P000001 already exists", "HTTP_409", True),
-        ("Duplicate entry", "REJECTED", True),
-        ("PI 不存在，SN已存在", "REJECTED", True),
-        ("物料不存在", "REJECTED", False),
-        ("PI does not exist", "REJECTED", False),
-        ("MES 整批退回", "REJECTED", False),
-        (None, "REJECTED", False),
-        ("账户已存在异常", "AUTH", False),
-        ("批次已存在，内容不同", "CONTENT_MISMATCH", False),
-    ],
-)
-def test_reason_says_sn_exists(text, code, hit):
-    assert bills._exists({"fail_reason": text, "fail_code": code}) is hit
-
-
-def test_only_counted_sns_are_confirmed(w, sql):
-    """待分配、暂停交付的号不处理；页面上看到的枚数变了就拒绝，不把没核对过的号一起确认。"""
+def test_suspended_and_pending_sns(w, sql):
+    """暂停交付的号照样记为已推送并解除暂停；待分配的号还没有生产组织，不处理，单据仍是待分配。"""
     org, pi, (a, b), mes = stuck(w, sql, 7, 6)
-    # b 的一枚暂停、两枚待分配
     ids = [r["id"] for r in sql.all("SELECT id FROM sn_item WHERE bill_no = %s ORDER BY id", b)]
     sql.exec("UPDATE sn_item SET suspend = 'CHANGE' WHERE id = %s", ids[0])
     sql.exec("UPDATE sn_item SET status = 'PENDING_ALLOC', factory_code = NULL WHERE id IN (%s, %s)", *ids[1:3])
     mark_bill_stat(sql)
     r = rows(w, pi=pi)[b]
-    assert (r["todo"], r["expect"], r["suspended"], r["pending"], r["other"], r["block"]) == (3, 3, 1, 2, 0, None)
-    refused(w, sql, org, pi, {a: 7, b: 4}, "BILL_CONFIRM_CHANGED")
-    assert confirm(w, org, pi, {uid("NO"): 1}).code == "BILL_CONFIRM_CHANGED"
-    assert ok(confirm(w, org, pi, {a: 7, b: 3}))["qty"] == 10
+    assert (r["todo"], r["expect"], r["suspended"], r["pending"]) == (4, 4, 1, 2)
+    assert ok(confirm(w, org, pi, {a: 7, b: 4}))["qty"] == 11
     w.push()
-    assert len(mes.got) == 1 and pushed(sql, a) == 7 and pushed(sql, b) == 3
-    assert {
-        (x["status"], x["suspend"])
-        for x in sql.all("SELECT status, suspend FROM sn_item WHERE id IN (%s, %s, %s)", *ids[:3])
-    } == {("TO_PUSH", "CHANGE"), ("PENDING_ALLOC", None)}
+    assert len(mes.got) == 1 and pushed(sql, a) == 7 and pushed(sql, b) == 4
+    assert states(w, pi) == {a: "ALLOCATED", b: "PENDING"}
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE pi_no = %s AND suspend IS NOT NULL", pi) == 0
+    was = "SELECT qty FROM sn_audit WHERE pi_no = %s AND action = 'SN_BATCH_MANUAL' AND detail LIKE '%%was=SUSPENDED'"
+    assert sql.scalar(was, pi) == 1
+
+
+def test_whole_bill_suspended_stays_allocated(w, sql):
+    """反审核、一枚都没推送过的单据：确认后变为已分配；再同步订单也不会又暂停。"""
+    org, pi, (a,) = make(w, 6)
+    w.allocate(pi)
+    w.touch(a, status="D")
+    w.compare()
+    assert rows(w, pi=pi)[a]["suspended"] == 6 and rows(w, pi=pi)[a]["batch_no"] is None
+    ok(confirm(w, org, pi, {a: 6}))
+    w.compare()
+    assert states(w, pi) == {a: "ALLOCATED"}
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE bill_no = %s AND suspend IS NOT NULL", a) == 0
+
+
+def test_todo_grown_meanwhile_is_refused(w, sql):
+    """待确认的号比页面上看到的多了：拒绝，什么都不改；少了照常处理；都处理完了、没有的单据不报错。"""
+    org, pi, (a, b), _mes = stuck(w, sql, 7, 6)
+    before = sql.all("SELECT sn, status, delivery_batch_no FROM sn_item WHERE pi_no = %s ORDER BY id", pi)
+    r = confirm(w, org, pi, {a: 7, b: 5})
+    assert r.code == "BILL_CONFIRM_CHANGED" and b in r["message"] and "6 枚" in r["message"]
+    assert sql.all("SELECT sn, status, delivery_batch_no FROM sn_item WHERE pi_no = %s ORDER BY id", pi) == before
+    log = sql.one("SELECT * FROM sn_audit WHERE pi_no = %s AND action = 'SN_BATCH_MANUAL' ORDER BY id DESC LIMIT 1", pi)
+    assert (log["result"], log["factory_code"], log["reason"]) == ("FAIL", org, "MES 早已有这些号")
+    assert ok(confirm(w, org, pi, {a: 9, b: 6}))["qty"] == 13
+    out = ok(confirm(w, org, pi, {a: 7, uid("NO"): 1}))
+    assert (out["qty"], out["bills"]) == (0, [])
+
+
+def test_transferred_and_remapped_sns(w, sql):
+    """转移、改挂待重推的号同样处理：批次类型、转移单号照旧，MES 持有组织记为现在的生产组织。"""
+    org, pi, (a, b) = make(w, 3, 4)
+    w.allocate(pi)
+    w.push()
+    to = w.org(uid("O")[:10])
+    w.enable_mes(to, batch_size=50)
+    MES.set_fault(to, {"mode": "reject", "message": "SN已存在"})
+    doc = ok(org_direct(w, org, pi, a, to))["transfer_no"]
+    # b 的号改挂待重推：两枚暂停交付
+    sql.exec(
+        "UPDATE sn_item SET status = 'TO_PUSH', push_type = 'REASSIGN', delivery_batch_no = NULL, rev = rev + 1 "
+        "WHERE bill_no = %s",
+        b,
+    )
+    sql.exec("UPDATE sn_item SET suspend = 'CHANGE' WHERE bill_no = %s ORDER BY id LIMIT 2", b)
+    mark_bill_stat(sql)
+    w.push()
+    got = rows(w, pi=pi)
+    assert [(got[x]["factory_code"], got[x]["todo"], got[x]["result"]) for x in (a, b)] == [
+        (to, 3, "FAILED"),
+        (org, 4, None),
+    ]
+    ok(confirm(w, to, pi, {a: 3}))
+    ok(confirm(w, org, pi, {b: 4}))
+    assert states(w, pi) == {a: "ALLOCATED", b: "ALLOCATED"}
+    kinds = {
+        (x["batch_type"], x["qty"], x["transfer_doc_no"]) for x in batches(sql, pi) if x["confirm_method"] == "MANUAL"
+    }
+    assert kinds == {("TRANSFER_IN", 3, doc), ("REMAP", 2, None)}
+    assert sql.all(
+        "SELECT bill_no, mes_holder, COUNT(*) n FROM sn_item WHERE pi_no = %s GROUP BY 1, 2 ORDER BY 1", pi
+    ) == [
+        {"bill_no": a, "mes_holder": to, "n": 3},
+        {"bill_no": b, "mes_holder": org, "n": 4},
+    ]
+
+
+def test_transfer_batch_split_keeps_transfer_no(w, sql):
+    """转移的批次拆开：两边都带转移单号，没选的单据照原类型重建推送。"""
+    org, pi, (a, b) = make(w, 3, 2)
+    _mes("reject", message="SN已存在")(w, org, pi)
+    sql.exec(
+        "UPDATE sn_delivery_batch SET batch_type = 'TRANSFER_IN', transfer_kind = 'ORG_TRANSFER', "
+        "transfer_doc_no = 'ZZ-1' WHERE pi_no = %s",
+        pi,
+    )
+    sql.exec("UPDATE sn_item SET push_type = 'REASSIGN', transfer_from_org = 'X' WHERE pi_no = %s", pi)
+    MES.clear_fault(org)
+    ok(confirm(w, org, pi, {a: 3}))
+    w.push()
+    assert [(x["bills"], x["batch_type"], x["result"], x["transfer_doc_no"]) for x in batches(sql, pi)] == [
+        (f"{a},{b}", "TRANSFER_IN", "VOIDED", "ZZ-1"),
+        (a, "TRANSFER_IN", "SUCCESS", "ZZ-1"),
+        (b, "TRANSFER_IN", "SUCCESS", "ZZ-1"),
+    ]
+    assert states(w, pi) == {a: "ALLOCATED", b: "ALLOCATED"}
+
+
+def test_org_just_connected_to_mes(w, sql):
+    """组织刚开启对接 MES，早先分配的号都变成待推送：确认一张，别的单据不会跟着推送。"""
+    org, pi, (a, b) = make(w, 3, 4)
+    ok(w.api.post(f"/api/factories/{org}/mes-toggle", m(enabled=False), w.admin))
+    w.allocate(pi)
+    ok(w.api.post(f"/api/factories/{org}/mes-toggle", m(enabled=True), w.admin))
+    n = len(MES.received)
+    assert states(w, pi) == {a: "PROCESSING", b: "PROCESSING"}
+    ok(confirm(w, org, pi, {a: 3}))
+    w.push()
+    assert states(w, pi) == {a: "ALLOCATED", b: "PROCESSING"} and len(MES.received) == n
+
+
+def test_batch_missing_from_database(w, sql):
+    """号上记着批次号、批次却不在库里（号从别的库带来）：推不出去，也没有批次可以人工确认，按单据照样能处理。"""
+    org, pi, (a, b) = make(w, 3, 4)
+    w.allocate(pi)
+    sql.exec(
+        "UPDATE sn_item SET delivery_batch_no = IF(bill_no = %s, 'PS-X-20260101-000001', NULL) WHERE pi_no = %s", a, pi
+    )
+    ok(confirm(w, org, pi, {a: 3}))
+    assert states(w, pi) == {a: "ALLOCATED", b: "PROCESSING"}
+    assert [(x["bills"], x["qty"], x["confirm_method"]) for x in batches(sql, pi)] == [(a, 3, "MANUAL")]
+
+
+@pytest.mark.parametrize("how", [k for k, v in STUCK.items() if v[1]])
+def test_single_batch_confirm_in_any_state(w, sql, how):
+    """单批人工确认同样不看推送到哪一步、为什么失败：这一批记为已推送，单据没有别的号要推时变为已分配。"""
+    go, first = STUCK[how]
+    org, pi, (a,) = make(w, 5)
+    go(w, org, pi)
+    no = batches(sql, pi)[0]["batch_no"]
+    assert states(w, pi) == {a: "PROCESSING"}
+    r = ok(w.api.post(f"/api/delivery/batches/{no}/confirm", m(reason="r", basis="b"), w.admin))
+    assert (r["result"], r["confirm_method"]) == ("SUCCESS", "MANUAL")
+    assert states(w, pi) == {a: "ALLOCATED"}
+    r = w.api.post(f"/api/delivery/batches/{no}/confirm", m(reason="r", basis="b"), w.admin)
+    assert r.code == "BATCH_NOT_PENDING", "已有结论的批次不用再确认"
 
 
 def test_list_marks_bills_with_replaced_sns(w, sql):
@@ -365,7 +545,7 @@ def test_list_marks_bills_with_replaced_sns(w, sql):
     w.allocate(pi)
     assert deleted() == {a: 0, b: 0, c: 8} and not mes.sns & set(new)
     row = rows(w, pi=pi)[c]
-    assert (row["todo"], row["expect"], row["block"]) == (8, 8, None), "只看枚数看不出来"
+    assert (row["todo"], row["expect"]) == (8, 8), "只看枚数看不出来"
 
 
 def test_suspended_bills_in_shared_batch(w, sql):
@@ -375,7 +555,7 @@ def test_suspended_bills_in_shared_batch(w, sql):
         w.touch(no, status="D")
     w.compare()
     got = rows(w, pi=pi)
-    assert (got[a]["todo"], got[b]["todo"], got[b]["suspended"]) == (3, 2, 9)
+    assert (got[a]["todo"], got[b]["todo"], got[b]["suspended"]) == (3, 11, 9)
     ok(confirm(w, org, pi, {a: 3}))
     w.push()
     assert len(mes.got) == 1 and pushed(sql, a) == 3
@@ -436,12 +616,16 @@ def test_scope_roles_and_input(w, sql):
     assert pushed(sql, a) == 7
 
 
-def test_list_puts_ready_bills_first_and_pages(w, sql):
-    """能按单据确认的在前，再按 PI、单据编号；翻页衔接。"""
+def test_list_puts_stopped_pis_first_and_pages(w, sql):
+    """推送已停下的 PI 在前，再按 PI、单据编号；翻页衔接。推送中的也列出。"""
+    org0, p0, (z,) = make(w, 7)
+    _mes("no_receipt")(w, org0, p0)
     org, p1, (a,), _ = stuck(w, sql, 7, message="物料编码不存在")
     _, p2, (b, c), _ = stuck(w, sql, 7, 3)
-    got = ok(w.api.get("/api/delivery/bills?page_size=2", w.admin))
-    assert got["total"] == 3 and [x["bill_no"] for x in got["items"]] == [b, c]
-    assert [x["bill_no"] for x in ok(w.api.get("/api/delivery/bills?page_size=2&page=2", w.admin))["items"]] == [a]
+    stopped = [x for _p, nos in sorted([(p1, [a]), (p2, [b, c])]) for x in nos]
+    got = ok(w.api.get("/api/delivery/bills?page_size=3", w.admin))
+    assert got["total"] == 4 and [x["bill_no"] for x in got["items"]] == stopped
+    assert [x["bill_no"] for x in ok(w.api.get("/api/delivery/bills?page_size=3&page=2", w.admin))["items"]] == [z]
+    assert rows(w, pi=p0)[z]["push_state"] == "WAIT_RECEIPT"
     assert rows(w, factory_code=org).keys() == {a} and rows(w, pi=p2[3:]).keys() == {b, c}
     assert rows(w, pi=p1, bill_no=b) == {} == rows(w, pi=p2, page=9)

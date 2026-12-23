@@ -59,10 +59,9 @@ test("network failure or expired login stops; the rest stay unprocessed", async 
   }
 });
 
-test("SNs handled elsewhere meanwhile are reported", async () => {
+test("SNs confirmed by MES meanwhile count as done", async () => {
   const rows = [row("A", 12), row("B", 4, "P2")];
   const qty = await confirmBills(rows, async (_org, pi, bills) => ({ qty: pi === "P1" ? 7 : qtyOf(bills), bills: [] }));
   assert.equal(qty, 11);
-  assert.deepEqual(states(rows), ["part", "ok"]);
-  assert.equal(rows[0].missed, 5);
+  assert.deepEqual(states(rows), ["ok", "ok"], "后端说没有剩的就是处理完了");
 });

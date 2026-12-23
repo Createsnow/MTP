@@ -413,14 +413,14 @@
   "batch": {
     "confirmTitle": "Confirm batch {no} manually",
     "voidTitle": "Void batch {no}",
-    "confirmTip": "Use only when MES confirms in writing that everything was processed but cannot send a receipt: the batch becomes succeeded (confirmed manually) and is not retried; SNs of a delivery batch become pushed.",
+    "confirmTip": "The batch becomes succeeded (confirmed manually) and is not pushed again; this cannot be undone. SNs of a delivery batch become pushed. Check in MES first: a batch MES has not processed is never sent again after confirming.",
     "voidTip": "Only for batches MES has not processed: SNs of a delivery batch go back to to-push (unbatched) and are re-batched; a transfer-out batch is rebuilt from its items and pushed automatically.",
     "basis": "Basis",
-    "basisPlaceholder": "e.g. written confirmation from MES, at most 500 characters",
+    "basisPlaceholder": "e.g. what you checked in MES or a written confirmation from MES, at most 500 characters",
     "bulkConfirm": "Confirm selected manually ({n})",
-    "bulkTip": "Can be ticked: batches that failed because MES rejected them or answered abnormally (e.g. “SN已存在”, SN already exists), and batches whose MES receipt timed out after all re-pushes.\nCannot be ticked: batches still being pushed; batches stopped by a wrong address, failed authentication, an oversized message, a broken connection or a response timeout (MES may not have received them; open the batch number and handle them one by one).",
+    "bulkTip": "Every batch without a result yet (Unconfirmed or Failed) can be ticked, whatever the failure reason or the number of pushes.\nOnly the ticked batches are handled; to handle all remaining SNs of a bill at once, use “Confirm by bill”.",
     "bulkTitle": "Confirm manually: {n} batches, {qty} SNs",
-    "bulkWarn": "Check every batch first: MES has this batch number with the same quantity. Confirming cannot be undone: the batch becomes succeeded and is not pushed again, and the remaining SNs of the same PI continue to be pushed automatically.",
+    "bulkWarn": "Confirming cannot be undone: the batches become succeeded and are not pushed again, SNs of delivery batches become pushed, and the remaining SNs of the same PI continue to be pushed automatically. Check in MES first: batches MES has not processed are never sent again after confirming.",
     "bulkState": "Outcome",
     "bulkStates": {
       "wait": "Not confirmed yet",
@@ -431,32 +431,26 @@
     "bulkDone": "{n} batches confirmed",
     "bulkPartial": "{ok} batches confirmed; {n} not confirmed, see “Outcome”",
     "billConfirm": "Confirm by bill",
-    "billTip": "For bills whose SNs are all in MES already, so that every batch fails with “SN已存在” (SN already exists): the whole bill is handled at once instead of batch by batch.\nNot for bills of which MES has only some of the SNs.",
-    "billPickTip": "First look up the SN count of each bill in MES, and tick only the bills whose count equals “Expected in MES”. Do not tick bills of which MES has only some of the SNs: after confirming, the missing ones are never pushed.",
-    "billEmpty": "No bills are blocked by a failed batch",
+    "billTip": "Works for every bill in state “To handle”, whatever the failure reason or the number of pushes: after confirming, all SNs not yet pushed successfully become pushed and are not sent to MES, and the bill becomes “Allocated”.",
+    "billPickTip": "After confirming, all SNs under “To confirm” become pushed and are not sent to MES, and the bill becomes “Allocated”. First look up the SN count of each bill in MES; it should equal “Expected in MES”: SNs that MES does not have are never pushed after confirming.",
+    "billEmpty": "No bills to handle",
     "billPushed": "Pushed",
     "billTodo": "To confirm",
     "billExpect": "Expected in MES",
-    "billSkipped": "Not handled",
-    "billSkip": {
-      "pending": "Unallocated {n}",
-      "suspended": "Delivery on hold {n}",
-      "other": "Other batches or transfers {n}"
-    },
-    "billDeleted": "{n} SNs were deleted here, so MES may still have the old ones: do not rely on the count alone, compare the first and last SN too",
-    "billBlock": {
-      "RESENT": "Cannot be confirmed by bill: the SNs of batch {no} were pushed more than once, so MES may not have the later ones. Check this batch and confirm it manually first, then see how the next batch turns out",
-      "OTHER": "Cannot be confirmed by bill: batch {no} did not fail because its SNs already exist; handle it according to the reason",
-      "EMPTY": "No SNs to confirm"
+    "billPush": "Push progress",
+    "billNotSent": "Not pushed yet",
+    "billNotes": "Notes",
+    "billNote": {
+      "pending": "Unallocated: {n}; allocate them first",
+      "suspended": "On delivery hold: {n}; confirmed as well",
+      "deleted": "SNs deleted here: {n}; MES may still have the old ones, so compare the first and last SN"
     },
     "billNext": "Next ({n} selected)",
     "billBack": "Back to selection",
-    "billWarn": "Confirming cannot be undone: the SNs under “To confirm” become pushed and are never sent to MES.",
-    "billChecked": "Checked in MES by bill number: the SN count of every bill above equals “Expected in MES”",
+    "billWarn": "Confirming cannot be undone: all SNs under “To confirm” become pushed and are not sent to MES, including any that MES does not have.",
     "billSubmit": "Confirm {n} bills, {qty} SNs",
     "billDoing": "Confirming, {n} SNs left",
     "billDone": "{n} bills confirmed, {qty} SNs",
-    "billPart": "{n} SNs of this PI were not handled: they were being pushed or were handled by someone else meanwhile; go back to the list and check again",
     "billPartial": "{qty} SNs confirmed; {n} bills not finished, see “Outcome”"
   },
   "box0832": {

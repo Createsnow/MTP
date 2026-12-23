@@ -74,7 +74,6 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "@/api";
-import { canBulkConfirm } from "@/bulkConfirm.js";
 import { useAuthStore } from "@/stores/auth";
 import { usePaged } from "@/composables/usePaged";
 import { useFactories } from "@/composables/useFactories";
@@ -87,6 +86,7 @@ import FactorySelect from "@/components/FactorySelect.vue";
 import HelpTip from "@/components/HelpTip.vue";
 import BatchBillConfirmDialog from "@/components/batch/BatchBillConfirmDialog.vue";
 import BatchBulkConfirmDialog from "@/components/batch/BatchBulkConfirmDialog.vue";
+import { canConfirm } from "@/utils/batch";
 import { trimmed } from "./filters";
 
 const props = defineProps<{ init: { factory_code: string; pi: string; batch_no: string; transfer_no: string } }>();
@@ -103,7 +103,7 @@ const { items, state, load: fetchPage, onSize } = usePaged<any>((q) => api.deliv
 /** 批量人工确认的勾选，只算当前页还能确认的批次：翻页、重新查询时清空；刷新时保留，其间已确认的自动去掉 */
 const bulk = ref<InstanceType<typeof BatchBulkConfirmDialog> | null>(null);
 const pickedNos = ref(new Set<string>());
-const pickable = (b: any) => canBulkConfirm(b) && store.canWrite(b.factory_code);
+const pickable = (b: any) => canConfirm(b) && store.canWrite(b.factory_code);
 const pickables = computed(() => items.value.filter(pickable));
 const picked = computed(() => pickables.value.filter((b) => pickedNos.value.has(b.batch_no)));
 function pick(rows: any[], on: boolean) {

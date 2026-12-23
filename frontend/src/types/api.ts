@@ -315,8 +315,8 @@ export interface DeliveryBatch {
   created_at: string;
 }
 
-/** 按单据人工确认：PI 被失败批次挡住、还有号没推成功的单据 */
-export interface StuckBill {
+/** 按单据人工确认：还有号没推送成功的单据 */
+export interface UnpushedBill {
   factory_code: string;
   pi_no: string;
   bill_no: string;
@@ -324,19 +324,16 @@ export interface StuckBill {
   pushed: number;
   todo: number;
   expect: number;
-  /** 不处理的：待分配、暂停交付、在其他批次或转移的 */
+  /** 待分配的（不在待确认内）；待确认里暂停交付的 */
   pending: number;
   suspended: number;
-  other: number;
   /** 分配以后删掉、单据现在也没有的号：MES 里可能还是这些旧号，枚数一致时号也不一样 */
   deleted: number;
-  /** 不能按单据确认的原因；可以时为 null */
-  block: "RESENT" | "OTHER" | "EMPTY" | null;
-  /** 挡住这张 PI 的失败批次 */
-  batch_no: string;
+  /** 挡着这张 PI 的批次：已停下的优先，其次最早的；没有时为 null */
+  batch_no: string | null;
+  result: string | null;
+  push_state: string | null;
   fail_reason: string | null;
-  push_count: number;
-  repush_count: number;
 }
 
 // ---------------- 登记管理 · 0832箱号登记（2026-12-15）

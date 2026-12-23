@@ -2,16 +2,6 @@
  * 交付批次「批量人工确认」的纯逻辑（不依赖 Vue，便于测试）；页面在 components/batch/BatchBulkConfirmDialog.vue。
  */
 
-/** MES 可能没收到的失败：误确认后号记为已推送、不再推，MES 就收不到了，所以批量时不能勾选；核实已入库的可单批确认。 */
-const MAYBE_LOST = new Set(["ADDRESS", "AUTH", "TOO_LARGE", "NETWORK", "TIMEOUT"]);
-
-/**
- * 能否批量确认：已停下的批次（失败，或自动重试用尽仍未确认）；正在推送、等回执、等重试的不能。
- * @param {{ result: string, push_state: string, fail_code?: string | null }} b
- */
-export const canBulkConfirm = (b) =>
-  (b.result === "FAILED" || (b.result === "UNCONFIRMED" && b.push_state === "EXHAUSTED")) && !MAYBE_LOST.has(b.fail_code || "");
-
 /**
  * 同一推送任务的两批之间隔这么久（毫秒）：前一批确认后推送马上接着跑，紧跟着确认下一批时，
  * 推送可能刚读到下一批还是失败而停下，停下后不会自己恢复。

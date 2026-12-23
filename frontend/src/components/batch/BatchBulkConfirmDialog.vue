@@ -10,7 +10,9 @@
       <el-table-column prop="pi_no" label="PI" min-width="120" show-overflow-tooltip />
       <el-table-column prop="qty" :label="t('common.qty')" width="70" align="right" />
       <!-- 失败原因完整显示（换行，不截断）：核对时要看 MES 报的是什么 -->
-      <el-table-column prop="fail_reason" :label="t('query.failReason')" min-width="230" />
+      <el-table-column :label="t('batch.billPush')" min-width="230">
+        <template #default="{ row }"><div>{{ batchProgressLabel(row) }}</div><div class="muted">{{ row.fail_reason }}</div></template>
+      </el-table-column>
       <el-table-column :label="t('batch.bulkState')" min-width="120">
         <template #default="{ row }"><span :class="row.state">{{ row.state === "error" ? row.error : t(`batch.bulkStates.${row.state}`) }}</span></template>
       </el-table-column>
@@ -38,7 +40,7 @@ import { useI18n } from "vue-i18n";
 import { ElMessage } from "element-plus";
 import { api } from "@/api";
 import { confirmEach } from "@/bulkConfirm.js";
-import { batchTypeLabel } from "@/constants";
+import { batchProgressLabel, batchTypeLabel } from "@/constants";
 import { useFactories } from "@/composables/useFactories";
 
 const emit = defineEmits<{ done: [] }>();

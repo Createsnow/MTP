@@ -49,7 +49,7 @@ def batch_export(batch_no: str, cu: OperatorDep):
     )
 
 
-@router.post("/batches/{batch_no}/confirm", summary="人工确认（MES 方确认已全部入库）：原因、依据必填")
+@router.post("/batches/{batch_no}/confirm", summary="人工确认：没有结论的批次记为成功、不再推送。原因、依据必填")
 def batch_confirm(batch_no: str, body: BatchManualIn, cu: OperatorDep) -> dict:
     return delivery.manual_confirm(cu, batch_no, body.reason, body.basis)
 
@@ -59,7 +59,7 @@ def batch_void(batch_no: str, body: BatchManualIn, cu: OperatorDep) -> dict:
     return delivery.void(cu, batch_no, body.reason, body.basis)
 
 
-@router.get("/bills", summary="按单据人工确认：PI 被失败批次挡住、还有号没推成功的单据，附 MES 应有枚数")
+@router.get("/bills", summary="按单据人工确认：还有号没推送成功的单据，附 MES 应有枚数与推送情况")
 def bill_list(
     cu: OperatorDep,
     factory_code: str | None = None,
@@ -73,7 +73,8 @@ def bill_list(
 
 @router.post(
     "/bills/confirm",
-    summary="按单据人工确认（MES 里早已有这些单据的号）：一次一张 PI，原因、依据必填；应答 bills 不为空时照它接着调",
+    summary="按单据人工确认：所选单据的待推送号全部记为已推送。一次一张 PI，原因、依据必填；"
+    "应答 bills 不为空时照它接着调",
 )
 def bill_confirm(body: BillConfirmIn, cu: OperatorDep) -> dict:
     picked = {b.bill_no: b.qty for b in body.bills}
