@@ -24,7 +24,7 @@
         </el-form-item>
         <el-form-item :label="t('login.password')">
           <el-input v-model="password" size="large" type="password" prefix-icon="Lock" show-password
-            autocomplete="current-password" @keyup.enter="onLogin" />
+            autocomplete="current-password" />
         </el-form-item>
         <el-button type="primary" size="large" class="submit" :loading="loading" native-type="submit">
           {{ t("login.submit") }}
@@ -64,7 +64,8 @@ async function onLogin() {
   loading.value = true;
   try {
     await store.login(empNo.value.trim(), password.value);
-    router.push((route.query.redirect as string) || "/");
+    // 等页面切走后才放开按钮：切走前再按一次回车会重复登录，把刚登录的挤掉
+    await router.push((route.query.redirect as string) || "/");
   } catch {
     // 错误提示已由 http 拦截器弹出
   } finally {
