@@ -68,13 +68,14 @@ def list_bills(cu: CurrentUser, factory: str | None, pi: str | None, bill: str |
         if util.trim(v):
             cond += f" AND {col} LIKE %s"
             args.append(util.like_any(util.trim(v)))
-    where = f"FROM sn_bill_stat s WHERE s.to_push > 0{cond}"
-    total = db.count(f"SELECT COUNT(*) {where}", *args)
+    total = db.count(f"SELECT COUNT(*) FROM sn_bill_stat s WHERE s.to_push > 0{cond}", *args)
+    # x：推送已停下的 PI。先查齐再关联：排序时逐张单据去查批次，单据多了很慢
     rows = db.all(
-        "SELECT s.factory_code, s.pi_no, s.bill_no, s.alloc_qty, s.to_push, s.suspended, (SELECT p.pending "
-        "FROM sn_bill_stat p WHERE p.pi_no = s.pi_no AND p.bill_no = s.bill_no AND p.org_key = '') pending "
-        f"{where} ORDER BY EXISTS(SELECT 1 FROM sn_delivery_batch b WHERE b.factory_code = s.factory_code "
-        f"AND b.pi_no = s.pi_no AND {_OPEN} AND {_STOPPED}) DESC, s.pi_no, s.bill_no, s.org_key LIMIT %s, %s",
+        "SELECT s.factory_code, s.pi_no, s.bill_no, s.alloc_qty, s.to_push, s.suspended, p.pending FROM sn_bill_stat s "
+        "LEFT JOIN sn_bill_stat p ON p.pi_no = s.pi_no AND p.bill_no = s.bill_no AND p.org_key = '' "
+        f"LEFT JOIN (SELECT DISTINCT factory_code, pi_no FROM sn_delivery_batch WHERE {_OPEN} AND {_STOPPED}) x "
+        f"ON x.factory_code = s.factory_code AND x.pi_no = s.pi_no WHERE s.to_push > 0{cond} "
+        "ORDER BY x.pi_no IS NOT NULL DESC, s.pi_no, s.bill_no, s.org_key LIMIT %s, %s",
         *args,
         page.offset,
         page.size,
