@@ -272,8 +272,10 @@ def test_register_import_check_ignored_columns(w, api, sql):
     r = sql.all("SELECT * FROM rpt_register WHERE order_text = %s", f"{tag}-M")[0]
     assert r["line_text"] == "L1" and r["remark"] == "" and r["ext"] is None
     # 内容的问题一次全部列出，同一种问题的行合成一条；导入时整个文件不导入
-    org = _org(w)
-    sql.exec("UPDATE sn_factory SET factory_name = %s WHERE factory_code = %s", f"{tag}(宿迁)", org)
+    org, org2 = sorted((_org(w), _org(w)))
+    rename = "UPDATE sn_factory SET factory_name = %s WHERE factory_code = %s"
+    sql.exec(rename, f"{tag}(宿迁)", org)
+    sql.exec(rename, f"{tag}(宿迁)", org2)
     full = f"{tag}（宿迁）"
     many = sheet(
         ["订单", "年度", "生产组织", "交期"],
@@ -293,9 +295,24 @@ def test_register_import_check_ignored_columns(w, api, sql):
         "YEAR": 4,
         "YEAR_ONLY": "5、7～8",
     }
-    assert got["FACTORY_NEAR"]["near"] == f"{tag}(宿迁)（{org}）"
+    assert got["FACTORY_NEAR"]["near"] == f"{tag}(宿迁)（{org}）、{tag}(宿迁)（{org2}）"
     assert _upload(api, many, tok).json()["code"] == "REPORT_REGISTER_IMPORT_FACTORY_NEAR"
     assert sql.count("SELECT COUNT(*) FROM rpt_register WHERE order_text = %s", f"{tag}-B") == 0
+    # 括号全角、半角视为相同，自动识别；两个组织只差括号时各认各的，混用的对应两个、不自动选
+    sql.exec(rename, f"{tag}其他", org2)
+    names = [full, f"{tag}(宿迁)", f"{tag}（宿迁)", f"{full}({org})"]
+    same = sheet(["订单", "生产组织"], *([f"{tag}-S", n] for n in names))
+    assert check(same) == {"total": 4, "ignored": [], "problems": []}
+    assert _upload(api, same, tok).json() == {"imported": 4}
+    saved = sql.all("SELECT factory_code FROM rpt_register WHERE order_text = %s", f"{tag}-S")
+    assert [r["factory_code"] for r in saved] == [org] * 4
+    sql.exec(rename, full, org2)
+    exact = sheet(["订单", "生产组织"], [f"{tag}-E", full], [f"{tag}-E", f"{tag}(宿迁)"])
+    assert _upload(api, exact, tok).json() == {"imported": 2}
+    saved = sql.all("SELECT factory_code FROM rpt_register WHERE order_text = %s ORDER BY id", f"{tag}-E")
+    assert [r["factory_code"] for r in saved] == [org2, org]
+    mixed = check(sheet(["订单", "生产组织"], [f"{tag}-E", f"{tag}（宿迁)"]))["problems"]
+    assert [x["code"] for x in mixed] == ["REPORT_REGISTER_IMPORT_FACTORY_NEAR"]
     # 没有认识的列：直接报错
     assert check(sheet(["客户"], ["x"]))["code"] == "REPORT_REGISTER_HEADER"
 

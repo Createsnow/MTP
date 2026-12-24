@@ -27,7 +27,7 @@ import json
 import re
 import unicodedata
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -1201,19 +1201,27 @@ def _ignored(titles: list, at: dict[str, int]) -> list[str]:
     return [util.cut(x, 40) for x in names if _header_key(x) and _norm(x) not in own]
 
 
-def _factory_lookup() -> dict[str, str]:
-    """导入时认生产组织：编码、名称（名称不重复时）、「名称（编码）」都认，比较时去掉空白、不分大小写。"""
-    rows = db.all("SELECT factory_code, factory_name FROM sn_factory")
-    by_name: dict[str, list[str]] = {}
-    for r in rows:
-        by_name.setdefault(_norm(r["factory_name"]), []).append(r["factory_code"])
-    out = {k: v[0] for k, v in by_name.items() if len(v) == 1 and k}
-    for r in rows:
-        code, name = r["factory_code"], r["factory_name"]
-        out[_norm(code)] = code
-        out[_norm(f"{name}（{code}）")] = code
-        out[_norm(f"{name}({code})")] = code
-    return out
+def _factory_finder() -> Callable[[str], str | None]:
+    """导入时认生产组织，返回「文字 → 编码」：编码、名称（名称不重复时）、「名称（编码）」都认，去掉空白、不分大小写。
+    先按原样认，认不出再把全角、半角括号视为相同（2026-12-24）；对应几个组织时不认，由用户改填编码。"""
+
+    def brackets(s: str) -> str:
+        return _norm(s).replace("（", "(").replace("）", ")")
+
+    names = factory_names()
+
+    def index(key: Callable[[str], str]) -> dict[str, str]:
+        by_name: dict[str, list[str]] = {}
+        for code, name in names.items():
+            by_name.setdefault(key(name), []).append(code)
+        out = {k: v[0] for k, v in by_name.items() if len(v) == 1 and k}
+        for code, name in names.items():
+            for text in (code, f"{name}（{code}）", f"{name}({code})"):
+                out[key(text)] = code
+        return out
+
+    exact, loose = index(_norm), index(brackets)
+    return lambda text: exact.get(_norm(text)) or loose.get(brackets(text))
 
 
 def _rows_text(rows: list[int], most: int = 10) -> int | str:
@@ -1231,7 +1239,8 @@ def _rows_text(rows: list[int], most: int = 10) -> int | str:
 
 
 def _factory_near(value: str) -> str:
-    """不认识的组织名称：系统里只差全角 / 半角、空白、大小写的，或同名的几个组织，写成「名称（编码）」供用户改。"""
+    """不认识的组织名称：系统里同名（括号不分全角、半角）的几个组织，或只差其他全角 / 半角字符的。
+    写成「名称（编码）」供用户改。"""
 
     def key(s: str) -> str:
         return _norm(unicodedata.normalize("NFKC", s))
@@ -1255,12 +1264,12 @@ def _problems(found: dict[tuple, list[int]]) -> list[BizError]:
 
 
 def read_rows(
-    content: bytes, cols: list[dict] | None = None, factories: dict[str, str] | None = None
+    content: bytes, cols: list[dict] | None = None, find_factory: Callable[[str], str | None] | None = None
 ) -> tuple[list[Values], list[str], list[BizError]]:
     """读第一张表：前 HEADER_SCAN_ROWS 行里认出列名最多的一行是表头（认出一列即可，不要求有「订单」；
     一样多取靠上的），其后逐行读，只读认出的列；认出的列全为空的行跳过。
     返回（各行，不能导入的列名，内容的问题）；有问题时整个文件不能导入。cols：当前的列（layout()），新增列按列名认；
-    factories：_factory_lookup()，生产组织按编码 / 名称认。"""
+    find_factory：_factory_finder()，生产组织按编码 / 名称认。"""
     custom_cols = _custom(cols or [])
     custom = {_norm(c["label"]): c["key"] for c in custom_cols}
     labels = {c["key"]: c["label"] for c in custom_cols}
@@ -1315,7 +1324,7 @@ def read_rows(
             year_only = not any(row.values()) and not ftext
             factory = None
             if ftext:
-                factory = (factories or {}).get(_norm(ftext))
+                factory = find_factory(ftext) if find_factory else None
                 if factory is None:
                     bad(no, ErrorCode.REPORT_REGISTER_IMPORT_FACTORY, value=ftext)
             for k, (label, n) in FIELDS.items():
@@ -1349,7 +1358,7 @@ def read_rows(
 
 def import_check(content: bytes) -> dict:
     """只检查、不写库：将导入的行数、不能导入的列名（没有就可以直接导入）、内容的问题（有就不能导入，最多列 50 条）。"""
-    rows, ignored, problems = read_rows(content, layout(), _factory_lookup())
+    rows, ignored, problems = read_rows(content, layout(), _factory_finder())
     return {
         "total": len(rows),
         "ignored": ignored,
@@ -1359,7 +1368,7 @@ def import_check(content: bytes) -> dict:
 
 def import_rows(cu: CurrentUser, content: bytes, file_name: str | None) -> dict:
     """整个文件一个事务：全部导入或一行也不导入。按文件里的顺序追加（先读到的 id 小）。"""
-    rows, _, problems = read_rows(content, layout(), _factory_lookup())
+    rows, _, problems = read_rows(content, layout(), _factory_finder())
     if problems:
         raise problems[0]
     now = util.now()

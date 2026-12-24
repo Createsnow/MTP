@@ -1346,19 +1346,19 @@ function headerKey(v: string): string | undefined {
   return hit?.key || HEADER_ALIASES[v.replace(/[\s*＊]/g, "")] || (k === "品质ok" ? "qc_ok_text" : undefined);
 }
 
-/** 生产组织：编码、名称（不重名时）、「名称（编码）」都认 */
-const factoryLookup = computed(() => {
-  const m: Record<string, string> = {};
-  const byName: Record<string, string[]> = {};
-  for (const o of opts.factories) (byName[norm(o.name)] ||= []).push(o.code);
-  for (const [k, v] of Object.entries(byName)) if (k && v.length === 1) m[k] = v[0];
-  for (const o of opts.factories) {
-    m[norm(o.code)] = o.code;
-    m[norm(`${o.name}（${o.code}）`)] = o.code;
-    m[norm(`${o.name}(${o.code})`)] = o.code;
-  }
-  return m;
-});
+/** 认生产组织（与导入相同）：编码、名称（不重名时）、「名称（编码）」都认；先按原样认，认不出再把全角、半角括号视为相同 */
+const brackets = (v: string) => norm(v).replace(/（/g, "(").replace(/）/g, ")");
+const factoryIndex = computed(() =>
+  [norm, brackets].map((key) => {
+    const m = new Map<string, string>();
+    const byName = new Map<string, string[]>();
+    for (const o of opts.factories) byName.set(key(o.name), [...(byName.get(key(o.name)) || []), o.code]);
+    for (const [k, v] of byName) if (k && v.length === 1) m.set(k, v[0]);
+    for (const o of opts.factories) for (const s of [o.code, `${o.name}（${o.code}）`, `${o.name}(${o.code})`]) m.set(key(s), o.code);
+    return m;
+  }),
+);
+const findFactory = (v: string) => factoryIndex.value[0].get(norm(v)) || factoryIndex.value[1].get(brackets(v));
 
 /** 日期列里 Excel 显示的日期（2026/12/5、2026-12-5、2026.12.5）写成 yyyy-MM-dd（与导入相同）；其他文字原样 */
 function dateText(v: string) {
@@ -1412,7 +1412,7 @@ const parsed = computed(() => {
         if (y === undefined) errors.push(t("register.pasteErrYear", { v }));
         b.year_no = y == null ? null : String(y);
       } else if (k === "factory_code") {
-        const code = v ? factoryLookup.value[norm(v)] : null;
+        const code = v ? findFactory(v) : null;
         if (v && !code) errors.push(t("register.pasteErrFactory", { v }));
         b.factory_code = code || null;
       } else {
