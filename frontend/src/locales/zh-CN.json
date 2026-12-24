@@ -329,7 +329,7 @@
   },
   "allocate": {
     "title": "SN 分配",
-    "desc": "把已生成的号分到订单的生产组织（整张 PI 或勾选物料行）：对接 MES 的自动逐批推送，中断后可续推；分配后的号在「已分配」页签逐枚查看、下载 xlsx，不论是否对接 MES。",
+    "desc": "把已生成的号分到订单的生产组织（整张 PI、单据或勾选物料行）：对接 MES 的自动逐批推送，中断后可续推；分配后的号在「已分配」页签逐枚查看、下载 xlsx，不论是否对接 MES。",
     "summary": "待分配 {pending} · 待推送 {unbatched}",
     "tab": {
       "TO_ALLOCATE": "待分配",
@@ -342,6 +342,12 @@
       "ALLOCATED": "已分配"
     },
     "pickBill": "从左侧选择一张单据",
+    "piOrBill": "PI / 单据编号",
+    "pickPi": "从左侧选择 PI 或单据",
+    "scopePi": "整张 PI（{n} 张单据）",
+    "scopeBill": "单据 {bill}",
+    "pushing": "推送中",
+    "failedQty": "推送失败",
     "unbatched": "待推送",
     "resumeBtn": "继续推送（剩余 {n} 次）",
     "resumed": "已继续推送，剩余 {n} 次",
@@ -1120,7 +1126,6 @@
     "billCounts": "数量 {total} · 已生成 {gen} · 可生成 {quota}",
     "snRange": "SN 范围",
     "libraryRuleBtn": "选规则",
-    "scopeWholePi": "未勾选 = 整张 PI",
     "scopeLinesN": "已选 {n} 个物料行",
     "clearSel": "清空",
     "selectAllBills": "全选",

@@ -7,8 +7,9 @@
 不挡住分配：分配跳过停下的批次推后面的号（含已分配、排在它们后面的），停下的批次由「继续推送」重推。
 分配与 SN 导出相互独立：号一经分配即可在分配页「已分配」页签下载，不看推送结果。
 分配与生成、撤销共用 PI 操作锁。
-分配页左侧按单据列出（bills）：SN 枚数与状态（待分配 / 待处理 / 已分配），只按 PI、单据编号筛选。
-分配页详情（所选单据所在的 PI）：各物料行的枚数、号段、目标生产组织与推送进度，各组织推送进度，
+分配页左侧「待分配」按 PI 列出、可展开单据（pis），「已分配」按单据列出（bills）：SN 枚数与状态
+（待分配 / 待处理 / 已分配），只按 PI、单据编号筛选。
+分配页详情（所选 PI；选单据时页面只显示该单据）：各物料行的枚数、号段、目标生产组织与推送进度，各组织推送进度，
 推送批次分页另取（/api/delivery/batches?pi=…&batch_type=DELIVERY&asc=1）。
 普通操作员只能分配到授权组织：指定的单据、物料行须属于授权组织；整张 PI 分配时只分授权组织的号。
 SN 导入的号（origin = IMPORT）照常在这里分配：挂在单据序号 0 上（详情里标为「导入」行），分到单据的生产组织。
@@ -386,14 +387,65 @@ def bills(cu: CurrentUser, q: str | None, tab: str | None, page: util.Page) -> d
                 "handled_at": util.jv(r["handled_at"]),
             }
         )
+    return util.page_result(items, total, page) | {"summary": _pool_summary(isql, iargs)}
+
+
+def _pool_summary(isql: str, iargs: list) -> dict:
+    """页头汇总：待分配枚数、待推送（未入批）枚数。"""
     s = db.one(
         "SELECT SUM(status = 'PENDING_ALLOC') pending, "
         "SUM(status = 'TO_PUSH' AND delivery_batch_no IS NULL AND suspend IS NULL) unbatched "
         "FROM sn_item WHERE status IN ('PENDING_ALLOC', 'TO_PUSH')" + isql,
         *iargs,
     )
-    return util.page_result(items, total, page) | {
-        "summary": {"pending_alloc": int(s["pending"] or 0), "unbatched": int(s["unbatched"] or 0)}
+    return {"pending_alloc": int(s["pending"] or 0), "unbatched": int(s["unbatched"] or 0)}
+
+
+def pis(cu: CurrentUser, q: str | None, page: util.Page) -> dict:
+    """分配页「待分配」页签左侧：每行一张 PI，children 为其中没分配完的单据（待分配、待处理）；按 PI 分页。
+    PI 的枚数、状态按列出的单据汇总；处理时间近的 PI 在前，PI 内按单据编号。
+    q 按 PI、单据编号匹配，匹配到单据时列出整张 PI。
+    口径与 bills 相同（查单据汇总，按授权范围过滤）。"""
+    bill_stats.refresh()
+    isql, iargs = factories.item_scope_sql(cu.read_factories(None))
+    open_bills = (
+        "SELECT pi_no, bill_no, SUM(qty) qty, SUM(pending) pending, SUM(to_push) to_push, "
+        "MAX(handled_at) handled_at FROM sn_bill_stat WHERE 1=1"
+        + isql
+        + " GROUP BY pi_no, bill_no HAVING SUM(pending) > 0 OR SUM(to_push) > 0"
+    )
+    grouped, args = f"SELECT pi_no, MAX(handled_at) handled_at FROM ({open_bills}) b GROUP BY pi_no", list(iargs)
+    text = util.trim(q)
+    if text:
+        grouped += " HAVING SUM(pi_no LIKE %s OR bill_no LIKE %s) > 0"
+        args += [util.like_any(text)] * 2
+    total = db.count(f"SELECT COUNT(*) FROM ({grouped}) g", *args)
+    names = db.column(
+        f"SELECT pi_no FROM ({grouped}) g ORDER BY handled_at DESC, pi_no LIMIT %s, %s", *args, page.offset, page.size
+    )
+    children: dict[str, list[dict]] = {no: [] for no in names}
+    if names:
+        for r in db.all(
+            f"SELECT * FROM ({open_bills}) b WHERE pi_no IN ({marks(len(names))}) ORDER BY bill_no", *iargs, *names
+        ):
+            children[r["pi_no"]].append(
+                _state_row(r["pi_no"], r["bill_no"], int(r["qty"]), int(r["pending"] or 0), int(r["to_push"] or 0))
+            )
+    items = [
+        _state_row(no, "", *(sum(b[k] for b in bs) for k in ("qty", "pending_alloc", "to_push"))) | {"children": bs}
+        for no, bs in children.items()
+    ]
+    return util.page_result(items, total, page) | {"summary": _pool_summary(isql, iargs)}
+
+
+def _state_row(pi: str, bill_no: str, qty: int, pending: int, to_push: int) -> dict:
+    return {
+        "pi_no": pi,
+        "bill_no": bill_no,
+        "qty": qty,
+        "pending_alloc": pending,
+        "to_push": to_push,
+        "state": bill_state(pending, to_push),
     }
 
 
@@ -403,7 +455,7 @@ def bills(cu: CurrentUser, q: str | None, tab: str | None, page: util.Page) -> d
 def context(cu: CurrentUser, pi_in: str | None) -> dict:
     """分配详情：本 PI 各单据的物料行（附件项次、订单数量、客户 P/N、十进制流水起止、SN 枚数、
     待分配 / 待推送 / 推送失败枚数、号段、分到哪个生产组织、是否对接 MES、不能分配的原因）及单据状态，
-    各组织的推送进度（推送批次由页面分页另取）。
+    各组织的推送进度（推送批次由页面分页另取），各单据没推完的号（scopes，见 push_scopes）。
     页面按左侧页签只显示相应状态的单据；勾选的物料行只分配其中待分配的号。"""
     pi = util.trim(pi_in)
     if not pi:
@@ -509,7 +561,42 @@ def context(cu: CurrentUser, pi_in: str | None) -> dict:
         },
         "lines": lines,
         "push": push_status(pi, facs),
+        "scopes": push_scopes(pi, facs),
     }
+
+
+def push_scopes(pi: str, facs: tuple[str, ...] | None) -> dict[str, list[dict]]:
+    """各单据没推完的号，按生产组织：未入批枚数、停下的批次（失败、重试用尽）、在途的批次、最近一批停下的原因。
+    页面按所选范围（PI、单据）决定底部唯一的按钮：分配 / 推送中 / 继续推送。"""
+    isql, iargs = factories.item_scope_sql(facs, "i.")
+    rows = db.all(
+        "SELECT i.bill_no, i.factory_code org, i.delivery_batch_no batch_no, "
+        "SUM(i.delivery_batch_no IS NULL AND i.suspend IS NULL) unbatched, MAX(d.id) id, MAX(d.fail_reason) reason, "
+        # 按单据续推标记的失败批次（WAIT_RETRY）马上重推，算在途
+        f"MAX(d.id IS NOT NULL AND {_BROKEN} AND d.push_state <> 'WAIT_RETRY') broken "
+        "FROM sn_item i LEFT JOIN sn_delivery_batch d ON d.batch_no = i.delivery_batch_no "
+        "WHERE i.pi_no = %s AND i.status = 'TO_PUSH'"
+        + isql
+        + " GROUP BY i.bill_no, i.factory_code, i.delivery_batch_no ORDER BY id",
+        pi,
+        *iargs,
+    )
+    out: dict[tuple[str, str], dict] = {}
+    for r in rows:
+        x = out.setdefault(
+            (r["bill_no"], r["org"]),
+            {"org": r["org"], "unbatched": 0, "broken": [], "inflight": [], "problem": None},
+        )
+        x["unbatched"] += int(r["unbatched"] or 0)
+        if r["id"] is None:
+            continue
+        x["broken" if r["broken"] else "inflight"].append(r["batch_no"])
+        if r["broken"]:
+            x["problem"] = {"batch_no": r["batch_no"], "fail_reason": r["reason"] or ""}
+    scopes: dict[str, list[dict]] = {}
+    for (bill_no, _org), x in out.items():
+        scopes.setdefault(bill_no, []).append(x)
+    return scopes
 
 
 def _order_lines(bill_nos: list[str]) -> dict[tuple[str, int], dict]:
@@ -583,7 +670,7 @@ def push_status(pi: str, facs: tuple[str, ...] | None = None) -> list[dict]:
                 "total_batches": total,
                 "pushed_qty": pushed,
                 "last_problem": None if last_fail is None else {k: util.jv(v) for k, v in last_fail.items()},
-                # 推送中断：底部显示「继续推送」（与「分配」并存）；idle：已分配还没推的枚数，点「分配」一并推送
+                # 推送中断；idle：已分配还没推的枚数，点「分配」一并推送
                 "interrupted": bool(f and f["mes_enabled"]) and push_interrupted(t, rem),
                 "idle": rem["unbatched"] if push_idle(org, pi, t, rem) else 0,
             }

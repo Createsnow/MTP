@@ -329,7 +329,7 @@
   },
   "allocate": {
     "title": "SN allocation",
-    "desc": "Allocate generated SNs to the order's production org (a whole PI or the ticked lines): MES orgs get them pushed batch by batch automatically, and an interrupted push can be resumed; allocated SNs can be viewed one by one and downloaded as xlsx on the “Allocated” tab, with or without MES.",
+    "desc": "Allocate generated SNs to the order's production org (a whole PI, a bill or the ticked lines): MES orgs get them pushed batch by batch automatically, and an interrupted push can be resumed; allocated SNs can be viewed one by one and downloaded as xlsx on the “Allocated” tab, with or without MES.",
     "summary": "To allocate {pending} · to push {unbatched}",
     "tab": {
       "TO_ALLOCATE": "To allocate",
@@ -342,6 +342,12 @@
       "ALLOCATED": "Allocated"
     },
     "pickBill": "Pick a bill on the left",
+    "piOrBill": "PI / bill No.",
+    "pickPi": "Pick a PI or a bill on the left",
+    "scopePi": "Whole PI ({n} bills)",
+    "scopeBill": "Bill {bill}",
+    "pushing": "Pushing",
+    "failedQty": "Push failed",
     "unbatched": "To push",
     "resumeBtn": "Resume push ({n} left)",
     "resumed": "Push resumed, {n} left",
@@ -1120,7 +1126,6 @@
     "billCounts": "Qty {total} · generated {gen} · quota {quota}",
     "snRange": "SN range",
     "libraryRuleBtn": "Pick rule",
-    "scopeWholePi": "Nothing ticked = whole PI",
     "scopeLinesN": "{n} material lines selected",
     "clearSel": "Clear",
     "selectAllBills": "Select all",

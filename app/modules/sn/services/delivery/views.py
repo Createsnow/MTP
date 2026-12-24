@@ -8,7 +8,7 @@ from app.core import utils as util
 from app.core.security import CurrentUser
 from app.db.session import db
 from app.modules.org.services import factories
-from app.modules.sn.services.delivery.batches import BATCH_FIELDS, IS_DELIVERY, batch_json, must_batch
+from app.modules.sn.services.delivery.batches import BATCH_FIELDS, HAS_BILL, IS_DELIVERY, batch_json, must_batch
 
 
 def list_batches(
@@ -22,8 +22,9 @@ def list_batches(
     transfer_no: str | None,
     page: util.Page,
     oldest_first: bool = False,
+    bill_no: str | None = None,
 ) -> dict:
-    """oldest_first：按建立先后排（SN 分配页的推送进度依次列出批次）；默认最新的在前。"""
+    """oldest_first：按建立先后排（SN 分配页的推送进度依次列出批次）；默认最新的在前。bill_no：只列含该单据的批次。"""
     fsql, fargs = factories.scope_sql(cu.read_factories(factory))
     where = " WHERE 1=1" + fsql
     args = list(fargs)
@@ -42,6 +43,9 @@ def list_batches(
         if not util.blank(v):
             where += f" AND {col} = %s"
             args.append(util.trim(v))
+    if not util.blank(bill_no):
+        where += f" AND {HAS_BILL}"
+        args.append(util.trim(bill_no))
     total = db.count("SELECT COUNT(*) FROM sn_delivery_batch" + where, *args)
     order = "created_at, id" if oldest_first else "created_at DESC, id DESC"
     rows = db.all(

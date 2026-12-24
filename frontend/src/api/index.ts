@@ -135,6 +135,7 @@ export const api = {
 
   // ---------------- SN 分配
   allocBills: (params?: Q) => get("/allocation/bills", params),
+  allocPis: (params?: Q) => get("/allocation/pis", params),
   allocContext: (pi: string) => get("/allocation/context", { pi }),
   allocPreview: (data: Q) => post("/allocation/preview", data),
   allocate: (data: Q) => post("/allocation/allocate", data),
@@ -148,7 +149,7 @@ export const api = {
   /** 按单据人工确认：还有号没推送成功的单据；确认一次一个组织的一张 PI，应答的 bills 是没处理完的，照它接着调。 */
   deliveryBills: (params?: Q) => get<PageResult<UnpushedBill>>("/delivery/bills", params),
   confirmBills: (data: Q, silent = false) => post<{ qty: number; bills: { bill_no: string; qty: number }[] }>("/delivery/bills/confirm", data, silent),
-  resumePush: (factory_code: string, key: string) => post("/delivery/resume", { factory_code, key }),
+  resumePush: (factory_code: string, key: string, bill_no?: string) => post("/delivery/resume", { factory_code, key, bill_no }),
   remainingPush: (factory_code: string, key: string) => get("/delivery/remaining", { factory_code, key }),
   deliveryAlerts: (params?: Q) => get("/delivery/alerts", params),
   handleDeliveryAlert: (id: number, note: string) => post(`/delivery/alerts/${id}/handle`, { note }),

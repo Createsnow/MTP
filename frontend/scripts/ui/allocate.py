@@ -1,7 +1,7 @@
 # SN 分配页（F-10 工作台、F-11 分配与分批推送、5.2.5 第 7 条批次人工处理）。
 M = {
 "allocate.title": ("SN 分配", "SN allocation", "Phân bổ SN"),
-"allocate.desc": ("把已生成的号分到订单的生产组织（整张 PI 或勾选物料行）：对接 MES 的自动逐批推送，中断后可续推；分配后的号在「已分配」页签逐枚查看、下载 xlsx，不论是否对接 MES。", "Allocate generated SNs to the order's production org (a whole PI or the ticked lines): MES orgs get them pushed batch by batch automatically, and an interrupted push can be resumed; allocated SNs can be viewed one by one and downloaded as xlsx on the “Allocated” tab, with or without MES.", "Phân bổ SN đã tạo cho tổ chức sản xuất của lệnh (cả PI hoặc các dòng đã chọn): tổ chức kết nối MES được đẩy tự động từng lô, bị gián đoạn thì đẩy tiếp; SN đã phân bổ xem từng SN và tải xlsx tại thẻ “Đã phân bổ”, dù có kết nối MES hay không."),
+"allocate.desc": ("把已生成的号分到订单的生产组织（整张 PI、单据或勾选物料行）：对接 MES 的自动逐批推送，中断后可续推；分配后的号在「已分配」页签逐枚查看、下载 xlsx，不论是否对接 MES。", "Allocate generated SNs to the order's production org (a whole PI, a bill or the ticked lines): MES orgs get them pushed batch by batch automatically, and an interrupted push can be resumed; allocated SNs can be viewed one by one and downloaded as xlsx on the “Allocated” tab, with or without MES.", "Phân bổ SN đã tạo cho tổ chức sản xuất của lệnh (cả PI, một chứng từ hoặc các dòng đã chọn): tổ chức kết nối MES được đẩy tự động từng lô, bị gián đoạn thì đẩy tiếp; SN đã phân bổ xem từng SN và tải xlsx tại thẻ “Đã phân bổ”, dù có kết nối MES hay không."),
 "allocate.summary": ("待分配 {pending} · 待推送 {unbatched}", "To allocate {pending} · to push {unbatched}", "Chờ phân bổ {pending} · chờ đẩy {unbatched}"),
 "allocate.tab.TO_ALLOCATE": ("待分配", "To allocate", "Chờ phân bổ"),
 "allocate.tab.ALLOCATED": ("已分配", "Allocated", "Đã phân bổ"),
@@ -10,6 +10,12 @@ M = {
 "allocate.state.PROCESSING": ("待处理", "To handle", "Chờ xử lý"),
 "allocate.state.ALLOCATED": ("已分配", "Allocated", "Đã phân bổ"),
 "allocate.pickBill": ("从左侧选择一张单据", "Pick a bill on the left", "Chọn một chứng từ ở bên trái"),
+"allocate.piOrBill": ("PI / 单据编号", "PI / bill No.", "PI / số chứng từ"),
+"allocate.pickPi": ("从左侧选择 PI 或单据", "Pick a PI or a bill on the left", "Chọn PI hoặc chứng từ ở bên trái"),
+"allocate.scopePi": ("整张 PI（{n} 张单据）", "Whole PI ({n} bills)", "Cả PI ({n} chứng từ)"),
+"allocate.scopeBill": ("单据 {bill}", "Bill {bill}", "Chứng từ {bill}"),
+"allocate.pushing": ("推送中", "Pushing", "Đang đẩy"),
+"allocate.failedQty": ("推送失败", "Push failed", "Đẩy lỗi"),
 "allocate.unbatched": ("待推送", "To push", "Chờ đẩy"),
 "allocate.resumeBtn": ("继续推送（剩余 {n} 次）", "Resume push ({n} left)", "Đẩy tiếp (còn {n} lần)"),
 "allocate.resumed": ("已继续推送，剩余 {n} 次", "Push resumed, {n} left", "Đã đẩy tiếp, còn {n} lần"),

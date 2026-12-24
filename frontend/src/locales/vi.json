@@ -329,7 +329,7 @@
   },
   "allocate": {
     "title": "Phân bổ SN",
-    "desc": "Phân bổ SN đã tạo cho tổ chức sản xuất của lệnh (cả PI hoặc các dòng đã chọn): tổ chức kết nối MES được đẩy tự động từng lô, bị gián đoạn thì đẩy tiếp; SN đã phân bổ xem từng SN và tải xlsx tại thẻ “Đã phân bổ”, dù có kết nối MES hay không.",
+    "desc": "Phân bổ SN đã tạo cho tổ chức sản xuất của lệnh (cả PI, một chứng từ hoặc các dòng đã chọn): tổ chức kết nối MES được đẩy tự động từng lô, bị gián đoạn thì đẩy tiếp; SN đã phân bổ xem từng SN và tải xlsx tại thẻ “Đã phân bổ”, dù có kết nối MES hay không.",
     "summary": "Chờ phân bổ {pending} · chờ đẩy {unbatched}",
     "tab": {
       "TO_ALLOCATE": "Chờ phân bổ",
@@ -342,6 +342,12 @@
       "ALLOCATED": "Đã phân bổ"
     },
     "pickBill": "Chọn một chứng từ ở bên trái",
+    "piOrBill": "PI / số chứng từ",
+    "pickPi": "Chọn PI hoặc chứng từ ở bên trái",
+    "scopePi": "Cả PI ({n} chứng từ)",
+    "scopeBill": "Chứng từ {bill}",
+    "pushing": "Đang đẩy",
+    "failedQty": "Đẩy lỗi",
     "unbatched": "Chờ đẩy",
     "resumeBtn": "Đẩy tiếp (còn {n} lần)",
     "resumed": "Đã đẩy tiếp, còn {n} lần",
@@ -1120,7 +1126,6 @@
     "billCounts": "SL {total} · đã tạo {gen} · hạn mức {quota}",
     "snRange": "Dải SN",
     "libraryRuleBtn": "Chọn quy tắc",
-    "scopeWholePi": "Chưa chọn = cả PI",
     "scopeLinesN": "Đã chọn {n} dòng vật tư",
     "clearSel": "Bỏ chọn",
     "selectAllBills": "Chọn tất cả",

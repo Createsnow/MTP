@@ -287,7 +287,6 @@ M = {
 "generate.billCounts": ("数量 {total} · 已生成 {gen} · 可生成 {quota}", "Qty {total} · generated {gen} · quota {quota}", "SL {total} · đã tạo {gen} · hạn mức {quota}"),
 "generate.snRange": ("SN 范围", "SN range", "Dải SN"),
 "generate.libraryRuleBtn": ("选规则", "Pick rule", "Chọn quy tắc"),
-"generate.scopeWholePi": ("未勾选 = 整张 PI", "Nothing ticked = whole PI", "Chưa chọn = cả PI"),
 "generate.scopeLinesN": ("已选 {n} 个物料行", "{n} material lines selected", "Đã chọn {n} dòng vật tư"),
 "generate.clearSel": ("清空", "Clear", "Bỏ chọn"),
 "generate.selectAllBills": ("全选", "Select all", "Chọn tất cả"),

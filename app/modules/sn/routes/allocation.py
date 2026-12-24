@@ -1,4 +1,5 @@
-"""SN 分配（F-11 分配）：系统管理员、普通操作员（授权组织）。左侧按单据列出，右侧为所选单据所在 PI 的详情。"""
+"""SN 分配（F-11 分配）：系统管理员、普通操作员（授权组织）。左侧待分配按 PI 列出（可展开单据）、已分配按单据列出，
+右侧为所选 PI 或单据的详情。"""
 
 from fastapi import APIRouter
 
@@ -23,6 +24,15 @@ def alloc_bills(
     page_size: OptInt = None,
 ) -> dict:
     return allocation.bills(cu, q, tab, page_of(page, page_size))
+
+
+@router.get(
+    "/pis",
+    summary="分配页「待分配」列表（按 PI 分页）：每张 PI 带没分配完的单据、SN 枚数、状态，处理时间近的在前；"
+    "q 按 PI 或单据编号",
+)
+def alloc_pis(cu: OperatorDep, q: str | None = None, page: OptInt = None, page_size: OptInt = None) -> dict:
+    return allocation.pis(cu, q, page_of(page, page_size))
 
 
 @router.get("/context", summary="分配详情：各单据物料行（枚数、号段、目标组织、推送进度）、各组织推送进度、推送批次")

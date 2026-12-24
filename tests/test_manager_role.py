@@ -17,6 +17,7 @@ def test_manager_has_operator_and_audit_pages_but_no_global_config(w, api):
         "/api/orders",
         "/api/generate/pis",
         "/api/allocation/bills",
+        "/api/allocation/pis",
         "/api/rules",
         "/api/transfers",
         "/api/delivery/batches",

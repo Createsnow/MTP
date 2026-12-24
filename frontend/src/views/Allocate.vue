@@ -5,7 +5,7 @@
     </PageHead>
 
     <div class="split fill">
-      <!-- 左：单据列表（按 PI / 单据编号筛选） -->
+      <!-- 左：待分配按 PI 列出、可展开单据；已分配按单据列出（按 PI / 单据编号筛选） -->
       <div class="surface pane list-pane">
         <div class="toolbar">
           <el-radio-group v-model="tab" size="small" @change="loadList()">
@@ -13,12 +13,17 @@
           </el-radio-group>
           <el-input v-model="q" class="kw" size="small" :placeholder="t('allocate.search')" clearable prefix-icon="Search" @keyup.enter="loadList()" @clear="loadList()" />
         </div>
-        <!-- 每页条数按高度算，正好放满，不出滚动条；处理时间近的在前 -->
+        <!-- 每页条数按高度算，正好放满；展开单据后放不下时表格内滚动、表头不动；处理时间近的在前 -->
         <div ref="listBox" class="list-box">
-          <el-table v-loading="listLoading" :data="list.items" size="small" class="fit-table" :row-key="rowKey" highlight-current-row
+          <el-table v-loading="listLoading" :data="list.items" size="small" height="100%" class="fit-table" :row-key="rowKey" highlight-current-row
+            :expand-row-keys="openPis" :tree-props="{ children: 'children' }" @expand-change="(row: any, on: any) => toggleOpen(row.pi_no, !!on)"
             :row-class-name="({ row }: any) => (isCurrent(row) ? 'current-row' : '')" :empty-text="t('common.empty')" @row-click="pick">
-            <el-table-column :label="t('common.billNo')" :min-width="150 - (listQtyW - 86)">
-              <template #default="{ row }"><b>{{ row.bill_no }}</b></template>
+            <el-table-column :label="tab === 'TO_ALLOCATE' ? t('allocate.piOrBill') : t('common.billNo')" :min-width="150 - (listQtyW - 86)" show-overflow-tooltip>
+              <template #default="{ row }">
+                <template v-if="row.children"><b>{{ row.pi_no }}</b><span class="muted bill-n">{{ row.children.length }}</span></template>
+                <span v-else-if="tab === 'TO_ALLOCATE'">{{ row.bill_no }}</span>
+                <b v-else>{{ row.bill_no }}</b>
+              </template>
             </el-table-column>
             <!-- SN 数量：表头与右侧单据物料行统一（allocate.snQty）；列宽至少放下表头，不截断 -->
             <el-table-column :label="t('allocate.snQty')" align="right" :width="listQtyW">
@@ -35,7 +40,7 @@
           :current-page="page" @current-change="(p: number) => loadList(false, p)" />
       </div>
 
-      <!-- 右：所选单据所在 PI 的分配与推送（待分配页签）/ 已分配的号（已分配页签） -->
+      <!-- 右：所选 PI（全部单据）或单据的分配与推送（待分配页签）/ 已分配的号（已分配页签） -->
       <div v-loading="ctxLoading" class="surface pane detail-pane">
         <!-- 已分配页签：左侧点了单据才显示，只有一个页签，头部为筛选框，下面逐枚列出 SN -->
         <template v-if="tab === 'ALLOCATED'">
@@ -49,18 +54,24 @@
           </div>
           <p v-else class="muted empty">{{ list.items.length ? t("allocate.pickBill") : t("common.empty") }}</p>
         </template>
-        <p v-else-if="!ctx" class="muted empty">{{ list.items.length ? t("allocate.pickBill") : t("common.empty") }}</p>
+        <p v-else-if="!ctx" class="muted empty">{{ list.items.length ? t("allocate.pickPi") : t("common.empty") }}</p>
         <template v-else>
           <div class="dh">
             <div class="dh-title">
-              <b>{{ ctx.pi_no }}</b>
+              <b>{{ ctx.pi_no }}</b><template v-if="bill"><span class="muted">/</span><b>{{ bill }}</b></template>
               <span class="muted">{{ t("common.customer") }} {{ ctx.customer_code || "—" }}</span>
               <span class="push" />
               <!-- 与 PI、客户编码同行的右上角：去生成（带本 PI 到 SN 生成页）；本 PI 还有可生成额度时左侧提示枚数 -->
               <span v-if="ctx.summary.quota" class="muted quota">{{ t("allocate.quotaLeft", { n: num(ctx.summary.quota) }) }}</span>
               <el-button type="primary" plain size="small" @click="goGenerate(ctx.pi_no)">{{ t("allocate.goGenerate") }}<el-icon class="el-icon--right"><Right /></el-icon></el-button>
             </div>
-            <div class="kv">
+            <div v-if="bill" class="kv">
+              <span>{{ t("allocate.snQty") }} <b class="num">{{ num(sum("qty")) }}</b></span>
+              <span>{{ t("generate.pendingAlloc") }} <b class="num">{{ num(sum("pending_alloc")) }}</b></span>
+              <span>{{ t("allocate.unbatched") }} <b class="num">{{ num(sum("to_push") - sum("failed")) }}</b></span>
+              <span>{{ t("allocate.failedQty") }} <b class="num">{{ num(sum("failed")) }}</b></span>
+            </div>
+            <div v-else class="kv">
               <span>{{ t("generate.generated") }} <b class="num">{{ num(ctx.summary.generated_qty) }}</b></span>
               <span v-if="ctx.summary.transferred_in">{{ t("generate.transferredIn") }} <b class="num">{{ num(ctx.summary.transferred_in) }}</b></span>
               <span>{{ t("generate.pendingAlloc") }} <b class="num">{{ num(ctx.summary.pending_alloc) }}</b></span>
@@ -70,7 +81,7 @@
             </div>
           </div>
 
-          <!-- 单据物料行：勾选有待分配号的物料行为范围，不勾选 = 整张 PI；单据头、物料行都带推送进度条；
+          <!-- 单据物料行：勾选有待分配号的物料行为范围，不勾选 = 左侧所选的 PI 或单据；单据头、物料行都带推送进度条；
                列依次为附件项次、物料编码、ERP行号、订单数量、客户 P/N、十进制流水号、SN 数量、SN 范围、推送进度、分到；
                单据内物料行按附件项次从小到大（bills）；列宽按右侧宽度放下；客户 P/N、SN 范围单行完整显示，放不下时表格左右滑动 -->
           <section v-if="bills.length" class="box lines-box">
@@ -163,43 +174,43 @@
                 </div>
               </div>
             </div>
-            <!-- 底部两个按钮互不替代：「继续推送（剩余 N 次）」重推失败的批次，推送中断时显示，左侧列出中断的组织；
-                 「分配」推还没推过的号（待分配的、已分配还没推的），跳过失败的批次，别的组织、别的物料行不受中断影响 -->
-            <div v-if="resumable.length" class="bar">
-              <span v-for="p in resumable" :key="p.factory_code" class="muted">{{ nameOf(p.factory_code) }}</span>
-              <span class="push" />
-              <el-button type="warning" :loading="busy === 'resume'" @click="resumeAll">
-                {{ t("allocate.resumeBtn", { n: resumeLeft }) }}
-              </el-button>
-            </div>
-            <div v-if="ctx.summary.pending_alloc || idleQty" class="bar">
-              <span><span class="muted">{{ t("generate.scope") }}</span> <b>{{ picked.length ? t("generate.scopeLinesN", { n: picked.length }) : t("generate.scopeWholePi") }}</b></span>
+            <!-- 底部只有一个按钮，只管当前范围（整张 PI / 所选单据 / 勾选的物料行），文字随状态变（action）；全部完成时只显示状态 -->
+            <div class="bar">
+              <span><span class="muted">{{ t("generate.scope") }}</span> <b>{{ scopeText }}</b></span>
               <el-button v-if="picked.length" link type="primary" @click="clearSel">{{ t("generate.clearSel") }}</el-button>
               <span class="push" />
-              <span v-loading="alloc.loading" class="orgs">
-                <span v-for="o in alloc.data?.orgs || []" :key="o.org_code" class="muted">
-                  {{ o.mes_enabled ? t("allocate.orgPush", { org: o.org_name || nameOf(o.org_code), n: num(o.qty), m: o.pushes }) : t("allocate.orgExport", { org: o.org_name || nameOf(o.org_code), n: num(o.qty) }) }}
+              <template v-if="action.kind === 'ALLOC'">
+                <span v-loading="alloc.loading" class="orgs">
+                  <span v-for="o in alloc.data?.orgs || []" :key="o.org_code" class="muted">
+                    {{ o.mes_enabled ? t("allocate.orgPush", { org: o.org_name || nameOf(o.org_code), n: num(o.qty), m: o.pushes }) : t("allocate.orgExport", { org: o.org_name || nameOf(o.org_code), n: num(o.qty) }) }}
+                  </span>
+                  <span v-if="alloc.data?.skipped.length" class="warn">{{ t("allocate.skippedN", { n: alloc.data.skipped.length }) }}</span>
                 </span>
-                <span v-if="alloc.data?.skipped.length" class="warn">{{ t("allocate.skippedN", { n: alloc.data.skipped.length }) }}</span>
-              </span>
-              <el-button type="success" :disabled="!alloc.data?.qty" :loading="busy === 'alloc'" @click="doAllocate">
-                {{ alloc.data?.pushes ? t("allocate.allocBtnPush", { m: alloc.data.pushes }) : t("allocate.allocBtn", { n: num(alloc.data?.qty || 0) }) }}
-              </el-button>
+                <el-button type="success" :disabled="alloc.loading || !alloc.data?.qty" :loading="busy === 'alloc'" @click="doAllocate">
+                  {{ alloc.data?.pushes ? t("allocate.allocBtnPush", { m: alloc.data.pushes }) : t("allocate.allocBtn", { n: num(alloc.data?.qty || 0) }) }}
+                </el-button>
+              </template>
+              <el-button v-else-if="action.kind === 'PUSHING'" type="primary" disabled>{{ t("allocate.pushing") }}</el-button>
+              <template v-else-if="action.kind === 'RESUME'">
+                <span class="muted">{{ action.orgs.map((o) => nameOf(o)).join("、") }}</span>
+                <el-button type="warning" :loading="busy === 'resume'" @click="resumeAll">{{ t("allocate.resumeBtn", { n: action.n }) }}</el-button>
+              </template>
+              <el-tag v-else :type="STATE_TAG[action.kind]" disable-transitions>{{ t(`allocate.state.${action.kind}`) }}</el-tag>
             </div>
           </section>
 
           <!-- 推送进度：始终显示（分配前、推完后也不隐藏，没有推送时为空）；占满右侧剩余高度，内容超出时只在本页签内滚动；
-               每个组织一行：状态、第 i / N 次、失败原因（只提示一次；「继续推送」在单据物料行底部）；下面依次分页列出推送批次（只读，
+               每个组织一行：状态、第 i / N 次、失败原因（只提示一次；「继续推送」在单据物料行底部）；选了单据时只看该单据的；下面依次分页列出推送批次（只读，
                人工确认、作废在 SN 查询的交付批次中处理） -->
           <el-tabs model-value="push" class="box tabs-box">
             <el-tab-pane :label="t('allocate.tabPush')" name="push">
-              <div v-for="p in ctx.push" :key="p.factory_code" class="push-row">
+              <div v-for="p in pushRows" :key="p.factory_code" class="push-row">
                 <b>{{ nameOf(p.factory_code) }}</b>
-                <el-tag v-if="p.task" size="small" :type="p.waiting_receipt ? 'primary' : TASK_TAG[p.task.state] || 'info'">{{ p.waiting_receipt ? taskStateLabel("WAITING_RECEIPT") : taskStateLabel(p.task.state) }}</el-tag>
-                <span class="muted num">{{ t("allocate.pushProgress", { i: p.current_push, n: p.total_batches, qty: num(p.pushed_qty) }) }}</span>
-                <span v-if="p.last_problem" class="err">{{ p.last_problem.batch_no }}：{{ p.last_problem.fail_reason || pushStateLabel(p.last_problem.push_state) }}</span>
+                <el-tag v-if="p.state" size="small" :type="p.waiting_receipt ? 'primary' : TASK_TAG[p.state] || 'info'">{{ taskStateLabel(p.waiting_receipt ? "WAITING_RECEIPT" : p.state) }}</el-tag>
+                <span v-if="!bill" class="muted num">{{ t("allocate.pushProgress", { i: p.current_push, n: p.total_batches, qty: num(p.pushed_qty) }) }}</span>
+                <span v-if="p.problem" class="err">{{ p.problem.batch_no }}：{{ p.problem.fail_reason || pushStateLabel(p.problem.push_state) }}</span>
                 <span v-else-if="p.waiting_receipt" class="muted">{{ t("allocate.waitingReceipt") }}</span>
-                <span v-else-if="p.task?.message" class="muted">{{ p.task.message }}</span>
+                <span v-else-if="p.message" class="muted">{{ p.message }}</span>
               </div>
               <el-table v-loading="batches.state.loading" :data="batches.items.value" size="small" :empty-text="t('common.empty')">
                 <el-table-column :label="t('common.batchNo')" min-width="226">
@@ -242,7 +253,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { usePageRoute } from "@/composables/usePageRoute";
 import { useI18n } from "vue-i18n";
@@ -269,7 +280,12 @@ type ProgState = "PENDING" | "TO_PUSH" | "FAILED" | "DONE";
 type TagType = "" | "info" | "primary" | "success" | "warning" | "danger";
 type LineRef = { bill_no: string; seq: number };
 type Counts = { qty: number; pending_alloc: number; to_push: number; failed: number };
-type BillRow = { pi_no: string; bill_no: string };
+/** 左侧列表的行：待分配页签为 PI（bill_no 为空，children 为其单据）或其下的单据，已分配页签为单据。 */
+type BillRow = { pi_no: string; bill_no: string; children?: BillRow[] };
+/** 单据没推完的号，按组织（后台 push_scopes）：未入批枚数、停下的批次、在途的批次、停下的原因。 */
+type Scope = { org: string; unbatched: number; broken: string[]; inflight: string[]; problem: { batch_no: string; fail_reason: string } | null };
+/** 底部唯一按钮：分配 / 推送中 / 继续推送；没有可做的操作时为单据状态。 */
+type Action = { kind: "ALLOC" | "PUSHING" | "RESUME"; n: number; orgs: string[] } | { kind: BillState };
 
 const TABS: Tab[] = ["TO_ALLOCATE", "ALLOCATED"];
 const STATE_TAG: Record<BillState, TagType> = { PENDING: "success", PROCESSING: "warning", ALLOCATED: "info" };
@@ -286,7 +302,7 @@ const { fmt: fmtTime } = useTime();
 const num = (n: number | string | null | undefined) => (n == null ? "—" : Number(n).toLocaleString());
 const busy = ref("");
 
-// ================================================================ 单据列表
+// ================================================================ 左侧列表
 
 const tab = ref<Tab>(route.query.tab === "ALLOCATED" ? "ALLOCATED" : "TO_ALLOCATE");
 const q = ref("");
@@ -296,34 +312,54 @@ const list = ref<any>({ items: [], total: 0, summary: { pending_alloc: 0, unbatc
 const listBox = ref<HTMLElement | null>(null);
 const { rows: listRows } = useFitRows(listBox, () => loadList());
 const rowKey = (row: BillRow) => `${row.pi_no}|${row.bill_no}`;
+/** 展开的 PI（行键）。 */
+const openPis = ref<string[]>([]);
+function toggleOpen(no: string, on: boolean) {
+  const k = rowKey({ pi_no: no, bill_no: "" });
+  openPis.value = on ? [...new Set([...openPis.value, k])] : openPis.value.filter((x) => x !== k);
+}
 const isCurrent = (row: BillRow) => row.pi_no === pi.value && row.bill_no === bill.value;
 
-/** 分页取单据（处理时间近的在前）；silent = 刷新当前页，不改右侧所选；
+/** 分页取 PI（待分配页签）或单据（已分配页签），处理时间近的在前；silent = 刷新当前页，不改右侧所选；
  *  keep = 所选单据不在本页时也保持（分配完成自动切到已分配页签时，右侧仍看这张单据）。 */
 async function loadList(silent = false, p = 1, keep = false) {
   if (!listRows.value) return;
   if (!silent) listLoading.value = true;
   try {
-    list.value = await api.allocBills({ tab: tab.value, q: q.value.trim(), page: silent ? page.value : p, page_size: listRows.value });
+    const toAllocate = tab.value === "TO_ALLOCATE";
+    const params = { q: q.value.trim(), page: silent ? page.value : p, page_size: listRows.value };
+    const r = toAllocate ? await api.allocPis(params) : await api.allocBills({ tab: tab.value, ...params });
+    // 等待期间切了页签：由切换后的那次加载显示
+    if (toAllocate !== (tab.value === "TO_ALLOCATE")) return;
+    list.value = r;
+    // 按关键字筛选时展开，便于看到匹配的单据
+    if (toAllocate && !silent && params.q) openPis.value = r.items.map(rowKey);
     page.value = list.value.page;
   } finally {
     listLoading.value = false;
   }
   if (silent) return;
-  // 右侧跟随左侧列表：所选单据在本页时保持；不在时待分配页签改选第一张（只带 PI 进来时先找该 PI 的单据），
+  // 右侧跟随左侧列表：待分配页签所选 PI 在本页时保持，不在时改选第一张 PI；
   // 已分配页签等左侧点单据；列表为空时右侧也为空
   const items: BillRow[] = list.value.items;
-  if (items.find(isCurrent) || (keep && bill.value)) return;
-  const hit = tab.value === "TO_ALLOCATE" ? (!bill.value && items.find((r) => r.pi_no === pi.value)) || items[0] : undefined;
+  if ((tab.value === "ALLOCATED" && items.some(isCurrent)) || (keep && bill.value)) return;
+  const cur = tab.value === "TO_ALLOCATE" ? items.find((r) => r.pi_no === pi.value) : undefined;
+  if (cur && (!bill.value || cur.children?.some(isCurrent))) {
+    toggleOpen(pi.value, true);
+    return;
+  }
+  // 所选单据已不在待分配中（如从已分配页签切回）：改看它的 PI
+  const hit = cur ?? (tab.value === "TO_ALLOCATE" ? items[0] : undefined);
   if (hit) pick(hit);
   else if (pi.value && route.active) router.replace({ query: { tab: tab.value } });
 }
 
 function pick(row: BillRow) {
-  if (route.active && (row.pi_no !== pi.value || row.bill_no !== bill.value)) router.replace({ query: { pi: row.pi_no, bill: row.bill_no, tab: tab.value } });
+  if (route.active && (row.pi_no !== pi.value || row.bill_no !== bill.value)) router.replace({ query: { pi: row.pi_no, ...(row.bill_no ? { bill: row.bill_no } : {}), tab: tab.value } });
+  if (tab.value === "TO_ALLOCATE") toggleOpen(row.pi_no, true);
 }
 
-// ================================================================ 详情（所选单据所在的 PI）
+// ================================================================ 详情（所选 PI；选了单据时只显示该单据）
 
 const pi = computed(() => String(route.query.pi || ""));
 const bill = computed(() => String(route.query.bill || ""));
@@ -357,8 +393,8 @@ async function loadCtx(silent = false) {
     // 重新加载清空勾选；静默刷新保留勾选，去掉已不能分配的行
     if (!silent) pickedKeys.value = new Set();
     else prunePicked();
-    // 换了 PI：单据多时只展开所选单据；同一 PI 刷新保持原样
-    if (fresh) focusBill(bills.value.length > BILL_FOLD_OVER);
+    // 换了 PI：单据多时先都收起；同一 PI 刷新保持原样
+    if (fresh) foldAll(!bill.value && bills.value.length > BILL_FOLD_OVER);
     if (before && before !== "ALLOCATED" && after === "ALLOCATED" && route.active) {
       switchToAllocated();
       return;
@@ -370,8 +406,13 @@ async function loadCtx(silent = false) {
     loadAlloc();
   }
   batches.load(silent ? batches.state.page : 1);
-  // 有推送任务在跑时，定时刷新推送进度
-  if (ctx.value?.push.some((p: any) => p.task && ACTIVE_TASK.includes(p.task.state))) ctxTimer = setTimeout(() => loadCtx(true), 5000);
+  // 有推送任务在跑时，定时刷新推送进度与左侧状态
+  if (ctx.value?.push.some((p: any) => p.task && ACTIVE_TASK.includes(p.task.state))) {
+    ctxTimer = setTimeout(() => {
+      loadCtx(true);
+      loadList(true);
+    }, 5000);
+  }
 }
 
 /** 详情里某张单据的状态（物料行上的 bill_state）；本 PI 没有该单据时为 undefined。 */
@@ -403,16 +444,46 @@ async function reload() {
   loadList(true);
 }
 
-/** 可续推（推送中断：有失败或未确认的批次、或推送任务已停止，且没有运行中的推送任务；后台给出 interrupted）。
- *  已分配还没推的号（idle）用「分配」推送，不受中断的批次影响。 */
-const canResume = (p: any) => !!p.interrupted;
-/** 已分配、还没推的号（组织后开启对接 MES，或排在失败批次后面）：点「分配」一并推送。 */
-const idleQty = computed(() => (ctx.value?.push ?? []).reduce((n: number, p: any) => n + (p.idle || 0), 0));
-/** 本 PI 推送中断的组织：有时底部显示「继续推送（剩余 N 次）」，N 为这些组织剩余次数之和。 */
-const resumable = computed<any[]>(() => (ctx.value?.push ?? []).filter(canResume));
-const resumeLeft = computed(() => resumable.value.reduce((n, p) => n + p.remaining.pushes, 0));
+// ---------------- 当前范围：选中 PI = 本 PI 全部单据，选中单据 = 该单据
+
+/** 范围内的物料行。 */
+const scopeLines = computed<any[]>(() => (ctx.value?.lines ?? []).filter((l: any) => !bill.value || l.bill_no === bill.value));
+const scopeText = computed(() => (picked.value.length ? t("generate.scopeLinesN", { n: picked.value.length }) : bill.value ? t("allocate.scopeBill", { bill: bill.value }) : t("allocate.scopePi", { n: bills.value.length })));
+/** 正在推送（排队、推送、等回执、等重试）的组织。 */
+const running = computed(() => new Set<string>((ctx.value?.push ?? []).filter((p: any) => p.task && ACTIVE_TASK.includes(p.task.state)).map((p: any) => p.factory_code)));
+/** 范围内没推完的号，按单据、组织。 */
+const scopes = computed<Scope[]>(() => {
+  const all: Record<string, Scope[]> = ctx.value?.scopes ?? {};
+  return bill.value ? (all[bill.value] ?? []) : Object.values(all).flat();
+});
+/** 该组织正在推范围内的号。 */
+const pushingIn = (x: Scope) => running.value.has(x.org) && (x.unbatched > 0 || x.inflight.length > 0);
+/** 按顺序判断：有能分配的号，或已分配、没有在推的号 → 分配（跳过停下的批次）；在推 → 推送中；
+ *  只剩停下的批次 → 继续推送（N 为批次数）；都不是 → 单据状态（全部完成，或剩下的都不能分配、暂停交付）。 */
+const action = computed<Action>(() => {
+  const xs = scopes.value;
+  if (scopeLines.value.some(pickable) || xs.some((x) => x.unbatched && !running.value.has(x.org))) return { kind: "ALLOC", n: 0, orgs: [] };
+  if (xs.some(pushingIn)) return { kind: "PUSHING", n: 0, orgs: [] };
+  const stopped = xs.filter((x) => x.broken.length || x.inflight.length);
+  if (stopped.length) {
+    return { kind: "RESUME", n: new Set(stopped.flatMap((x) => [...x.broken, ...x.inflight])).size, orgs: [...new Set(stopped.map((x) => x.org))] };
+  }
+  return { kind: scopeLines.value.some((l) => l.pending_alloc) ? "PENDING" : scopeLines.value.some((l) => l.to_push) ? "PROCESSING" : "ALLOCATED" };
+});
+/** 推送进度各组织一行：选中 PI 时为该组织在本 PI 的推送；选中单据时只列该单据在推或停下的组织，状态、原因只看该单据的批次。 */
+const pushRows = computed<any[]>(() => {
+  const rows: any[] = ctx.value?.push ?? [];
+  if (!bill.value) return rows.map((p) => ({ ...p, state: p.task?.state, problem: p.last_problem, message: p.task?.message }));
+  return scopes.value.flatMap((x) => {
+    const p = rows.find((r) => r.factory_code === x.org);
+    const on = pushingIn(x);
+    if (!p || (!on && !x.broken.length && !x.inflight.length)) return [];
+    return [{ factory_code: x.org, state: on ? p.task.state : "STOPPED", waiting_receipt: on && x.inflight.length > 0 && p.waiting_receipt, problem: x.problem && { ...x.problem, push_state: "EXHAUSTED" } }];
+  });
+});
+const sum = (k: string) => scopeLines.value.reduce((n, l) => n + l[k], 0);
 /** 推送批次（推送与拉取建立的交付批次）按建立先后依次分页列出。 */
-const batches = usePaged((q) => api.deliveryBatches({ ...q, pi: ctx.value.pi_no, batch_type: "DELIVERY", asc: 1 }), 20);
+const batches = usePaged((q) => api.deliveryBatches({ ...q, pi: ctx.value.pi_no, batch_type: "DELIVERY", asc: 1, ...(bill.value ? { bill: bill.value } : {}) }), 20);
 
 // ---------------- 推送进度：已完成 = 已推送或已分配（未对接 MES）的号；有失败批次时标红
 
@@ -428,9 +499,9 @@ function progLabel(x: Counts) {
   return `${t(`allocate.prog.${p.state}`)} ${p.pct}%`;
 }
 
-// ---------------- 分配：勾选物料行为范围，不勾选 = 整张 PI；按钮写「分配（推送 M 次）」，未对接 MES 时写「分配 N 枚」
+// ---------------- 分配：勾选物料行为范围，不勾选 = 所选 PI 或单据；按钮写「分配（推送 M 次）」，未对接 MES 时写「分配 N 枚」
 
-/** 待分配页签下列出的单据（待分配、待处理，及本 PI 列出过的），物料行按单据分组（单据保持接口给的顺序）；
+/** 待分配页签下列出的单据（选中 PI：待分配、待处理，及本 PI 列出过的；选中单据：只有该单据），物料行按单据分组（单据保持接口给的顺序）；
  *  单据内物料行按附件项次从小到大（号上的附件项次，按数字比、与生成排号同一比较；空的排最后，项次相同按行号），
  *  只管显示，不影响勾选与分配范围。 */
 /** 单据物料行的列宽（本 PI 各单据的表同宽、列对齐）：
@@ -460,7 +531,7 @@ const billOrgName = (l: any): string => l.bill_org_name || (l.bill_org_code ? na
 const bills = computed(() => {
   const m = new Map<string, Counts & { bill_no: string; org: string; state: BillState; lines: any[] }>();
   for (const l of ctx.value?.lines ?? []) {
-    if (!shownBills.value.has(l.bill_no)) continue;
+    if (bill.value ? l.bill_no !== bill.value : !shownBills.value.has(l.bill_no)) continue;
     let b = m.get(l.bill_no);
     if (!b) m.set(l.bill_no, (b = { bill_no: l.bill_no, org: billOrgName(l), state: l.bill_state, qty: 0, pending_alloc: 0, to_push: 0, failed: 0, lines: [] }));
     b.qty += l.qty;
@@ -490,21 +561,6 @@ function toggleFold(no: string) {
 function foldAll(on: boolean) {
   folded.value = new Set(on ? bills.value.map((b) => b.bill_no) : []);
 }
-/** 定位所选单据：展开并滚到可见处；others = 其余单据是否收起。 */
-function focusBill(others?: boolean) {
-  if (others !== undefined) foldAll(others);
-  const s = new Set(folded.value);
-  s.delete(bill.value);
-  folded.value = s;
-  const no = bill.value;
-  const show = () => no === bill.value && linesBox.value?.querySelector(`.bill[data-bill="${CSS.escape(no)}"]`)?.scrollIntoView({ block: "nearest" });
-  nextTick(() => {
-    show();
-    // 行高在表格渲染后才量准，占位高度随之调整，再定位一次
-    setTimeout(show, 50);
-  });
-}
-
 // ---------------- 物料行按可见范围渲染
 
 const linesBox = ref<HTMLElement | null>(null);
@@ -557,10 +613,14 @@ const marks = computed(() => {
 });
 const alloc = reactive({ loading: false, data: null as any });
 let allocTimer: ReturnType<typeof setTimeout> | undefined;
-const scopeBody = computed(() => (picked.value.length ? { lines: picked.value } : {}));
+let allocSeq = 0;
+/** 分配范围：勾选的物料行 / 所选单据 / 整张 PI。 */
+const scopeBody = computed(() => (picked.value.length ? { lines: picked.value } : bill.value ? { bills: [bill.value] } : {}));
 
 function setPicked(s: Set<string>) {
   pickedKeys.value = s;
+  // 新范围的枚数取到前「分配」不能点
+  alloc.loading = true;
   clearTimeout(allocTimer);
   allocTimer = setTimeout(loadAlloc, 300);
 }
@@ -592,15 +652,20 @@ function prunePicked() {
 }
 
 async function loadAlloc() {
+  clearTimeout(allocTimer);
   if (!ctx.value || tab.value !== "TO_ALLOCATE") return;
+  // 连着换范围时只认最后一次
+  const seq = ++allocSeq;
   alloc.loading = true;
+  let data = null;
   try {
-    alloc.data = await api.allocPreview({ pi_no: ctx.value.pi_no, ...scopeBody.value });
+    data = await api.allocPreview({ pi_no: ctx.value.pi_no, ...scopeBody.value });
   } catch {
-    alloc.data = null;
-  } finally {
-    alloc.loading = false;
+    // 已由请求层提示
   }
+  if (seq !== allocSeq) return;
+  alloc.data = data;
+  alloc.loading = false;
 }
 
 async function doAllocate() {
@@ -624,22 +689,24 @@ async function doAllocate() {
   }
 }
 
-/** 继续推送：本 PI 推送中断的组织逐个续推（各组织的推送任务独立）。 */
+/** 继续推送：范围内有停下批次的组织逐个续推（各组织的推送任务独立）；选中单据时只重推含该单据的批次。 */
 async function resumeAll() {
+  const a = action.value;
+  if (a.kind !== "RESUME") return;
+  const piNo = ctx.value.pi_no;
+  const billNo = bill.value || undefined;
   busy.value = "resume";
   try {
-    let n = 0;
     let done = 0;
-    const piNo = ctx.value.pi_no;
-    for (const p of [...resumable.value]) {
+    for (const org of a.orgs) {
       try {
-        n += (await api.resumePush(p.factory_code, piNo)).pushes;
+        await api.resumePush(org, piNo, billNo);
         done++;
       } catch {
         // 一个组织续推报错（已由请求层提示）不影响其余组织
       }
     }
-    if (done) ElMessage.success(t("allocate.resumed", { n }));
+    if (done) ElMessage.success(t("allocate.resumed", { n: a.n }));
     setTimeout(reload, 800);
   } finally {
     busy.value = "";
@@ -654,18 +721,25 @@ const batchNo = ref("");
 
 watch(pi, () => loadCtx());
 watch(bill, () => {
-  if (tab.value === "TO_ALLOCATE" && ctx.value?.pi_no === pi.value) focusBill();
+  if (tab.value !== "TO_ALLOCATE" || ctx.value?.pi_no !== pi.value) return;
+  // 同一 PI 内换单据（或回到整张 PI）：数据已有，只换显示范围
+  foldAll(!bill.value && bills.value.length > BILL_FOLD_OVER);
+  pickedKeys.value = new Set();
+  loadAlloc();
+  batches.load(1);
 });
+// 推送停下后又有能分配的号：重新取枚数与推送次数
+watch(() => action.value.kind, (k) => k === "ALLOC" && !ctxLoading.value && loadAlloc());
 watch(tab, () => {
   if (route.active && route.query.tab !== tab.value) router.replace({ query: { ...route.query, tab: tab.value } });
   loadCtx();
 });
 
-// 单据列表在量出每页能放几行后自动加载（useFitRows）
+// 左侧列表在量出每页能放几行后自动加载（useFitRows）
 onMounted(() => loadCtx());
 
 /**
- * 切回、页头刷新、再点菜单、在前台时每 60 秒：静默刷新左侧单据列表（停在当前页）、右侧推送进度与推送批次（待分配页签）
+ * 切回、页头刷新、再点菜单、在前台时每 60 秒：静默刷新左侧列表（停在当前页）、右侧推送进度与推送批次（待分配页签）
  * 或已分配明细（已分配页签）。右侧物料行有勾选、正在分配 / 续推或正在加载详情时不刷新右侧详情：
  * 勾选期间详情保持不变（只刷新左侧列表）。所选单据刷新后变为已分配时与原有轮询一样自动切到已分配页签。
  */
@@ -690,6 +764,8 @@ onUnmounted(() => {
 /* 右侧不出滚动条：头部、单据物料行按内容高度，推送进度页签占满剩余高度、只在页签内滚动 */
 .detail-pane { flex: 1; min-width: 0; overflow: hidden; gap: 12px; }
 .list-box { flex: 1; min-height: 240px; overflow: hidden; }
+.bill-n { margin-left: 6px; }
+.list-box :deep(.el-table__expand-icon), .list-box :deep(.el-table__indent), .list-box :deep(.el-table__placeholder) { vertical-align: middle; }
 .kw { width: 180px !important; }
 .warn { color: var(--el-color-warning-dark-2); }
 .err { color: var(--el-color-danger); font-size: 12px; }

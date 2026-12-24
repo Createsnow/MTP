@@ -7,7 +7,8 @@
   重推时重新回执），个数即重推次数，最后一次重推后仍超时即停止（EXHAUSTED）。
 - 没送达（超时、5xx、断连等）用原批次号、原内容自动重试（默认 1、5、15 分钟），重试用尽即停止。
 - 等回执、等重试期间后续批次等待，这一批的号保持冻结。停止以后：「分配」、转移跳过停下的批次，只推后面的；
-  「继续推送」先发建好还没发过的批次（转移的），再重推未确认或失败的批次（含拉取建立的），再认领后续的号。
+  「继续推送」先发建好还没发过的批次（转移的），再重推未确认或失败的批次（含拉取建立的），再认领后续的号；
+  按单据续推只重推含该单据的批次（标为 WAIT_RETRY、不带时间），同组织同 PI 其他停下的批次照样跳过。
 - 同组织同时运行的任务数不超过推送并发上限，同一 PI 同一时刻只运行一个任务；租约过期（实例宕机）的任务由其他实例接手。
 
 一个实例同时执行的任务不超过推送线程数（PUSH_WORKERS）：调度只在有空闲线程时才认领，认领到的马上执行，
@@ -37,6 +38,7 @@ from app.modules.org.services import factories
 from app.modules.sn.services.delivery import receipts
 from app.modules.sn.services.delivery.batches import (
     FAILED,
+    HAS_BILL,
     IS_DELIVERY,
     LEASE_SECONDS,
     RUNNER,
@@ -145,37 +147,44 @@ def _start_task(cu: CurrentUser, org: str, key: str, resend: int) -> None:
             )
 
 
-def resume(cu: CurrentUser, org_in: str | None, key_in: str | None) -> dict:
+def resume(cu: CurrentUser, org_in: str | None, key_in: str | None, bill_in: str | None = None) -> dict:
     """继续推送：重置未确认、失败批次的自动重试与等回执次数，先发建好还没发过的批次，
-    再按原批次号、原内容重推，再认领后续的号。"""
+    再按原批次号、原内容重推，再认领后续的号。
+    bill_in：只重推含该单据的批次，其他停下的批次不动。"""
     org = factories.must_get(org_in)["factory_code"]
     cu.check_write(org)
     key = util.trim(key_in)
     if not key:
         raise biz(ErrorCode.PI_REQUIRED)
+    bill = util.trim(bill_in)
     with db.tx():
         cond, args = _batch_cond(key)
+        if bill:
+            cond += f" AND {HAS_BILL}"
+            args.append(bill)
         n = db.exec(
-            "UPDATE sn_delivery_batch SET retry_count = 0, receipt_timeouts = 0, push_state = 'IDLE', "
+            "UPDATE sn_delivery_batch SET retry_count = 0, receipt_timeouts = 0, push_state = %s, "
             "next_retry_at = NULL, "
             f"repush_count = repush_count + 1, updated_at = %s WHERE factory_code = %s AND {cond} "
             "AND result IN ('UNCONFIRMED','FAILED')",
+            "WAIT_RETRY" if bill else "IDLE",
             util.now(),
             org,
             *args,
         )
         remaining = remaining_pushes(org, key)
-        if not n and not remaining["unbatched"]:
+        if not n and (bill or not remaining["unbatched"]):
             raise biz(ErrorCode.PUSH_NOTHING, factory=org, pi=key)
         audit.record(
             cu,
             audit.entry(audit.SN_PUSH_RESUME)
             .factory(org)
             .pi(None if key == XO_KEY else key)
+            .bill(bill or None)
             .count(remaining["unbatched"])
             .info(f"key={key} batches={n} remaining={remaining['pushes']}"),
         )
-    start_task(cu, org, key, RESEND)
+    start_task(cu, org, key, SKIP if bill else RESEND)
     return {"factory_code": org, "key": key, **remaining}
 
 
@@ -403,12 +412,16 @@ def _next_batch(t: dict, resend: bool, skip: bool = False) -> dict | str | None:
     if resend:
         # 建好还没发过的（转移的批次排在失败批次后面）先发：失败批次重推后又失败即停，轮不到它们
         pending.sort(key=lambda b: b["push_count"] > 0 or b["result"] == FAILED or b["source"] == SRC_PULL)
+    else:
+        # 在途的（等重试、等回执，含按单据续推标记的）先接着推完，不被停下的批次挡住
+        pending.sort(key=lambda b: b["push_state"] not in ("WAIT_RETRY", "WAIT_RECEIPT"))
     left = None
     for b in pending:
-        if skip and (b["result"] == FAILED or b["push_state"] == "EXHAUSTED"):
+        halted = b["result"] == FAILED and (resend or b["push_state"] != "WAIT_RETRY")
+        if skip and (halted or b["push_state"] == "EXHAUSTED"):
             left = left or b
             continue
-        if b["result"] == FAILED:
+        if halted:
             if resend:
                 return b
             return f"STOP:批次 {b['batch_no']} 失败：{b['fail_reason'] or b['fail_code']}"
@@ -577,10 +590,25 @@ def _drive(t: dict) -> None:
         if b["push_state"] in ("WAIT_RETRY", "WAIT_RECEIPT"):
             _wait(t, b)
             return
+        if not resend and _marked(t):
+            # 按单据续推的批次逐个重推，不因其中一批（或刚发的新批次）又失败而漏掉；推完即停，不再推新号
+            skip = False
+            continue
         _end_task(
             t, "STOPPED", f"批次 {b['batch_no']}：{b['fail_reason'] or '自动重试用尽仍未确认'}", None, b["batch_no"]
         )
         return
+
+
+def _marked(t: dict) -> bool:
+    """还有按单据续推、没重推的批次（resume 标为 WAIT_RETRY、不带时间）。"""
+    cond, args = _batch_cond(t["task_key"])
+    return db.exists(
+        f"SELECT EXISTS(SELECT 1 FROM sn_delivery_batch WHERE factory_code = %s AND {cond} "
+        "AND result IN ('UNCONFIRMED','FAILED') AND push_state = 'WAIT_RETRY' AND next_retry_at IS NULL)",
+        t["factory_code"],
+        *args,
+    )
 
 
 def _wait(t: dict, b: dict) -> None:

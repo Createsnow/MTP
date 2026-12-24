@@ -88,6 +88,8 @@ class ResumeIn(In):
     factory_code: str | None = None
     #: PI；转出批次为 #XO
     key: str | None = None
+    #: 单据编号：只重推含这张单据的批次；不填为整个 PI
+    bill_no: str | None = None
 
 
 class DeliveryAlertIn(In):

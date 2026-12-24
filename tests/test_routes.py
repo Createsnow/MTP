@@ -54,6 +54,8 @@ ADDED: set[tuple[str, str]] = {
     # 按单据人工确认（2026-12-23，交付批次页内部接口，非 MES 接口）
     ("/api/delivery/bills", "app.modules.sn.routes.delivery.bill_list"),
     ("/api/delivery/bills/confirm", "app.modules.sn.routes.delivery.bill_confirm"),
+    # 分配页「待分配」按 PI 列出（2026-12-24，只读，非 MES 接口）
+    ("/api/allocation/pis", "app.modules.sn.routes.allocation.alloc_pis"),
     # 登记管理（2026-12-08 新模块 report，原名报表管理）：SN号登记（原登记表）；SN 报表 2026-12-09 已移除；
     # 只在 /api/report 下，不碰已有接口与 MES 接口
     *(

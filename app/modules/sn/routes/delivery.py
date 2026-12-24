@@ -21,12 +21,23 @@ def batch_list(
     batch_type: str | None = None,
     result: str | None = None,
     transfer_no: str | None = None,
+    bill_no: str | None = None,
     asc: Flag = None,
     page: OptInt = None,
     page_size: OptInt = None,
 ) -> dict:
     return delivery.list_batches(
-        cu, factory_code, pi, batch_no, source, batch_type, result, transfer_no, page_of(page, page_size), bool(asc)
+        cu,
+        factory_code,
+        pi,
+        batch_no,
+        source,
+        batch_type,
+        result,
+        transfer_no,
+        page_of(page, page_size),
+        bool(asc),
+        bill_no,
     )
 
 
@@ -81,9 +92,12 @@ def bill_confirm(body: BillConfirmIn, cu: OperatorDep) -> dict:
     return delivery.confirm_bills(cu, body.factory_code, body.pi, picked, body.reason, body.basis)
 
 
-@router.post("/resume", summary="继续推送：先用原批次号、原内容重推未确认或失败的批次，再认领后续的号")
+@router.post(
+    "/resume",
+    summary="继续推送：先用原批次号、原内容重推未确认或失败的批次，再认领后续的号；填单据编号时只重推含该单据的批次",
+)
 def push_resume(body: ResumeIn, cu: OperatorDep) -> dict:
-    return delivery.resume(cu, body.factory_code, body.key)
+    return delivery.resume(cu, body.factory_code, body.key, body.bill_no)
 
 
 @router.get("/remaining", summary="剩余推送次数")

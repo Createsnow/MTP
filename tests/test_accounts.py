@@ -206,6 +206,7 @@ def test_role_pages(w, api):
         "/api/orders",
         "/api/generate/pis",
         "/api/allocation/bills",
+        "/api/allocation/pis",
         "/api/rules",
         "/api/transfers",
         "/api/delivery/batches",

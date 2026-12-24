@@ -43,6 +43,8 @@ TRANSFER_OUT = "TRANSFER_OUT"
 DELIVERY_TYPES = (NEW, SAME_ORG_TRANSFER, TRANSFER_IN, REMAP)
 #: SQL 条件：交付类批次（批次表里除交付类只有转出批次；连接测试批次不入库）
 IS_DELIVERY = "batch_type <> 'TRANSFER_OUT'"
+#: 批次里有这张单据的号
+HAS_BILL = "EXISTS(SELECT 1 FROM sn_delivery_item x WHERE x.batch_id = sn_delivery_batch.id AND x.bill_no = %s)"
 #: 确认方式：MES 回执（接口 ③，推送与拉取的批次都由此确认）/ 人工确认
 M_RECEIPT = "RECEIPT"
 M_MANUAL = "MANUAL"
