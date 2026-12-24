@@ -6,9 +6,9 @@
 - 等回执超时（默认 1、5、10 分钟，SN_PUSH_RECEIPT_WAIT_MINUTES）按原批次号、原内容重推（MES 按批次号去重，
   重推时重新回执），个数即重推次数，最后一次重推后仍超时即停止（EXHAUSTED）。
 - 没送达（超时、5xx、断连等）用原批次号、原内容自动重试（默认 1、5、15 分钟），重试用尽即停止。
-- 等回执、等重试期间后续批次等待，这一批的号保持冻结；「继续推送」先重推未确认或失败的批次（含拉取建立的），
-  再认领后续的号。同组织同时运行的任务数不超过推送并发上限，
-同一 PI 同一时刻只运行一个任务；租约过期（实例宕机）的任务由其他实例接手。
+- 等回执、等重试期间后续批次等待，这一批的号保持冻结。停止以后：「分配」、转移跳过停下的批次，只推后面的；
+  「继续推送」先发建好还没发过的批次（转移的），再重推未确认或失败的批次（含拉取建立的），再认领后续的号。
+- 同组织同时运行的任务数不超过推送并发上限，同一 PI 同一时刻只运行一个任务；租约过期（实例宕机）的任务由其他实例接手。
 
 一个实例同时执行的任务不超过推送线程数（PUSH_WORKERS）：调度只在有空闲线程时才认领，认领到的马上执行，
 不会把一堆任务先标成运行中、再在线程池里排队（排队期间不续租，还占着组织的推送并发名额）。
@@ -66,6 +66,9 @@ _inflight = 0
 #: 数据库锁冲突后多少秒自动接着推；连续冲突多少次后停止（各任务分别计，本实例内）
 TRANSIENT_RETRY_SECONDS = 10
 TRANSIENT_MAX = 5
+#: 任务的重推方式（sn_push_task.resend）：0 遇到失败、重试用尽的批次即停；1 续推，先重推它们；
+#: 2 分配，跳过它们只推后面的号（它们留给续推、人工确认或作废）。本轮新失败的批次照样停下
+RESEND, SKIP = 1, 2
 _transient: dict[tuple[str, str], int] = {}
 #: 运行中任务的续租间隔（远小于租约 LEASE_SECONDS）
 HEARTBEAT_SECONDS = 60
@@ -77,14 +80,14 @@ def poke() -> None:
     _wake.set()
 
 
-def start_task(cu: CurrentUser, org: str, key: str, resend: bool = False) -> None:
-    """启动（或排队）推送任务：不存在 / 已结束 → 排队；运行中 → 结束后再排一次。
+def start_task(cu: CurrentUser, org: str, key: str, resend: int = 0) -> None:
+    """启动（或排队）推送任务：不存在 / 已结束 → 排队；运行中 → 结束后再排一次。resend 见 RESEND、SKIP。
     死锁时自动重做（不在外层事务里时）。"""
     retry_deadlock(lambda: _start_task(cu, org, key, resend))
     poke()
 
 
-def _start_task(cu: CurrentUser, org: str, key: str, resend: bool) -> None:
+def _start_task(cu: CurrentUser, org: str, key: str, resend: int) -> None:
     now = util.now()
     with db.tx():
         # 先不加锁地看任务行在不在，不在先插入，再按主键加锁：对不存在的行 FOR UPDATE 会锁住主键间隙，
@@ -96,7 +99,7 @@ def _start_task(cu: CurrentUser, org: str, key: str, resend: bool) -> None:
             "updated_at) VALUES (%s,%s,'QUEUED',%s,%s,%s,%s)",
             org,
             key,
-            1 if resend else 0,
+            resend,
             cu.emp_no,
             now,
             now,
@@ -110,27 +113,30 @@ def _start_task(cu: CurrentUser, org: str, key: str, resend: bool) -> None:
                 "VALUES (%s,%s,'QUEUED',%s,%s,%s,%s)",
                 org,
                 key,
-                1 if resend else 0,
+                resend,
                 cu.emp_no,
                 now,
                 now,
             )
         elif t["state"] == "RUNNING":
             db.exec(
-                "UPDATE sn_push_task SET requeue = 1, resend = resend OR %s, updated_at = %s WHERE factory_code = %s "
-                "AND task_key = %s",
-                1 if resend else 0,
+                "UPDATE sn_push_task SET requeue = 1, resend = IF(%s, 1, resend), updated_at = %s "
+                "WHERE factory_code = %s AND task_key = %s",
+                1 if resend == RESEND else 0,
                 now,
                 org,
                 key,
             )
-        elif t["state"] == "WAITING" and not resend:
+        elif t["state"] == "WAITING" and resend != RESEND:
             pass
         else:
+            if t["state"] == "QUEUED" and (t["resend"] == RESEND or not resend):
+                # 刚点了「继续推送」「分配」还没开始跑：保留原来的方式（续推优先），不被随后的启动改掉
+                resend = t["resend"]
             db.exec(
                 "UPDATE sn_push_task SET state = 'QUEUED', run_after = NULL, resend = %s, requeue = 0, message = '', "
                 "started_by = %s, started_at = %s, updated_at = %s WHERE factory_code = %s AND task_key = %s",
-                1 if resend else 0,
+                resend,
                 cu.emp_no,
                 now,
                 now,
@@ -140,7 +146,8 @@ def _start_task(cu: CurrentUser, org: str, key: str, resend: bool) -> None:
 
 
 def resume(cu: CurrentUser, org_in: str | None, key_in: str | None) -> dict:
-    """继续推送：重置未确认、失败批次的自动重试与等回执次数，按原批次号、原内容先重推，再认领后续的号。"""
+    """继续推送：重置未确认、失败批次的自动重试与等回执次数，先发建好还没发过的批次，
+    再按原批次号、原内容重推，再认领后续的号。"""
     org = factories.must_get(org_in)["factory_code"]
     cu.check_write(org)
     key = util.trim(key_in)
@@ -168,7 +175,7 @@ def resume(cu: CurrentUser, org_in: str | None, key_in: str | None) -> dict:
             .count(remaining["unbatched"])
             .info(f"key={key} batches={n} remaining={remaining['pushes']}"),
         )
-    start_task(cu, org, key, resend=True)
+    start_task(cu, org, key, RESEND)
     return {"factory_code": org, "key": key, **remaining}
 
 
@@ -351,14 +358,17 @@ def _lease_heartbeat(t: dict) -> Iterator[None]:
         stop.set()
 
 
-def _end_task(t: dict, state: str, message: str = "", run_after=None, batch_no: str | None = None) -> None:
+def _end_task(
+    t: dict, state: str, message: str = "", run_after=None, batch_no: str | None = None, rerun: bool = False
+) -> None:
+    """rerun：新号都推完、只剩跳过的批次而停止的，其间又有新号或点了续推时同 DONE 一样再排一次。"""
     with db.tx():
         cur = db.one(
             "SELECT requeue FROM sn_push_task WHERE factory_code = %s AND task_key = %s FOR UPDATE",
             t["factory_code"],
             t["task_key"],
         )
-        if cur is not None and cur["requeue"] and state == "DONE":
+        if cur is not None and cur["requeue"] and (state == "DONE" or rerun):
             state = "QUEUED"
         db.exec(
             "UPDATE sn_push_task SET state = %s, run_after = %s, lease_until = NULL, current_batch = %s, message = %s, "
@@ -377,9 +387,11 @@ def _end_task(t: dict, state: str, message: str = "", run_after=None, batch_no: 
         poke()
 
 
-def _next_batch(t: dict, resend: bool) -> dict | str | None:
+def _next_batch(t: dict, resend: bool, skip: bool = False) -> dict | str | None:
     """下一个要发的批次：先未确认 / 失败的（续推时含拉取建立的、失败的），再认领新号建批。
-    返回批次，或 'WAIT:<批次号>'（等重试、等回执）/ 'STOP:<原因>'。等回执超时的按原批次重推（返回该批次）。"""
+    skip（分配、转移）：跳过已失败、重试用尽的批次。
+    返回批次，或 'WAIT:<批次号>'（等重试、等回执）/ 'STOP:<原因>' / 'LEFT:<原因>'（后面的都推完，只剩跳过的批次）。
+    等回执超时的按原批次重推（返回该批次）。"""
     org, key = t["factory_code"], t["task_key"]
     cond, args = _batch_cond(key)
     pending = db.all(
@@ -388,7 +400,14 @@ def _next_batch(t: dict, resend: bool) -> dict | str | None:
         org,
         *args,
     )
+    if resend:
+        # 建好还没发过的（转移的批次排在失败批次后面）先发：失败批次重推后又失败即停，轮不到它们
+        pending.sort(key=lambda b: b["push_count"] > 0 or b["result"] == FAILED or b["source"] == SRC_PULL)
+    left = None
     for b in pending:
+        if skip and (b["result"] == FAILED or b["push_state"] == "EXHAUSTED"):
+            left = left or b
+            continue
         if b["result"] == FAILED:
             if resend:
                 return b
@@ -410,9 +429,13 @@ def _next_batch(t: dict, resend: bool) -> dict | str | None:
             # MES 取走、尚未回执的批次：自动推送不抢着发，续推时才重推
             continue
         return b
-    if key == XO_KEY or not factories.is_mes(org):
-        return None
-    return build_delivery(CurrentUser.system(), org, key, SRC_PUSH)
+    new = (
+        None if key == XO_KEY or not factories.is_mes(org) else build_delivery(CurrentUser.system(), org, key, SRC_PUSH)
+    )
+    if new is None and left is not None:
+        # 跳过的批次还没有结论：任务仍为停止（等续推、回执、人工确认）
+        return f"LEFT:批次 {left['batch_no']}：{left['fail_reason'] or '自动重试用尽仍未确认'}"
+    return new
 
 
 def _receipt_timeout(b: dict) -> str | None:
@@ -508,10 +531,10 @@ def _task_error(t: dict, key: tuple[str, str], e: Exception) -> None:
 
 
 def _drive(t: dict) -> None:
-    resend = bool(t["resend"])
+    resend, skip = t["resend"] == RESEND, t["resend"] == SKIP
     seen_resend: set[int] = set()
     while True:
-        nxt = _next_batch(t, resend)
+        nxt = _next_batch(t, resend, skip)
         if nxt is None:
             other = (
                 db.count(
@@ -537,7 +560,7 @@ def _drive(t: dict) -> None:
             if kind == "WAIT":
                 _wait(t, must_batch(info))
             else:
-                _end_task(t, "STOPPED", info)
+                _end_task(t, "STOPPED", info, rerun=kind == "LEFT")
             return
         if resend and nxt["id"] in seen_resend:
             _end_task(t, "STOPPED", f"批次 {nxt['batch_no']} 续推仍未确认")

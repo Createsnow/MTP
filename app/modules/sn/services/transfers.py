@@ -413,10 +413,11 @@ def _move(
 
 
 def _after_move(cu: CurrentUser, moved: dict) -> None:
+    # 转移的号、转出批次不被之前失败或重试用尽的批次挡住（同分配）
     for org, pi in sorted(moved["to_push"]):
-        delivery.start_task(cu, org, pi)
+        delivery.start_task(cu, org, pi, delivery.SKIP)
     for org in moved["xo_orgs"]:
-        delivery.start_task(cu, org, delivery.XO_KEY)
+        delivery.start_task(cu, org, delivery.XO_KEY, delivery.SKIP)
 
 
 # ================================================================== 来源与目标（转单、转组织共用）

@@ -3,8 +3,9 @@
 号只能分到订单的生产组织（快照中订单的生产组织；订单已不在快照时取号上的生成时订单生产组织；
 反审核中、PI 变更待确认、暂停交付的单据跳过）。对接 MES 的改为待推送（未入批）并自动开始推送；
 未对接的改为已分配。生产组织后开启「对接 MES」时，已分配的号改为待推送（未入批）、还没开始推送：
-分配时一并重新分配（启动推送），已生成待分配的号照常分配推送；推送中断的（有未确认或失败的批次、推送任务已停止）
-仍由「继续推送」处理。分配与 SN 导出相互独立：号一经分配即可在分配页「已分配」页签下载，不看推送结果。
+分配时一并重新分配（启动推送），已生成待分配的号照常分配推送。推送中断的（有未确认或失败的批次、推送任务已停止）
+不挡住分配：分配跳过停下的批次推后面的号（含已分配、排在它们后面的），停下的批次由「继续推送」重推。
+分配与 SN 导出相互独立：号一经分配即可在分配页「已分配」页签下载，不看推送结果。
 分配与生成、撤销共用 PI 操作锁。
 分配页左侧按单据列出（bills）：SN 枚数与状态（待分配 / 待处理 / 已分配），只按 PI、单据编号筛选。
 分配页详情（所选单据所在的 PI）：各物料行的枚数、号段、目标生产组织与推送进度，各组织推送进度，
@@ -123,14 +124,9 @@ _ACTIVE = ("QUEUED", "RUNNING", "WAITING")
 
 
 def push_idle(org: str, pi: str, task: dict | None, rem: dict) -> bool:
-    """号已分配、待推送（未入批），但本组织本 PI 还没开始推送：没有推送任务（或已推完），也没有未确认或失败的批次。
-    组织后开启「对接 MES」时已分配的号即如此；分配时一并启动推送（重新分配）。"""
-    return (
-        rem["unbatched"] > 0
-        and rem["batches"] == 0
-        and (task is None or task["state"] == "DONE")
-        and factories.is_mes(org)
-    )
+    """号已分配、待推送（未入批），但本组织本 PI 没有推送任务在跑：组织后开启「对接 MES」时已分配的号，
+    或排在失败、重试用尽的批次后面没推的号；分配时一并启动推送（重新分配）。"""
+    return rem["unbatched"] > 0 and (task is None or task["state"] not in _ACTIVE) and factories.is_mes(org)
 
 
 def push_interrupted(task: dict | None, rem: dict) -> bool:
@@ -140,7 +136,7 @@ def push_interrupted(task: dict | None, rem: dict) -> bool:
 
 
 def _idle(pi: str, bills_in, lines_in, facs: tuple[str, ...] | None) -> list[dict]:
-    """范围内已分配、还没开始推送的号（见 push_idle），按（组织、单据）列出枚数与物料。"""
+    """范围内已分配、还没推的号（见 push_idle），按（组织、单据）列出枚数与物料。"""
     cond, args = _scope(pi, bills_in, lines_in)
     rows = db.all(
         "SELECT factory_code, bill_no, COUNT(*) n, GROUP_CONCAT(DISTINCT material_code) m FROM sn_item "
@@ -166,7 +162,7 @@ def _idle(pi: str, bills_in, lines_in, facs: tuple[str, ...] | None) -> list[dic
 
 def preview(cu: CurrentUser, pi_in: str | None, bills: list[str] | None, lines: list[dict] | None) -> dict:
     """分配面板：按生产组织汇总枚数、单据和物料，标出是否对接 MES；按钮写「分配 N 枚（推送 M 次）」。
-    N 含已分配、还没开始推送的号（重新分配，requeue 为其枚数）。"""
+    N 含已分配、还没推的号（重新分配，requeue 为其枚数）。"""
     pi = util.trim(pi_in)
     if not pi:
         raise biz(ErrorCode.PI_REQUIRED)
@@ -227,7 +223,7 @@ def allocate(
     cu: CurrentUser, pi_in: str | None, bills: list[str] | None = None, lines: list[dict] | None = None
 ) -> dict:
     """分配：范围内待分配的号一次全部挂到生产组织；对接 MES 的改为待推送（未入批）并自动推送，未对接的改为已分配。
-    范围内已分配、还没开始推送的号（组织后开启「对接 MES」）一并重新分配：启动所在组织本 PI 的推送。"""
+    范围内已分配、还没推的号（见 push_idle）一并重新分配：启动所在组织本 PI 的推送，跳过已停下的批次。"""
     pi = util.trim(pi_in)
     if not pi:
         raise biz(ErrorCode.PI_REQUIRED)
@@ -237,7 +233,7 @@ def allocate(
         # 几张 PI 同时生成、分配时号池上可能死锁（MySQL 1213，整笔已回滚）：PI 操作锁仍在手里，整笔重做
         total, started, requeue, groups, skipped = retry_deadlock(lambda: _allocate_tx(cu, pi, bills, lines, facs))
         for org in sorted(started | set(requeue)):
-            delivery.start_task(cu, org, pi)
+            delivery.start_task(cu, org, pi, delivery.SKIP)
     return {
         "pi_no": pi,
         "qty": total + sum(requeue.values()),
@@ -587,7 +583,7 @@ def push_status(pi: str, facs: tuple[str, ...] | None = None) -> list[dict]:
                 "total_batches": total,
                 "pushed_qty": pushed,
                 "last_problem": None if last_fail is None else {k: util.jv(v) for k, v in last_fail.items()},
-                # 推送中断：底部「分配」变为「继续推送」；idle：已分配还没开始推送的枚数，点「分配」一并推送
+                # 推送中断：底部显示「继续推送」（与「分配」并存）；idle：已分配还没推的枚数，点「分配」一并推送
                 "interrupted": bool(f and f["mes_enabled"]) and push_interrupted(t, rem),
                 "idle": rem["unbatched"] if push_idle(org, pi, t, rem) else 0,
             }

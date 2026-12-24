@@ -163,15 +163,16 @@
                 </div>
               </div>
             </div>
-            <!-- 底部按钮：推送中断（有可续推的组织）时「分配」变为「继续推送（剩余 N 次）」，续推本 PI 全部中断的组织；
-                 推送恢复后变回「分配」。组织后开启对接 MES、已分配还没开始推送的号不算中断：用「分配」一并重新分配推送 -->
+            <!-- 底部两个按钮互不替代：「继续推送（剩余 N 次）」重推失败的批次，推送中断时显示，左侧列出中断的组织；
+                 「分配」推还没推过的号（待分配的、已分配还没推的），跳过失败的批次，别的组织、别的物料行不受中断影响 -->
             <div v-if="resumable.length" class="bar">
+              <span v-for="p in resumable" :key="p.factory_code" class="muted">{{ nameOf(p.factory_code) }}</span>
               <span class="push" />
               <el-button type="warning" :loading="busy === 'resume'" @click="resumeAll">
                 {{ t("allocate.resumeBtn", { n: resumeLeft }) }}
               </el-button>
             </div>
-            <div v-else-if="ctx.summary.pending_alloc || idleQty" class="bar">
+            <div v-if="ctx.summary.pending_alloc || idleQty" class="bar">
               <span><span class="muted">{{ t("generate.scope") }}</span> <b>{{ picked.length ? t("generate.scopeLinesN", { n: picked.length }) : t("generate.scopeWholePi") }}</b></span>
               <el-button v-if="picked.length" link type="primary" @click="clearSel">{{ t("generate.clearSel") }}</el-button>
               <span class="push" />
@@ -188,7 +189,7 @@
           </section>
 
           <!-- 推送进度：始终显示（分配前、推完后也不隐藏，没有推送时为空）；占满右侧剩余高度，内容超出时只在本页签内滚动；
-               每个组织一行：状态、第 i / N 次、失败原因（只提示一次；「继续推送」在单据物料行底部，代替「分配」）；下面依次分页列出推送批次（只读，
+               每个组织一行：状态、第 i / N 次、失败原因（只提示一次；「继续推送」在单据物料行底部）；下面依次分页列出推送批次（只读，
                人工确认、作废在 SN 查询的交付批次中处理） -->
           <el-tabs model-value="push" class="box tabs-box">
             <el-tab-pane :label="t('allocate.tabPush')" name="push">
@@ -403,11 +404,11 @@ async function reload() {
 }
 
 /** 可续推（推送中断：有失败或未确认的批次、或推送任务已停止，且没有运行中的推送任务；后台给出 interrupted）。
- *  组织后开启对接 MES、已分配还没开始推送的号不算中断（idle），用「分配」一并推送。 */
+ *  已分配还没推的号（idle）用「分配」推送，不受中断的批次影响。 */
 const canResume = (p: any) => !!p.interrupted;
-/** 已分配、还没开始推送的号（组织后开启对接 MES）：点「分配」一并重新分配推送。 */
+/** 已分配、还没推的号（组织后开启对接 MES，或排在失败批次后面）：点「分配」一并推送。 */
 const idleQty = computed(() => (ctx.value?.push ?? []).reduce((n: number, p: any) => n + (p.idle || 0), 0));
-/** 本 PI 推送中断的组织：有时底部「分配」按钮变为「继续推送（剩余 N 次）」，N 为这些组织剩余次数之和。 */
+/** 本 PI 推送中断的组织：有时底部显示「继续推送（剩余 N 次）」，N 为这些组织剩余次数之和。 */
 const resumable = computed<any[]>(() => (ctx.value?.push ?? []).filter(canResume));
 const resumeLeft = computed(() => resumable.value.reduce((n, p) => n + p.remaining.pushes, 0));
 /** 推送批次（推送与拉取建立的交付批次）按建立先后依次分页列出。 */
@@ -628,8 +629,17 @@ async function resumeAll() {
   busy.value = "resume";
   try {
     let n = 0;
-    for (const p of resumable.value) n += (await api.resumePush(p.factory_code, ctx.value.pi_no)).pushes;
-    ElMessage.success(t("allocate.resumed", { n }));
+    let done = 0;
+    const piNo = ctx.value.pi_no;
+    for (const p of [...resumable.value]) {
+      try {
+        n += (await api.resumePush(p.factory_code, piNo)).pushes;
+        done++;
+      } catch {
+        // 一个组织续推报错（已由请求层提示）不影响其余组织
+      }
+    }
+    if (done) ElMessage.success(t("allocate.resumed", { n }));
     setTimeout(reload, 800);
   } finally {
     busy.value = "";

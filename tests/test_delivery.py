@@ -242,7 +242,7 @@ def test_reject_marks_failed_and_resume_after_fix(w, sql):
     assert (line["qty"], line["pending_alloc"], line["to_push"], line["failed"]) == (4, 0, 4, 4)
     assert rows_allocated(w, pi) == 0, "待处理（推送中断）的单据不算已分配：分配页头部、生成页都不计"
     st = ok(w.api.get(f"/api/allocation/context?pi={pi}", w.admin))["push"][0]
-    assert (st["interrupted"], st["idle"]) == (True, 0), "有失败批次：推送中断，「分配」变为「继续推送」"
+    assert (st["interrupted"], st["idle"]) == (True, 0), "有失败批次：推送中断，显示「继续推送」"
     assert w.api.post("/api/allocation/allocate", m(pi_no=pi), w.admin).code == "ALLOC_NOTHING", "失败批次只能续推"
     MES.clear_fault(org)
     ok(w.api.post("/api/delivery/resume", m(factory_code=org, key=pi), w.admin))

@@ -181,7 +181,7 @@ def test_long_work_continues_and_keeps_blocking_until_last(w, sql, monkeypatch):
     picked, seen = {a: 12, b: 11}, []
     while picked:
         assert batches(sql, pi)[0]["result"] == "FAILED"
-        w.api.post("/api/allocation/allocate", m(pi_no=pi), w.admin)
+        delivery.start_task(CurrentUser.system(), org, pi)
         w.push()
         assert len(mes.got) == 1
         out = ok(confirm(w, org, pi, picked))
