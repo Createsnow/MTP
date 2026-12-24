@@ -451,8 +451,20 @@ export interface Box0832ImportCheck {
   new_pis: string[];
   /** 与模板列名不同、不导入的列名 */
   ignored: string[];
-  /** 内容的问题（有就整个文件不导入） */
-  problems: { code: string; message: string; params: Record<string, unknown> }[];
+  /** 须改文件的问题（有就整个文件不导入；最多列 50 条） */
+  problems: Box0832ImportNote[];
+  problem_count: number;
+  /** 箱号与编号规则不一致的地方（可改文件，或确认后按文件原样导入；最多列 50 条） */
+  warnings: Box0832ImportNote[];
+  warning_count: number;
+  /** 按文件原样导入时带回的确认摘要；没有不一致时为空 */
+  confirm: string;
+}
+
+export interface Box0832ImportNote {
+  code: string;
+  message: string;
+  params: Record<string, unknown>;
 }
 
 export interface Box0832ImportResult {
@@ -461,6 +473,8 @@ export interface Box0832ImportResult {
   boxes: number;
   /** 新建的订单 PI */
   created: string[];
+  /** 其中箱号与编号规则不一致、按文件原样导入的批数 */
+  as_is: number;
   /** 重复提交：返回的是原来那次的结果，没有再登记 */
   duplicate: boolean;
 }

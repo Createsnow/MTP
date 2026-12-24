@@ -1,6 +1,6 @@
 """0832箱号登记（登记管理，2026-12-15）：客户 0832 的多订单 PI 箱号台账。
 所有页面账户都可查看、登记（不按授权组织过滤）；每张 PI 的箱号各自从 1 起、只在本 PI 内连续；
-只能作废最新一批；已结单的 PI 只读。每步留操作痕迹。可按导入模板一次登记多批（2026-12-24）。
+只能作废最新一批；已结单的 PI 只读。每步留操作痕迹。可按导入模板一次登记多批，起止箱号按文件（2026-12-24）。
 只在 /api/report/box0832 下，与号池、MES 接口无关。"""
 
 from __future__ import annotations
@@ -41,19 +41,27 @@ def box_export(cu: UserDep, pi_no: str | None = None, site_code: str | None = No
     return download(name, box0832.export(pi_no, register.tz_offset(cu), site_code))
 
 
-@router.get("/import/template", summary="导入模板（只有表头：订单PI、生产部门、填写时间、箱数、操作人）")
+@router.get(
+    "/import/template", summary="导入模板（只有表头：订单PI、生产部门、填写时间、箱数、起始箱号、结束箱号、操作人）"
+)
 def box_import_template(cu: UserDep):
     return download("0832箱号登记导入模板", box0832_import.template())
 
 
 @router.post(
     "/import",
-    summary="导入：请求体为 xlsx（application/octet-stream），按列名认模板的列，其他列不读；起止箱号由系统按页面生成的"
-    "规则接着排；系统里没有的订单 PI 自动新建；check=true 只检查（不写库），否则整个文件一个事务导入"
-    "（带幂等键 idem_key），内容有问题时整个文件不导入",
+    summary="导入：请求体为 xlsx（application/octet-stream），按列名认模板的列，其他列不读；起止箱号按文件登记；"
+    "系统里没有的订单 PI 自动新建；check=true 只检查、不写库（须改的问题、箱号与编号规则不一致的地方、"
+    "确认用的 confirm），否则整个文件一个事务导入（带幂等键 idem_key）：有须改的问题时不导入，"
+    "箱号有不一致时须带检查给的 confirm（按文件原样导入）",
 )
 async def box_import(
-    request: Request, cu: UserDep, check: bool = False, file_name: str | None = None, idem_key: str | None = None
+    request: Request,
+    cu: UserDep,
+    check: bool = False,
+    file_name: str | None = None,
+    idem_key: str | None = None,
+    confirm: str | None = None,
 ) -> dict:
     n = request.headers.get("content-length")
     if n is not None and n.isdigit() and int(n) > register.MAX_BYTES:
@@ -61,7 +69,7 @@ async def box_import(
     body = await request.body()
     if check:
         return await run_sync(box0832_import.check, body)
-    return await run_sync(box0832_import.import_rows, cu, body, file_name, idem_key)
+    return await run_sync(box0832_import.import_rows, cu, body, file_name, idem_key, confirm)
 
 
 @router.get(

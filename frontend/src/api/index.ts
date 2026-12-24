@@ -263,7 +263,9 @@ export const api = {
   box0832DeletePi: (pi: string) => post(`/report/box0832/${enc(pi)}/delete`),
   /** 导入（2026-12-24）：xlsx 直接作请求体；先检查（不写库），再用同一个文件导入；idem_key 防重复提交（重复时返回原结果） */
   box0832ImportCheck: (file: Blob) => boxUpload<Box0832ImportCheck>(file, { check: true }),
-  box0832Import: (file: Blob, params: { file_name: string; idem_key: string }) => boxUpload<Box0832ImportResult>(file, params),
+  /** 导入：箱号与编号规则不一致时带检查给的 confirm（按文件原样导入） */
+  box0832Import: (file: Blob, params: { file_name: string; idem_key: string; confirm?: string }) =>
+    boxUpload<Box0832ImportResult>(file, params),
 
   // ---------------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记）：每张 PI 的托号各自从 1 起；只能作废最新一批；已结单只读
   pltOverview: () => get<PltOverview>("/report/pallet"),

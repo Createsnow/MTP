@@ -363,7 +363,7 @@ class ErrorCode(Enum):
         409,
         "按客户连续编号时只能作废客户的最新一批（{pi} 第 {batch} 批），以保证号段连续",
     )
-    # 0832箱号登记导入（2026-12-24）：按行的问题，有就整个文件不导入
+    # 0832箱号登记导入（2026-12-24）：按行的问题，有就整个文件不导入（须改文件）
     REPORT_BOX_IMPORT_HEADER = (400, "文件里没有导入模板的列名，不能导入。模板的列名：{columns}")
     REPORT_BOX_IMPORT_MISSING = (400, "文件缺少「{missing}」列，不能导入。模板的列名：{columns}（操作人一列可以没有）")
     REPORT_BOX_IMPORT_BLANK = (400, "第 {row} 行：{column}没有填")
@@ -380,6 +380,27 @@ class ErrorCode(Enum):
     REPORT_BOX_IMPORT_DATE = (400, "第 {row} 行：填写时间「{value}」认不出，须为 2000～2100 年的日期，如 2026-12-01")
     REPORT_BOX_IMPORT_QTY = (400, "第 {row} 行：箱数「{value}」不对，须为 1～{max} 的整数")
     REPORT_BOX_IMPORT_WHO = (400, "第 {row} 行：操作人「{value}」太长（工号最多 {emp} 个字符，姓名最多 {name} 个字）")
+    REPORT_BOX_IMPORT_NO = (400, "第 {row} 行：{column}「{value}」不对，须为 1～{max} 的整数")
+    REPORT_BOX_IMPORT_ORDER = (400, "第 {row} 行：起始箱号 {start} 大于结束箱号 {end}")
+    # 唯一键 (pi_no, live_start)：同一张 PI 的有效批次不能从同一个箱号起，确认了也不能原样导入
+    REPORT_BOX_IMPORT_SAME_START = (
+        400,
+        "第 {row} 行：起始箱号 {start} 与 {pi} 第 {batch} 批相同，同一张 PI 不能有两批从同一个箱号起",
+    )
+    REPORT_BOX_IMPORT_SAME_START_ROW = (
+        400,
+        "第 {row} 行：起始箱号 {start} 与第 {other} 行相同，同一张 PI 不能有两批从同一个箱号起",
+    )
+    # 箱号与编号规则不一致：列出来，用户可改文件，或确认后按文件原样导入
+    REPORT_BOX_IMPORT_GAP = (400, "第 {row} 行：起始箱号 {start} 没有接着排，按编号规则应为 {expected}")
+    REPORT_BOX_IMPORT_OVERLAP = (400, "第 {row} 行：箱号 {range} 与 {pi} 第 {batch} 批（{other}）重复")
+    REPORT_BOX_IMPORT_OVERLAP_ROW = (400, "第 {row} 行：箱号 {range} 与第 {other} 行（{other_range}）重复")
+    REPORT_BOX_IMPORT_COUNT = (400, "第 {row} 行：箱数 {qty} 与箱号 {range} 对不上（按箱号为 {n} 箱）")
+    REPORT_BOX_IMPORT_CONFIRM = (400, "文件里有 {n} 处箱号与编号规则不一致，须先确认按文件原样导入")
+    REPORT_BOX_IMPORT_CHANGED = (
+        409,
+        "检查之后箱号的情况有变化（如这张 PI 刚登记了新的一批），请按新的检查结果重新确认",
+    )
     # ---------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记） ----------
     # 文字都带「托号」：ErrorCode 是 Enum，与箱号的错误码文字完全相同会成为它的别名（返回 REPORT_BOX_ 的码）
     REPORT_PLT_PI_FORMAT = (400, "托号台账的订单 PI 格式应为 {customer}-XXXX（4 位数字）")
