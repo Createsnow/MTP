@@ -273,5 +273,10 @@
   "REPORT_RN_EXTRA": "At most {count} custom parts, each 1–{max} characters, without line breaks or tabs",
   "REPORT_RN_SERIAL": "Serial must be a whole number from 1 to {max}; leave it blank for automatic",
   "REPORT_RN_SERIAL_USED": "Serial {no} is already used by {name} (deleted names count too); pick another or leave it blank for automatic",
-  "REPORT_RN_DELETE_COUNT": "Select the records to delete (at most {max} at a time)"
+  "REPORT_RN_DELETE_COUNT": "Select the records to delete (at most {max} at a time)",
+  "REPORT_RN_IMPORT_HEADER": "No column in the file has the same name as in the system, so nothing can be imported. System columns: {columns}",
+  "REPORT_RN_IMPORT_EXISTS": "Name already exists",
+  "REPORT_RN_IMPORT_DUP": "Name repeats row {row}",
+  "REPORT_RN_IMPORT_VALUE": "{column} “{value}” not recognised; left blank",
+  "REPORT_RN_IMPORT_TIME": "Created at “{value}” not recognised; the import time is used"
 }

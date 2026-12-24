@@ -93,7 +93,7 @@ EXPORT_HEADERS = [
     "月",
     "周",
     "日",
-    "流水号",
+    "周流水号",
     "电子档测试报告名称",
     "创建人",
     "创建时间",
@@ -236,6 +236,9 @@ def _dates(parts: list[Part], tz_offset_min: int, now: datetime | None = None) -
     if WEEK in val:
         # 名称里没有年：周数按最多的 53 周（2026 年有 53 周）
         y = val.get(YEAR, 2026)
+        # 名称里还有月、日时年是日历年：1 月的头几天可能还在上一年的第 53 周（如 2027-01-01）
+        if (MONTH in val or DAY in val) and val.get(MONTH, today[MONTH]) == 1 and weeks_in(y - 1) > weeks_in(y):
+            y -= 1
         if not 1 <= val[WEEK] <= weeks_in(y):
             raise biz(ErrorCode.REPORT_RN_WEEK, year=y, max=weeks_in(y))
     if DAY in val:
@@ -503,11 +506,18 @@ def _extra(r: dict) -> str:
     return "-".join(p["v"] for p in json.loads(r["parts"] or "[]") if p["k"] == EXTRA)
 
 
+def _serial_of(r: dict) -> int | str:
+    """显示的流水号：serial_no；导入时与别的名称相同等存成负数占位的，取文件里的（report_name_import.py）。"""
+    if r["serial_no"] > 0:
+        return r["serial_no"]
+    return next((p.get("v") or "" for p in json.loads(r["parts"] or "[]") if p["k"] == SERIAL), "")
+
+
 def _row_json(r: dict) -> dict:
     return {
         "id": r["id"],
         "report_name": r["report_name"],
-        "serial_no": r["serial_no"],
+        "serial_no": _serial_of(r),
         "factory_code": r["factory_code"],
         "factory_name": r["factory_name"],
         "location": r["location"],
@@ -814,7 +824,7 @@ def _export_rows(f: Filter, tz_offset_min: int) -> Iterator[list]:
             r["month_no"] or "",
             r["week_no"] or "",
             r["day_no"] or "",
-            r["serial_no"],
+            _serial_of(r),
             r["report_name"],
             f"{r['created_name']}（{r['created_by']}）" if r["created_name"] else r["created_by"],
             _local(r["created_at"], tz_offset_min),

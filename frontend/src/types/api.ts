@@ -589,7 +589,7 @@ export interface RnPart {
 export interface RnItem {
   id: number;
   report_name: string;
-  serial_no: number;
+  serial_no: number | string;
   factory_code: string;
   factory_name: string;
   location: string;
@@ -607,6 +607,46 @@ export interface RnItem {
   created_by: string;
   created_name: string;
   created_at: string;
+}
+/** 导入检查结果的一行；status：new 登记 / auto 系统排号 / exists 已有、跳过 / bad 放不下、跳过 */
+export interface RnImportRow {
+  row: number;
+  name: string;
+  location: string;
+  file_type: string;
+  mode_type: string;
+  extra: string;
+  year: string;
+  month: string;
+  week: string;
+  day: string;
+  serial: string;
+  creator: string;
+  created_at: string;
+}
+/** 按行的提示：跳过的原因，或没登记的格子 */
+export interface RnImportNote {
+  row: number;
+  skipped: boolean;
+  code: string;
+  message: string;
+  params: Record<string, unknown>;
+}
+export interface RnImportCheck {
+  total: number;
+  /** 将登记的行数（含 auto） */
+  new: number;
+  /** 由系统排号的行数 */
+  auto: number;
+  skipped: number;
+  /** 与系统列名相同、将导入的列（键同 RnImportRow） */
+  columns: string[];
+  /** 文件里没有的主要列名 */
+  missing: string[];
+  /** 与系统列名不同、不能导入的列名 */
+  ignored: string[];
+  rows: RnImportRow[];
+  notes: RnImportNote[];
 }
 export interface RnPage {
   items: RnItem[];

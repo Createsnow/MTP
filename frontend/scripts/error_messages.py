@@ -291,4 +291,9 @@ E = {
 "REPORT_RN_SERIAL": ("Serial must be a whole number from 1 to {max}; leave it blank for automatic", "Số thứ tự phải là số nguyên từ 1 đến {max}; để trống để tự động"),
 "REPORT_RN_SERIAL_USED": ("Serial {no} is already used by {name} (deleted names count too); pick another or leave it blank for automatic", "Số thứ tự {no} đã được {name} sử dụng (kể cả tên đã xóa); hãy chọn số khác hoặc để trống để tự động"),
 "REPORT_RN_DELETE_COUNT": ("Select the records to delete (at most {max} at a time)", "Hãy chọn bản ghi cần xóa (mỗi lần tối đa {max})"),
+"REPORT_RN_IMPORT_HEADER": ("No column in the file has the same name as in the system, so nothing can be imported. System columns: {columns}", "Tệp không có cột nào trùng tên với hệ thống nên không thể nhập. Các cột của hệ thống: {columns}"),
+"REPORT_RN_IMPORT_EXISTS": ("Name already exists", "Tên đã có"),
+"REPORT_RN_IMPORT_DUP": ("Name repeats row {row}", "Tên trùng với dòng {row}"),
+"REPORT_RN_IMPORT_VALUE": ("{column} “{value}” not recognised; left blank", "Không nhận ra {column} “{value}”; để trống"),
+"REPORT_RN_IMPORT_TIME": ("Created at “{value}” not recognised; the import time is used", "Không nhận ra thời gian tạo “{value}”; dùng thời điểm nhập"),
 }

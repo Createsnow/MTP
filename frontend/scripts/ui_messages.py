@@ -267,6 +267,7 @@ M = {
 "actions.REPORT_PLT_GENERATE": ("0832托号生成", "0832 pallets: generate", "Số pallet 0832: tạo số"),
 "actions.REPORT_PLT_VOID": ("0832托号作废", "0832 pallets: void batch", "Số pallet 0832: hủy lô"),
 "actions.REPORT_RN_CREATE": ("报告命名排号生成", "Report naming: generate", "Đặt tên báo cáo: tạo"),
+"actions.REPORT_RN_IMPORT": ("报告命名排号导入", "Report naming: import", "Đặt tên báo cáo: nhập"),
 "actions.REPORT_RN_DELETE": ("报告命名排号删除", "Report naming: delete", "Đặt tên báo cáo: xóa"),
 # 2026-12-18 前的旧痕迹（单条作废，现改为删除）：日志里照常显示中文名
 "actions.REPORT_RN_VOID": ("报告命名排号作废", "Report naming: void", "Đặt tên báo cáo: hủy"),

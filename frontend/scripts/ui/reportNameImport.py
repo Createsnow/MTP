@@ -1,0 +1,26 @@
+# 登记管理 · 报告命名排号的导入弹窗（2026-12-24，views/report/RnImportDialog.vue）
+M = {
+"rnImp.open": ("导入", "Import", "Nhập"),
+"rnImp.title": ("导入报告名称", "Import report names", "Nhập tên báo cáo"),
+"rnImp.template": ("下载模板", "Download template", "Tải mẫu"),
+"rnImp.drop": ("把 xlsx 文件拖到这里，或点击选择", "Drop an xlsx file here, or click to choose", "Kéo tệp xlsx vào đây hoặc bấm để chọn"),
+"rnImp.help": (
+    "列名相同的列导入数据，顺序不限；列名不同的列不导入。序号以本系统为准；名称和周流水号都不填的行由系统接着排号；创建人、创建时间不填则为导入人、导入时间。",
+    "Columns with the same name as in the system are imported, in any order; other columns are not. Row numbers follow this system; rows with neither name nor weekly serial are numbered by the system; created by and created at default to you and now.",
+    "Các cột trùng tên với hệ thống được nhập, không cần đúng thứ tự; cột khác tên không được nhập. STT theo hệ thống này; dòng không có tên và số thứ tự tuần sẽ do hệ thống cấp số; người tạo, thời gian tạo để trống thì là người nhập và thời điểm nhập.",
+),
+"rnImp.checking": ("正在检查…", "Checking…", "Đang kiểm tra…"),
+"rnImp.nNew": ("将导入 {n} 行", "{n} rows to import", "Sẽ nhập {n} dòng"),
+"rnImp.nAuto": ("（系统排号 {n} 行）", " ({n} numbered by the system)", " (hệ thống cấp số {n} dòng)"),
+"rnImp.nSkipped": ("跳过 {n} 行", "{n} skipped", "Bỏ qua {n} dòng"),
+"rnImp.ignored": ("以下列与系统列名不同，数据不能导入：{x}", "These columns do not match any system column, so their data cannot be imported: {x}", "Các cột sau không trùng tên với hệ thống nên không thể nhập dữ liệu: {x}"),
+"rnImp.missing": ("文件里没有这些列：{x}", "Columns not in the file: {x}", "Tệp không có các cột: {x}"),
+"rnImp.rowSkipped": ("第 {rows} 行跳过：{why}", "Row {rows} skipped: {why}", "Bỏ qua dòng {rows}: {why}"),
+"rnImp.rowNote": ("第 {rows} 行：{why}", "Row {rows}: {why}", "Dòng {rows}: {why}"),
+"rnImp.row": ("行号", "Row", "Dòng"),
+"rnImp.listed": ("只列出前 {n} 行", "Only the first {n} rows are listed", "Chỉ liệt kê {n} dòng đầu"),
+"rnImp.run": ("确定导入", "Import", "Nhập"),
+"rnImp.runN": ("导入 {n} 行", "Import {n} rows", "Nhập {n} dòng"),
+"rnImp.done": ("已导入 {n} 个名称", "{n} names imported", "Đã nhập {n} tên"),
+"rnImp.doneSkipped": ("已导入 {n} 个名称，跳过 {skipped} 行", "{n} names imported, {skipped} rows skipped", "Đã nhập {n} tên, bỏ qua {skipped} dòng"),
+}

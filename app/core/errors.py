@@ -390,6 +390,11 @@ class ErrorCode(Enum):
     REPORT_RN_SERIAL = (400, "流水号须为 1～{max} 的整数，不填则自动")
     REPORT_RN_SERIAL_USED = (409, "流水号 {no} 已被 {name} 用过（已删除的也不能再用），请换一个或留空自动排")
     REPORT_RN_DELETE_COUNT = (400, "请勾选要删除的记录（一次最多 {max} 条）")
+    REPORT_RN_IMPORT_HEADER = (400, "文件里没有与系统相同的列名，不能导入。系统的列名：{columns}")
+    REPORT_RN_IMPORT_EXISTS = (400, "名称已有")
+    REPORT_RN_IMPORT_DUP = (400, "名称与第 {row} 行重复")
+    REPORT_RN_IMPORT_VALUE = (400, "{column}「{value}」认不出，这一格留空")
+    REPORT_RN_IMPORT_TIME = (400, "创建时间「{value}」认不出，按导入时间登记")
 
     @property
     def status(self) -> int:

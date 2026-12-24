@@ -10,6 +10,7 @@ import type {
   PltGenResult,
   PltOverview,
   PltPi,
+  RnImportCheck,
   RnItem,
   RnOptions,
   RnPage,
@@ -18,6 +19,13 @@ import type {
 } from "@/types/api";
 
 type Q = Record<string, unknown>;
+
+const rnUpload = <T>(file: Blob, params: Q) =>
+  http.post<any, T>("/report/report-name/import", file, {
+    params,
+    headers: { "Content-Type": "application/octet-stream" },
+    timeout: 0,
+  });
 
 /** 去掉空串 / null / undefined，避免后端把空串当作筛选条件。 */
 export function clean(params?: Q): Q | undefined {
@@ -269,6 +277,10 @@ export const api = {
   /** 生成：流水号由后端计算，创建人取登录账户；idem_key 防重复提交（重复时返回原记录） */
   rnCreate: (data: { factory_code: string; qty: number; parts: RnPart[]; idem_key: string }) =>
     post<{ items: RnItem[]; duplicate: boolean }>("/report/report-name", data),
+  /** 导入：xlsx 直接作请求体；先检查（不写库），再用同一个文件导入 */
+  rnImportCheck: (file: Blob, factory_code: string) => rnUpload<RnImportCheck>(file, { factory_code, check: true }),
+  rnImport: (file: Blob, params: { factory_code: string; file_name: string; idem_key: string }) =>
+    rnUpload<{ imported: number; skipped: number; duplicate: boolean }>(file, params),
   rnDelete: (ids: number[]) =>
     post<{ deleted: number; skipped: number; names: string[] }>("/report/report-name/batch-delete", { ids }),
   rnOptionAdd: (kind: string, code: string) => post("/report/report-name/options", { kind, code }),
@@ -305,6 +317,7 @@ export const urls = {
   pltExport: (piNo?: string, site?: string) =>
     withQuery(`${base}/report/pallet/export`, { pi_no: piNo, site_code: site || undefined }),
   /** 报告命名排号导出（2026-12-18）：按当前筛选 */
+  rnImportTemplate: () => `${base}/report/report-name/import/template`,
   rnExport: (params: Q) => withQuery(`${base}/report/report-name/export`, params),
   rankExport: (params: Q) => withQuery(`${base}/dashboard/rank/export`, params),
   /** 预演的重号明细（xlsx，只对发起人有效，2026-12-15） */

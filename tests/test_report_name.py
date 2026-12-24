@@ -7,11 +7,13 @@
 - 批量生成（1～50 个，连续流水号）；幂等键：重复提交返回原来那一批；
 - 名称各段可开关、可换顺序，另可加月、日、自定义（parts，2026-12-23）；流水号按名称里有的位置、年、月、周、日计数，
   与已有名称相同时整批顺延；流水号可手动填；
+- 导入（2026-12-24）：按列名认列、先检查后导入，已有的跳过，没有流水号和名称的行由系统排号；
 - 删除（可批量）：页面、查询、导出不再显示，名称与流水号不回收；并发排号不撞号、不跳号；每步留操作痕迹。
 """
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -23,6 +25,7 @@ from pathlib import Path
 
 import pytest
 from conftest import DB, PASSWORD, USER, _host_port, m, ok, q, raw_conn, uid, xlsx_rows
+from openpyxl import Workbook
 from pymysql.err import IntegrityError
 
 from app.core.security import CurrentUser
@@ -183,7 +186,7 @@ def test_rn_batch_delete_hidden_not_reused_and_export(w, api, sql):
     assert res.status == 200
     rows = xlsx_rows(res.raw)
     # 与页面列表同一顺序（2026-12-21 确认）
-    head = ["序号", "工厂位置", "产品文件类型", "模式类型", "自定义", "年", "月", "周", "日", "流水号"]
+    head = ["序号", "工厂位置", "产品文件类型", "模式类型", "自定义", "年", "月", "周", "日", "周流水号"]
     assert rows[0] == [*head, "电子档测试报告名称", "创建人", "创建时间"]
     assert [r[10] for r in rows[1:]] == [items[3]["report_name"], nxt["report_name"]]
 
@@ -503,6 +506,30 @@ def test_rn_parts_manual_dates(w, api, sql, day):
     assert "手动指定年月日，当天为12 月 / 23 日 / 2026 年" in d["detail"]
 
 
+def test_rn_parts_week53_in_january(w, api, sql, day):
+    """2027-01-01 是 2026 年第 53 周：名称里同时有年（日历年）、周和月 / 日时周为 53；计数规则不变。"""
+    day(2027, 1, 1)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+
+    def add(*items):
+        return _add_parts(api, op, org, _p("location=AD", *items, "serial"))
+
+    assert _one(add("week", "year", "month", "day"))["report_name"] == "AD-53-27-1-1-1"
+    assert _one(add("week", "year", "month", "day"))["serial_no"] == 2
+    assert _one(add("week", "year", "month"))["report_name"] == "AD-53-27-1-1"
+    assert _one(add("week=53", "year=27", "day"))["report_name"] == "AD-53-27-1-2"  # 与上一个同名，顺延
+    assert _one(add("week", "year"))["report_name"] == "AD-53-26-1"  # 默认的年、周不变
+    # 其他情况照旧：没有月日、不是 1 月、上一年只有 52 周的，不能填 53
+    for bad in (("week=53", "year=27"), ("week=53", "year=27", "month=2"), ("week=54", "year=27", "month=1")):
+        assert add(*bad).status in (400, 422)
+    assert add("week=53", "year=28", "month=1").code == "REPORT_RN_WEEK"
+    # 导出后能导回
+    out = api.call("GET", BASE + "/export", None, op).raw
+    sql.exec("DELETE FROM rpt_rn_report")
+    assert _import(api, op, org, out)[1]["imported"] == 5
+
+
 def test_rn_parts_rejected(w, api, sql, day):
     """不合格的组成不生成、不占号、不加下拉；预览的校验与生成相同，且不把新值加进下拉。"""
     day(2026, 12, 23)
@@ -661,6 +688,238 @@ def test_rn_manual_serial_concurrent(app_client, w, api, sql, day):
     nos = [r["serial_no"] for r in sql.all("SELECT serial_no FROM rpt_rn_report")]
     assert len(nos) == len(set(nos)) == 5
     assert sql.count("SELECT last_no FROM rpt_rn_seq") == max(nos)
+
+
+# ------------------------------------------------ 导入（2026-12-24）
+
+HEAD = ["序号", "工厂位置", "产品文件类型", "模式类型", "自定义", "年", "月", "周", "日", "周流水号"]
+HEAD += ["电子档测试报告名称", "创建人", "创建时间"]
+
+
+def _xlsx(*rows, head=HEAD) -> bytes:
+    wb = Workbook()
+    for r in ([head] if head else []) + [list(r) for r in rows]:
+        wb.active.append(r)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def _line(loc, mode, week, serial=None, name=None, *, no=1, file="ENT", extra=None, year=26, who=None, at=None):
+    return [no, loc, file, mode, extra, year, None, week, None, serial, name, who, at]
+
+
+def _import(api, tok, org, content, check=False, key=None):
+    """返回 (状态码, 结果)。"""
+    params = {"factory_code": org, "file_name": "历史.xlsx"} | (
+        {"check": "true"} if check else {"idem_key": key or uid("k")}
+    )
+    r = api.client.request(
+        "POST",
+        f"{BASE}/import" + q(**params),
+        content=content,
+        headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/octet-stream"},
+    )
+    return r.status_code, r.json()
+
+
+def test_rn_import_check_then_import(w, api, sql, day):
+    """按列名认列（顺序不限、序号不读）；名称原样登记，没有流水号和名称的由系统排号；之后自动号接着排；重复导入跳过。"""
+    day(2026, 12, 23)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    book = _xlsx(
+        _line("AD", "SM", 52, 1, "AD-ENT-SM-52-26-1", no=900, who="张三（A001）", at="2026-12-21 09:30:15"),
+        _line(81, "MM", 51, 7, "81-ENT-MM-51-26-7", who="李四", at=datetime(2026, 12, 18, 8, 0)),
+        _line("AD", "QC", 52, 3, None),
+        _line("AD", "SM", 52),
+        [None] * 13,
+        _line("AD", "MM", 52),
+    )
+    st, chk = _import(api, op, org, book, check=True)
+    assert st == 200, chk
+    assert (chk["total"], chk["new"], chk["auto"], chk["skipped"], chk["notes"]) == (5, 5, 2, 0, [])
+    assert chk["ignored"] == [] and chk["missing"] == []
+    want = ["AD-ENT-SM-52-26-1", "81-ENT-MM-51-26-7", "AD-ENT-QC-52-26-3", "AD-ENT-SM-52-26-4", "AD-ENT-MM-52-26-5"]
+    assert [x["name"] for x in chk["rows"]] == want
+    assert [x["row"] for x in chk["rows"]] == [2, 3, 4, 5, 7]
+    # 只检查：什么都没写
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report") == sql.count("SELECT COUNT(*) FROM rpt_rn_seq") == 0
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_option WHERE code = 'QC'") == 0
+
+    key = uid("k")
+    assert _import(api, op, org, book, key=key) == (200, {"imported": 5, "skipped": 0, "duplicate": False})
+    # 同一次提交重发：不多排号
+    assert _import(api, op, org, book, key=key)[1]["duplicate"]
+    rows = sql.all("SELECT * FROM rpt_rn_report ORDER BY id")
+    assert [r["report_name"] for r in rows] == want
+    assert [r["serial_no"] for r in rows] == [1, 7, 3, 4, 5]
+    assert (rows[0]["created_by"], rows[0]["created_name"]) == ("A001", "张三")
+    assert rows[0]["created_at"] == datetime(2026, 12, 21, 1, 30, 15)  # 东八区 → UTC
+    assert (rows[1]["created_by"], rows[1]["created_name"]) == ("李四", "")
+    assert rows[1]["created_at"] == datetime(2026, 12, 18, 0, 0) and rows[1]["year_no"] == 2026
+    assert rows[2]["created_at"] == datetime(2026, 12, 23, 2) and rows[2]["created_name"]
+    # 新模式进下拉；自动号接在导入的最大号之后（按位置、按周）
+    assert "QC" in [o["code"] for o in ok(api.get(f"{BASE}/options", op))["modes"]]
+    assert _one(_add(api, op, org, "AD"))["serial_no"] == 6
+    assert ok(api.get(f"{BASE}/seq" + q(location="81", year=26, week=51), op))["last_no"] == 7
+    d = sql.one("SELECT detail, qty FROM sn_audit WHERE action = 'REPORT_RN_IMPORT' AND result = 'OK'")
+    assert "历史.xlsx" in d["detail"] and "系统排号 2 个" in d["detail"]
+
+    # 导出再导入：都已有，跳过（含已删除的）
+    out = api.call("GET", BASE + "/export", None, op).raw
+    ids = [x["id"] for x in ok(api.get(BASE, op))["items"]]
+    ok(api.post(f"{BASE}/batch-delete", m(ids=ids[:2]), op))
+    chk = _import(api, op, org, out, check=True)[1]
+    assert (chk["skipped"], chk["new"], chk["rows"]) == (6, 0, [])
+    assert _import(api, op, org, out)[1] == {"imported": 0, "skipped": 6, "duplicate": False}
+
+
+def test_rn_import_roundtrip_custom_formats(w, api, sql, day):
+    """各种组成的名称（没有周、换顺序、带月日、自定义、值里带「-」）导出后都能原样导回，含跨年那几天。"""
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    for d in ((2026, 12, 23), (2027, 1, 1), (2027, 1, 5)):
+        day(*d)
+        for parts in (
+            _p("location=A-1", "file_type=ENT", "mode_type=SM", "week", "year", "serial"),
+            _p("extra=甲", "serial", "location=AD", "year", "month", "day"),
+            _p("location=AD", "extra=x", "extra=y-9", "year", "serial"),
+            _p("extra=only", "serial"),
+            _p("location=AD", "week", "month", "day", "serial"),
+        ):
+            ok(_add_parts(api, op, org, parts, 2))
+    out = api.call("GET", BASE + "/export", None, op).raw
+    cols = "report_name, location, file_type, mode_type, year_no, month_no, week_no, day_no, serial_no, created_by"
+    before = sql.all(f"SELECT {cols} FROM rpt_rn_report ORDER BY id")
+    seq_sql = "SELECT location, year_no, month_no, week_no, day_no, last_no FROM rpt_rn_seq ORDER BY 1, 2, 3, 4, 5"
+    seqs = sql.all(seq_sql)
+    sql.exec("DELETE FROM rpt_rn_report")
+    sql.exec("DELETE FROM rpt_rn_seq")
+    st, chk = _import(api, op, org, out, check=True)
+    assert st == 200 and chk["skipped"] == 0, chk["notes"]
+    assert _import(api, op, org, out)[1]["imported"] == 30
+    assert sql.all(f"SELECT {cols} FROM rpt_rn_report ORDER BY id") == before
+    assert sql.all(seq_sql) == seqs
+    assert {x["extra"] for x in ok(api.get(BASE + q(page_size=100), op))["items"]} == {"", "甲", "x-y-9", "only"}
+
+
+def test_rn_import_any_row_when_headers_match(w, api, sql, day):
+    """列名对得上就都能导入：名称与各列不一致、流水号相同、缺值、认不出的日期都照样登记；只跳过重名与放不下的。"""
+    day(2026, 12, 23)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    ok(_add(api, op, org, "AD"))  # AD-ENT-SM-52-26-1
+    ok(api.post(f"{BASE}/options/state", m(kind="location", code="82", enabled=False), op))
+    # （行，名称，显示的流水号，库里的流水号，状态，提示）
+    cases = [
+        (_line("AD", "SM", 52, 9, "AD-ENT-SM-52-26-8"), "AD-ENT-SM-52-26-8", 9, 9, "new", []),
+        (_line("AD", "MM", 52, 1, "AD-ENT-MM-52-26-1"), "AD-ENT-MM-52-26-1", "1", -1, "new", []),
+        (_line("AD", "QC", 52, 1, "AD-ENT-QC-52-26-1"), "AD-ENT-QC-52-26-1", "1", -2, "new", []),
+        (_line("AD", "SM", None, 2, "随便写的\n名称", year=None), "随便写的 名称", 2, 2, "new", []),
+        (_line("AD", "SM", 52, "甲1", "AD-ENT-SM-52-26-甲1"), "AD-ENT-SM-52-26-甲1", "甲1", -3, "new", []),
+        (_line("AD", "SM", 52, None, "AD-ENT-SM-52-26-7"), "AD-ENT-SM-52-26-7", 7, 7, "new", []),  # 从名称里认出
+        (_line("AD", "SM", 52, 20250101, "AD-X"), "AD-X", "20250101", -4, "new", []),  # 过大的不进计数器
+        (_line("AD", "SM", "第52周", 10, None, year="2026年"), "AD-ENT-SM-52-26-10", 10, 10, "new", []),
+        (_line("82", "SM", 60, 3, "82-3", at="昨天"), "82-3", 3, 3, "new", ["VALUE", "TIME"]),
+        (_line(None, "SM", 52), "ENT-SM-52-26-1", 1, 1, "auto", []),
+        (_line("AD", "SM", 52), "AD-ENT-SM-52-26-11", 11, 11, "auto", []),
+        (_line("AD", "SM", 52, 1, "AD-ENT-SM-52-26-1"), None, None, None, "exists", ["EXISTS"]),
+        (_line("AD", "SM", 52, 1, "AD-X"), None, None, None, "exists", ["DUP"]),
+        (_line("长" * 17, "SM", 52), None, None, None, "bad", ["OPTION_CODE"]),
+        (_line("AD", "SM", 52, 30, "长" * 65), None, None, None, "bad", ["NAME_LONG"]),
+        (_line(None, None, None, 4, None, file=None, year=None), None, None, None, "bad", ["PARTS"]),
+    ]
+    book = _xlsx(*(c[0] for c in cases))
+    st, chk = _import(api, op, org, book, check=True)
+    assert st == 200
+    by = {x["row"]: x for x in chk["rows"]}
+    for i, (_, name, shown, _no, status, notes) in enumerate(cases, 2):
+        got = [n for n in chk["notes"] if n["row"] == i]
+        assert [n["code"].rsplit("RN_", 1)[1].removeprefix("IMPORT_") for n in got] == notes
+        assert all(n["skipped"] == (status in ("exists", "bad")) for n in got)
+        assert (by[i]["name"], by[i]["serial"]) == (name, str(shown)) if name else i not in by
+    assert (by[10]["week"], by[10]["created_at"], by[9]["week"], by[9]["year"]) == ("", "", "52", "26")  # 认不出的留空
+    assert (chk["new"], chk["auto"], chk["skipped"]) == (11, 2, 5)
+    assert _import(api, op, org, book)[1] == {"imported": 11, "skipped": 5, "duplicate": False}
+    good = [c for c in cases if c[1]]
+    rows = sql.all("SELECT report_name, serial_no FROM rpt_rn_report ORDER BY id")[1:]
+    assert [(r["report_name"], r["serial_no"]) for r in rows] == [(c[1], c[3]) for c in good]
+    # 页面、导出显示文件里的流水号
+    page = {x["report_name"]: x["serial_no"] for x in ok(api.get(BASE + q(page_size=100), op))["items"]}
+    assert all(page[c[1]] == c[2] for c in good)
+    out = xlsx_rows(api.call("GET", BASE + "/export", None, op).raw)
+    assert {r[10]: str(r[9]) for r in out[1:]} == {k: str(v) for k, v in page.items()}
+    # 原有的自动排号照旧：接在 11 之后，占位的不影响
+    assert _one(_add(api, op, org, "AD"))["serial_no"] == 12
+    # 再导一次：能认出名称的都已有
+    assert _import(api, op, org, _xlsx(*(c[0] for c in good[:9])))[1] == {
+        "imported": 0,
+        "skipped": 9,
+        "duplicate": False,
+    }
+
+
+def test_rn_import_headers(w, api, day):
+    """表头：标题行在上面也行、列序不限、旧列名「流水号」也认；列名不同的列提示、不导入；
+    一列都不相同、重复列、不是 xlsx、没有数据都拒绝；组织须授权。"""
+    day(2026, 12, 23)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    head = ["流水号", "周", "年", "模式类型", " 产品文件类型 ", "工厂位置*", "电子档测试报告名称", "备注"]
+    book = _xlsx(["数据报告命名排号"], head, [2, 52, 2026, "SM", "ENT", "AD", None, "x"], head=None)
+    st, chk = _import(api, op, org, book, check=True)
+    assert st == 200 and chk["rows"][0]["name"] == "AD-ENT-SM-52-26-2" and chk["ignored"] == ["备注"]
+
+    def code(content, tenant=org):
+        return [_import(api, op, tenant, content, check=c)[1] for c in (True, False)]
+
+    # 只有几列相同：相同的导入，不同的（工厂、备注）列出来，缺的也列出来
+    part = _xlsx([1, "AD", 26, "X-1", "x"], [2, "AD", 26, "X-2", "y"], head=["序号", "工厂", "年", "报告名称", "备注"])
+    st, chk = _import(api, op, org, part, check=True)
+    assert (chk["columns"], chk["ignored"]) == (["year", "name"], ["工厂", "备注"])
+    assert chk["missing"] == ["工厂位置", "产品文件类型", "模式类型", "周", "周流水号"]
+    assert _import(api, op, org, part)[1] == {"imported": 2, "skipped": 0, "duplicate": False}
+    got = {x["report_name"]: x for x in ok(api.get(BASE, op))["items"]}
+    assert (got["X-1"]["location"], got["X-1"]["year"], got["X-2"]["serial_no"]) == ("", 26, "")
+    for content, want in (
+        (_xlsx(["AD", 52], head=["工厂", "备注"]), "REPORT_RN_IMPORT_HEADER"),
+        (_xlsx([1] * 14, head=[*HEAD, "流水号"]), "IMPORT_HEADER_DUPLICATE"),
+        (_xlsx(), "IMPORT_EMPTY"),
+        (b"not xlsx", "IMPORT_FILE_INVALID"),
+        (b"", "IMPORT_EMPTY"),
+    ):
+        assert [r["code"] for r in code(content)] == [want] * 2
+    assert [r["code"] for r in code(book, "没有的组织")] == ["REPORT_RN_FACTORY"] * 2
+    tpl = xlsx_rows(api.call("GET", BASE + "/import/template", None, op).raw)
+    assert tpl == [HEAD[1:]]
+
+
+def test_rn_import_concurrent_with_generate(app_client, w, api, sql, day):
+    """导入与同一周的自动生成同时进行：都成功、不撞号、不重名。"""
+    day(2026, 12, 23)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    api.get(f"{BASE}/options", op)
+    book = _xlsx(*[_line(loc, "SM", 52) for loc in ("AD", "81") for _ in range(20)])
+    out, gate = [], threading.Barrier(6)
+
+    def run(kind):
+        gate.wait()
+        if kind == "imp":
+            out.append(_import(api, op, org, book)[0])
+        else:
+            out.extend(_add(api, op, org, kind, qty=5).status for _ in range(4))
+
+    ts = [threading.Thread(target=run, args=(k,)) for k in ("imp", "imp", "AD", "AD", "81", "81")]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert set(out) == {200} and len(out) == 18
+    for loc in ("AD", "81"):
+        nos = [r["serial_no"] for r in sql.all("SELECT serial_no FROM rpt_rn_report WHERE location = %s", loc)]
+        assert sorted(nos) == list(range(1, 81))
 
 
 UPGRADE = Path(__file__).resolve().parents[1] / "ops" / "upgrade" / "20261223_report_name.sql"

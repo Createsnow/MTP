@@ -2,6 +2,7 @@
   <div class="page page--fill rn-page">
     <PageHead :title="t('rn.title')" :desc="t('rn.desc')">
       <el-button @click="openOptions"><el-icon><Setting /></el-icon><span>{{ t("rn.options") }}</span></el-button>
+      <el-button :disabled="!opts.factories.length" @click="importDlg?.open()"><el-icon><Upload /></el-icon><span>{{ t("rnImp.open") }}</span></el-button>
       <el-button :loading="exporting" :disabled="!state.total" @click="exportXlsx"><el-icon><Download /></el-icon><span>{{ t("common.export") }}</span></el-button>
     </PageHead>
 
@@ -157,6 +158,8 @@
       </div>
     </div>
 
+    <RnImportDialog ref="importDlg" :factories="opts.factories" :factory="form.factory_code" :new-key="newKey" @done="reload" />
+
     <!-- 下拉选项设置（所有账户） -->
     <el-dialog v-model="optDlg" :title="t('rn.optionsTitle')" width="720px" append-to-body>
       <p class="muted help">{{ t("rn.optionsHelp") }}</p>
@@ -194,6 +197,7 @@
  * - 每次「生成名称」带幂等键：网络重试、连点不会多排号（成功后才换新键）；
  * - 列表按组织、工厂位置、产品文件类型、模式类型、年、周筛选（需求表黄色列），可导出；
  *   可勾选批量删除（或单行删除）：删除后列表、查询、导出都不再显示，名称与流水号不回收；
+ * - 导入（2026-12-24）：见 RnImportDialog.vue；
  * - 下拉选项（工厂位置、产品文件类型、模式类型）所有账户都可在「选项设置」里维护（只增不删，可停用）。
  * 所有页面账户都可用，与号池、MES 接口无关。
  */
@@ -207,6 +211,7 @@ import { usePageRefresh } from "@/composables/usePageRefresh";
 import { copyText } from "@/utils/clipboard";
 import { downloadWithToken } from "@/utils/download";
 import PageHead from "@/components/PageHead.vue";
+import RnImportDialog from "./RnImportDialog.vue";
 
 const { t } = useI18n();
 const { fmt } = useTime();
@@ -222,6 +227,7 @@ const opts = ref<RnOptions>({
 });
 const loading = ref(false);
 const exporting = ref(false);
+const importDlg = ref<InstanceType<typeof RnImportDialog>>();
 const busy = ref("");
 
 /** 选项值（可填任意字符，原样保留）：去首尾空格后 1～16 个字符，不能有换行、制表符等控制字符（与后端一致） */
@@ -387,10 +393,12 @@ const today = computed<Record<DateKey, number>>(() => {
 const dateMax = computed<Record<DateKey, number>>(() => {
   const y = manual.year ?? today.value.year;
   const mon = manual.month ?? today.value.month;
+  // 名称里还有月、日时年是日历年：1 月的头几天可能还在上一年的第 53 周（与后端一致）
+  const weeks = Math.max(weeksIn(y), (isOn("month") || isOn("day")) && (isOn("month") ? mon : today.value.month) === 1 ? weeksIn(y - 1) : 0);
   return {
     year: 99,
     month: 12,
-    week: isOn("year") ? weeksIn(y) : 53,
+    week: isOn("year") ? weeks : 53,
     day: isOn("month") ? new Date(Date.UTC(isOn("year") ? y : 2024, mon, 0)).getUTCDate() : 31,
   };
 });

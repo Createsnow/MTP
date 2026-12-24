@@ -111,6 +111,7 @@ REPORT_PLT_VOID = "REPORT_PLT_VOID"
 # 登记管理 · 报告命名排号（2026-12-18）
 REPORT_RN_CREATE = "REPORT_RN_CREATE"
 REPORT_RN_DELETE = "REPORT_RN_DELETE"
+REPORT_RN_IMPORT = "REPORT_RN_IMPORT"
 REPORT_RN_OPTION = "REPORT_RN_OPTION"
 OTHER = "OTHER"
 
@@ -324,6 +325,7 @@ _PATH_ACTIONS = (
     (r"/api/report/pallet/[^/]+/delete", REPORT_PLT_PI_DELETE),
     (r"/api/report/pallet", REPORT_PLT_PI_CREATE),
     (r"/api/report/report-name/batch-delete", REPORT_RN_DELETE),
+    (r"/api/report/report-name/import", REPORT_RN_IMPORT),
     (r"/api/report/report-name/options(/.*)?", REPORT_RN_OPTION),
     (r"/api/report/report-name", REPORT_RN_CREATE),
     (r"/api/mes/v1/batches/next", SN_PULL),

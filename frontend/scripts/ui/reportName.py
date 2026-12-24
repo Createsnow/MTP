@@ -12,7 +12,7 @@ M = {
     "Chọn vị trí, loại tệp và chế độ trong danh sách hoặc nhập trực tiếp; năm, tháng, tuần, ngày mặc định theo ngày hiện tại ở múi giờ của tổ chức. Số thứ tự do hệ thống cấp: bắt đầu lại từ 1 khi vị trí, năm, tháng, tuần hoặc ngày trong tên thay đổi, và bỏ qua tên đã có; cũng có thể tự nhập số chưa dùng. Có thể tạo nhiều tên một lần (số liên tiếp); tên không bao giờ trùng, kể cả sau khi xóa. Mỗi bước đều được ghi vết.",
 ),
 "rn.seq": ("序号", "No.", "STT"),
-"rn.serial": ("流水号", "Serial", "Số thứ tự"),
+"rn.serial": ("周流水号", "Weekly serial", "Số thứ tự tuần"),
 "rn.name": ("电子档测试报告名称", "Electronic test report name", "Tên báo cáo thử nghiệm điện tử"),
 "rn.creator": ("创建人", "Created by", "Người tạo"),
 "rn.createdAt": ("创建时间", "Created at", "Thời gian tạo"),

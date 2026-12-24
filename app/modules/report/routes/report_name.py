@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
-from app.api.deps import UserDep, download
+from app.api.deps import UserDep, download, run_sync
+from app.core.errors import ErrorCode, biz
 from app.modules.report.schemas import RnCreateIn, RnDeleteIn, RnOptionIn, RnOptionStateIn
-from app.modules.report.services import register, report_name
+from app.modules.report.services import register, report_name, report_name_import
 from app.schemas.common import OptInt
 
 router = APIRouter(prefix="/report/report-name", tags=["report"])
@@ -93,3 +94,30 @@ def rn_create(body: RnCreateIn, cu: UserDep) -> dict:
 )
 def rn_delete(body: RnDeleteIn, cu: UserDep) -> dict:
     return report_name.delete(cu, body.ids)
+
+
+@router.get("/import/template", summary="导入模板（只有表头）")
+def rn_import_template(cu: UserDep):
+    return download("报告命名排号导入模板", report_name_import.template())
+
+
+@router.post(
+    "/import",
+    summary="导入已有的报告名称：请求体为 xlsx（application/octet-stream），只检查列名，序号等其他列不读；"
+    "check=true 只检查、返回逐行结果；否则整个文件一个事务导入（带幂等键 idem_key），已有的名称跳过",
+)
+async def rn_import(
+    request: Request,
+    cu: UserDep,
+    factory_code: str | None = None,
+    check: bool = False,
+    file_name: str | None = None,
+    idem_key: str | None = None,
+) -> dict:
+    n = request.headers.get("content-length")
+    if n is not None and n.isdigit() and int(n) > register.MAX_BYTES:
+        raise biz(ErrorCode.IMPORT_FILE_TOO_LARGE, max=register.MAX_MB)
+    body = await request.body()
+    if check:
+        return await run_sync(report_name_import.check, cu, factory_code, body)
+    return await run_sync(report_name_import.import_rows, cu, factory_code, body, file_name, idem_key)
