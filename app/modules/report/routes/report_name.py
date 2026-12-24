@@ -104,7 +104,8 @@ def rn_import_template(cu: UserDep):
 @router.post(
     "/import",
     summary="导入已有的报告名称：请求体为 xlsx（application/octet-stream），只检查列名，序号等其他列不读；"
-    "check=true 只检查、返回逐行结果；否则整个文件一个事务导入（带幂等键 idem_key），已有的名称跳过",
+    "check=true 只检查、返回逐行结果；否则整个文件一个事务导入（带幂等键 idem_key），已有的名称跳过；"
+    "工厂位置、文件类型、模式有系统里没有的值、有没填名称和流水号的行而没带 auto=true（用户确认由系统排号）时都不导入",
 )
 async def rn_import(
     request: Request,
@@ -113,6 +114,7 @@ async def rn_import(
     check: bool = False,
     file_name: str | None = None,
     idem_key: str | None = None,
+    auto: bool = False,
 ) -> dict:
     n = request.headers.get("content-length")
     if n is not None and n.isdigit() and int(n) > register.MAX_BYTES:
@@ -120,4 +122,4 @@ async def rn_import(
     body = await request.body()
     if check:
         return await run_sync(report_name_import.check, cu, factory_code, body)
-    return await run_sync(report_name_import.import_rows, cu, factory_code, body, file_name, idem_key)
+    return await run_sync(report_name_import.import_rows, cu, factory_code, body, file_name, idem_key, auto)

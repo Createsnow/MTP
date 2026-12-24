@@ -279,7 +279,7 @@ export const api = {
     post<{ items: RnItem[]; duplicate: boolean }>("/report/report-name", data),
   /** 导入：xlsx 直接作请求体；先检查（不写库），再用同一个文件导入 */
   rnImportCheck: (file: Blob, factory_code: string) => rnUpload<RnImportCheck>(file, { factory_code, check: true }),
-  rnImport: (file: Blob, params: { factory_code: string; file_name: string; idem_key: string }) =>
+  rnImport: (file: Blob, params: { factory_code: string; file_name: string; idem_key: string; auto: boolean }) =>
     rnUpload<{ imported: number; skipped: number; duplicate: boolean }>(file, params),
   rnDelete: (ids: number[]) =>
     post<{ deleted: number; skipped: number; names: string[] }>("/report/report-name/batch-delete", { ids }),

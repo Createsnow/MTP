@@ -158,7 +158,7 @@
       </div>
     </div>
 
-    <RnImportDialog ref="importDlg" :factories="opts.factories" :factory="form.factory_code" :new-key="newKey" @done="reload" />
+    <RnImportDialog ref="importDlg" :factories="opts.factories" :factory="form.factory_code" :new-key="newKey" @done="reload" @options="openOptions" />
 
     <!-- 下拉选项设置（所有账户） -->
     <el-dialog v-model="optDlg" :title="t('rn.optionsTitle')" width="720px" append-to-body>

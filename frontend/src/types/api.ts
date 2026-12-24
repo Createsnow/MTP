@@ -609,21 +609,6 @@ export interface RnItem {
   created_at: string;
 }
 /** 导入检查结果的一行；status：new 登记 / auto 系统排号 / exists 已有、跳过 / bad 放不下、跳过 */
-export interface RnImportRow {
-  row: number;
-  name: string;
-  location: string;
-  file_type: string;
-  mode_type: string;
-  extra: string;
-  year: string;
-  month: string;
-  week: string;
-  day: string;
-  serial: string;
-  creator: string;
-  created_at: string;
-}
 /** 按行的提示：跳过的原因，或没登记的格子 */
 export interface RnImportNote {
   row: number;
@@ -632,20 +617,19 @@ export interface RnImportNote {
   message: string;
   params: Record<string, unknown>;
 }
+/** 导入前的检查（后端另有逐行结果，页面不用） */
 export interface RnImportCheck {
-  total: number;
-  /** 将登记的行数（含 auto） */
+  /** 将登记的行数 */
   new: number;
-  /** 由系统排号的行数 */
+  /** 没有名称和流水号、要用户确认由系统排号的行数，与各行将排的名称（最多列 200 行） */
   auto: number;
-  skipped: number;
-  /** 与系统列名相同、将导入的列（键同 RnImportRow） */
-  columns: string[];
+  auto_rows: { row: number; name: string }[];
   /** 文件里没有的主要列名 */
   missing: string[];
   /** 与系统列名不同、不能导入的列名 */
   ignored: string[];
-  rows: RnImportRow[];
+  /** 系统里没有的选项（有就不能导入） */
+  problems: { code: string; message: string; params: Record<string, unknown> }[];
   notes: RnImportNote[];
 }
 export interface RnPage {

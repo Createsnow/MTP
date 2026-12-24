@@ -294,6 +294,8 @@ E = {
 "REPORT_RN_SERIAL_USED": ("Serial {no} is already used by {name} (deleted names count too); pick another or leave it blank for automatic", "Số thứ tự {no} đã được {name} sử dụng (kể cả tên đã xóa); hãy chọn số khác hoặc để trống để tự động"),
 "REPORT_RN_DELETE_COUNT": ("Select the records to delete (at most {max} at a time)", "Hãy chọn bản ghi cần xóa (mỗi lần tối đa {max})"),
 "REPORT_RN_IMPORT_HEADER": ("No column in the file has the same name as in the system, so nothing can be imported. System columns: {columns}", "Tệp không có cột nào trùng tên với hệ thống nên không thể nhập. Các cột của hệ thống: {columns}"),
+"REPORT_RN_IMPORT_OPTION": ("Row {row}: {column} “{value}” is not in the system; add it under Options first, then import again", "Dòng {row}: {column} “{value}” không có trong hệ thống; hãy thêm trong Tùy chọn trước rồi nhập lại"),
+"REPORT_RN_IMPORT_AUTO": ("Row {row} has neither name nor weekly serial; confirm numbering by the system, or fill them in and import again", "Dòng {row} không có tên và số thứ tự tuần; hãy xác nhận để hệ thống cấp số, hoặc điền vào tệp rồi nhập lại"),
 "REPORT_RN_IMPORT_EXISTS": ("Name already exists", "Tên đã có"),
 "REPORT_RN_IMPORT_DUP": ("Name repeats row {row}", "Tên trùng với dòng {row}"),
 "REPORT_RN_IMPORT_VALUE": ("{column} “{value}” not recognised; left blank", "Không nhận ra {column} “{value}”; để trống"),

@@ -709,10 +709,10 @@ def _line(loc, mode, week, serial=None, name=None, *, no=1, file="ENT", extra=No
     return [no, loc, file, mode, extra, year, None, week, None, serial, name, who, at]
 
 
-def _import(api, tok, org, content, check=False, key=None):
+def _import(api, tok, org, content, check=False, key=None, auto=False):
     """返回 (状态码, 结果)。"""
     params = {"factory_code": org, "file_name": "历史.xlsx"} | (
-        {"check": "true"} if check else {"idem_key": key or uid("k")}
+        {"check": "true"} if check else {"idem_key": key or uid("k")} | ({"auto": "true"} if auto else {})
     )
     r = api.client.request(
         "POST",
@@ -724,7 +724,7 @@ def _import(api, tok, org, content, check=False, key=None):
 
 
 def test_rn_import_check_then_import(w, api, sql, day):
-    """按列名认列（顺序不限、序号不读）；名称原样登记，没有流水号和名称的由系统排号；之后自动号接着排；重复导入跳过。"""
+    """按列名认列（顺序不限、序号不读）；名称原样登记，没有流水号和名称的确认后才由系统排号；之后自动号接着排；重复导入跳过。"""
     day(2026, 12, 23)
     org = w.org(uid("O")[:10])
     op = w.user(_emp(), "operator", org)
@@ -736,8 +736,18 @@ def test_rn_import_check_then_import(w, api, sql, day):
         [None] * 13,
         _line("AD", "MM", 52),
     )
+    # 系统里没有的选项：检查时列出，导入时整个文件不导入、也不自动增加；增加后重新导入
     st, chk = _import(api, op, org, book, check=True)
     assert st == 200, chk
+    want = {"row": 4, "column": "模式类型", "value": "QC"}
+    assert [(p["code"], p["params"]) for p in chk["problems"]] == [("REPORT_RN_IMPORT_OPTION", want)]
+    st, bad = _import(api, op, org, book)
+    assert (st, bad["code"], bad["params"]) == (400, "REPORT_RN_IMPORT_OPTION", want)
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report") == sql.count("SELECT COUNT(*) FROM rpt_rn_seq") == 0
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_option WHERE code = 'QC'") == 0
+    ok(api.post(f"{BASE}/options", m(kind="mode", code="QC"), op))
+    st, chk = _import(api, op, org, book, check=True)
+    assert st == 200 and chk["problems"] == []
     assert (chk["total"], chk["new"], chk["auto"], chk["skipped"], chk["notes"]) == (5, 5, 2, 0, [])
     assert chk["ignored"] == [] and chk["missing"] == []
     want = ["AD-ENT-SM-52-26-1", "81-ENT-MM-51-26-7", "AD-ENT-QC-52-26-3", "AD-ENT-SM-52-26-4", "AD-ENT-MM-52-26-5"]
@@ -745,12 +755,16 @@ def test_rn_import_check_then_import(w, api, sql, day):
     assert [x["row"] for x in chk["rows"]] == [2, 3, 4, 5, 7]
     # 只检查：什么都没写
     assert sql.count("SELECT COUNT(*) FROM rpt_rn_report") == sql.count("SELECT COUNT(*) FROM rpt_rn_seq") == 0
-    assert sql.count("SELECT COUNT(*) FROM rpt_rn_option WHERE code = 'QC'") == 0
 
+    # 没有名称和流水号的行：列出将排的名称；没有确认时整个文件不导入
+    assert chk["auto_rows"] == [{"row": 5, "name": want[3]}, {"row": 7, "name": want[4]}]
+    st, bad = _import(api, op, org, book)
+    assert (st, bad["code"], bad["params"]) == (400, "REPORT_RN_IMPORT_AUTO", {"row": "5、7"})
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report") == sql.count("SELECT COUNT(*) FROM rpt_rn_seq") == 0
     key = uid("k")
-    assert _import(api, op, org, book, key=key) == (200, {"imported": 5, "skipped": 0, "duplicate": False})
+    assert _import(api, op, org, book, key=key, auto=True) == (200, {"imported": 5, "skipped": 0, "duplicate": False})
     # 同一次提交重发：不多排号
-    assert _import(api, op, org, book, key=key)[1]["duplicate"]
+    assert _import(api, op, org, book, key=key, auto=True)[1]["duplicate"]
     rows = sql.all("SELECT * FROM rpt_rn_report ORDER BY id")
     assert [r["report_name"] for r in rows] == want
     assert [r["serial_no"] for r in rows] == [1, 7, 3, 4, 5]
@@ -759,8 +773,7 @@ def test_rn_import_check_then_import(w, api, sql, day):
     assert (rows[1]["created_by"], rows[1]["created_name"]) == ("李四", "")
     assert rows[1]["created_at"] == datetime(2026, 12, 18, 0, 0) and rows[1]["year_no"] == 2026
     assert rows[2]["created_at"] == datetime(2026, 12, 23, 2) and rows[2]["created_name"]
-    # 新模式进下拉；自动号接在导入的最大号之后（按位置、按周）
-    assert "QC" in [o["code"] for o in ok(api.get(f"{BASE}/options", op))["modes"]]
+    # 自动号接在导入的最大号之后（按位置、按周）
     assert _one(_add(api, op, org, "AD"))["serial_no"] == 6
     assert ok(api.get(f"{BASE}/seq" + q(location="81", year=26, week=51), op))["last_no"] == 7
     d = sql.one("SELECT detail, qty FROM sn_audit WHERE action = 'REPORT_RN_IMPORT' AND result = 'OK'")
@@ -805,12 +818,21 @@ def test_rn_import_roundtrip_custom_formats(w, api, sql, day):
 
 
 def test_rn_import_any_row_when_headers_match(w, api, sql, day):
-    """列名对得上就都能导入：名称与各列不一致、流水号相同、缺值、认不出的日期都照样登记；只跳过重名与放不下的。"""
+    """列名对得上、选项系统里都有（停用的也算）就能导入：名称与各列不一致、流水号相同、缺值、认不出的日期都照样登记；只跳过重名与放不下的。"""
     day(2026, 12, 23)
     org = w.org(uid("O")[:10])
     op = w.user(_emp(), "operator", org)
     ok(_add(api, op, org, "AD"))  # AD-ENT-SM-52-26-1
     ok(api.post(f"{BASE}/options/state", m(kind="location", code="82", enabled=False), op))
+    ok(api.post(f"{BASE}/options", m(kind="mode", code="QC"), op))
+    # 几列、几行的值系统里都没有：同一个值合成一条
+    rows = [_line("AB", "SM", 52), _line("AB", "ZZ", 52), _line("AD", "SM", 52), _line("AB", "长" * 17, 52)]
+    chk = _import(api, op, org, _xlsx(*rows), check=True)[1]
+    assert [(p["params"]["row"], p["params"]["column"]) for p in chk["problems"]] == [
+        ("2～3、5", "工厂位置"),
+        (3, "模式类型"),
+        (5, "模式类型"),
+    ]
     # （行，名称，显示的流水号，库里的流水号，状态，提示）
     cases = [
         (_line("AD", "SM", 52, 9, "AD-ENT-SM-52-26-8"), "AD-ENT-SM-52-26-8", 9, 9, "new", []),
@@ -826,7 +848,6 @@ def test_rn_import_any_row_when_headers_match(w, api, sql, day):
         (_line("AD", "SM", 52), "AD-ENT-SM-52-26-11", 11, 11, "auto", []),
         (_line("AD", "SM", 52, 1, "AD-ENT-SM-52-26-1"), None, None, None, "exists", ["EXISTS"]),
         (_line("AD", "SM", 52, 1, "AD-X"), None, None, None, "exists", ["DUP"]),
-        (_line("长" * 17, "SM", 52), None, None, None, "bad", ["OPTION_CODE"]),
         (_line("AD", "SM", 52, 30, "长" * 65), None, None, None, "bad", ["NAME_LONG"]),
         (_line(None, None, None, 4, None, file=None, year=None), None, None, None, "bad", ["PARTS"]),
     ]
@@ -840,8 +861,8 @@ def test_rn_import_any_row_when_headers_match(w, api, sql, day):
         assert all(n["skipped"] == (status in ("exists", "bad")) for n in got)
         assert (by[i]["name"], by[i]["serial"]) == (name, str(shown)) if name else i not in by
     assert (by[10]["week"], by[10]["created_at"], by[9]["week"], by[9]["year"]) == ("", "", "52", "26")  # 认不出的留空
-    assert (chk["new"], chk["auto"], chk["skipped"]) == (11, 2, 5)
-    assert _import(api, op, org, book)[1] == {"imported": 11, "skipped": 5, "duplicate": False}
+    assert (chk["new"], chk["auto"], chk["skipped"], chk["problems"]) == (11, 2, 4, [])
+    assert _import(api, op, org, book, auto=True)[1] == {"imported": 11, "skipped": 4, "duplicate": False}
     good = [c for c in cases if c[1]]
     rows = sql.all("SELECT report_name, serial_no FROM rpt_rn_report ORDER BY id")[1:]
     assert [(r["report_name"], r["serial_no"]) for r in rows] == [(c[1], c[3]) for c in good]
@@ -907,7 +928,7 @@ def test_rn_import_concurrent_with_generate(app_client, w, api, sql, day):
     def run(kind):
         gate.wait()
         if kind == "imp":
-            out.append(_import(api, op, org, book)[0])
+            out.append(_import(api, op, org, book, auto=True)[0])
         else:
             out.extend(_add(api, op, org, kind, qty=5).status for _ in range(4))
 

@@ -399,6 +399,8 @@ class ErrorCode(Enum):
     REPORT_RN_SERIAL_USED = (409, "流水号 {no} 已被 {name} 用过（已删除的也不能再用），请换一个或留空自动排")
     REPORT_RN_DELETE_COUNT = (400, "请勾选要删除的记录（一次最多 {max} 条）")
     REPORT_RN_IMPORT_HEADER = (400, "文件里没有与系统相同的列名，不能导入。系统的列名：{columns}")
+    REPORT_RN_IMPORT_OPTION = (400, "第 {row} 行的{column}「{value}」系统里没有，请先在「选项设置」里增加，再重新导入")
+    REPORT_RN_IMPORT_AUTO = (400, "第 {row} 行没有名称和周流水号，请确认由系统排号，或在文件里填好后重新导入")
     REPORT_RN_IMPORT_EXISTS = (400, "名称已有")
     REPORT_RN_IMPORT_DUP = (400, "名称与第 {row} 行重复")
     REPORT_RN_IMPORT_VALUE = (400, "{column}「{value}」认不出，这一格留空")

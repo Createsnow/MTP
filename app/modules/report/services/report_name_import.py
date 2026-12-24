@@ -2,9 +2,11 @@
 
 - 只检查列名：与系统列名相同的列导入数据，顺序不限；列名不同的列不导入，检查时列出来提示。一列都不相同才拒绝。
   序号以本系统为准，文件里的不读、也不提示。
-- 逐行不拦：名称、流水号按文件原样登记，不核对名称与各列是否一致。没有名称的按填了的列拼，也没有流水号的由系统
-  按原有规则接着排（report_name.Counter）。认不出的年月周日、创建时间不登记这一格，检查时按行提示。
-- 名称不可重复：库里已有的（含已删除）、文件里重复的跳过。库里放不下（名称、选项超长）或没有内容可拼名称的行跳过，
+- 工厂位置、产品文件类型、模式类型须是系统里已有的选项：有没有的值时整个文件不导入，列出来由用户先在「选项设置」里
+  增加（或改文件）再重新导入。
+- 其他内容不拦：名称、流水号按文件原样登记，不核对名称与各列是否一致。没有名称的按填了的列拼；也没有流水号的不自动排：
+  检查时列出来，用户确认后（auto=true）才由系统按原有规则接着排（report_name.Counter）。认不出的年月周日、创建时间不登记这一格，检查时按行提示。
+- 名称不可重复：库里已有的（含已删除）、文件里重复的跳过。库里放不下（名称超长）或没有内容可拼名称的行跳过，
   其余照常导入。
 - 流水号与同一计数里别的名称相同（或不是 1～SERIAL_MAX 的整数）时照样登记：唯一键不允许重复，serial_no 存负数占位、
   文件里的流水号存在 parts 里供显示（report_name._serial_of）；占位的不影响计数器与自动排号。
@@ -252,9 +254,7 @@ def _parse(r: Row, off: int) -> None:
     who = (m[2], m[1]) if m and m[1] else (v["creator"], "")
     r.created_by, r.created_name = util.cut(who[0], 32) or "", util.cut(who[1], 64) or ""
     r.shown = v["serial"] or (_serial_in_name(r) if r.name else "")
-    if any(len(v[k]) > rn.CODE_MAX for k in rn.PICKS):
-        r.skip("bad", biz(ErrorCode.REPORT_RN_OPTION_CODE, max=rn.CODE_MAX))
-    elif not r.name:
+    if not r.name:
         try:
             r.name = _built_name(r, r.shown)
             r.status = "new" if r.shown else "auto"
@@ -274,6 +274,20 @@ def _taken(names: list[str]) -> set[str]:
         marks = ",".join(["%s"] * len(part))
         out |= set(db.column(f"SELECT report_name FROM rpt_rn_report WHERE report_name IN ({marks})", *part))
     return out
+
+
+def _unknown(rows: list[Row]) -> list[BizError]:
+    """工厂位置、产品文件类型、模式类型里系统没有的值（停用的算有）：同一个值合成一条，按第一次出现的行排。"""
+    have = {(o["kind"], o["code"]) for o in rn._options()}
+    found: dict[tuple[str, str], list[int]] = {}
+    for r in rows:
+        for col, kind in rn.PICKS.items():
+            if r.val[col] and (kind, r.val[col]) not in have:
+                found.setdefault((col, r.val[col]), []).append(r.no)
+    return [
+        biz(ErrorCode.REPORT_RN_IMPORT_OPTION, row=register._rows_text(nos), column=_NAME[col], value=util.cut(v, 40))
+        for (col, v), nos in found.items()
+    ]
 
 
 def _plan(rows: list[Row], off: int) -> None:
@@ -342,8 +356,10 @@ def _count(rows: list[Row], *status: str) -> int:
 
 
 def check(cu: CurrentUser, factory_code: str | None, content: bytes) -> dict:
-    """只检查、不写库：能导入与不能导入的列、将登记的各行、按行的提示（跳过的行与没登记的格子）。"""
+    """只检查、不写库：能导入与不能导入的列、系统里没有的选项（有就不能导入）、将登记的各行、
+    按行的提示（跳过的行与没登记的格子）。"""
     rn._factory(cu, factory_code)
+    rn._ensure_defaults()
     off = register.tz_offset(cu)
     rows, columns, others = read_rows(content)
     _plan(rows, off)
@@ -363,10 +379,12 @@ def check(cu: CurrentUser, factory_code: str | None, content: bytes) -> dict:
         "total": len(rows),
         "new": len(todo),
         "auto": _count(rows, "auto"),
+        "auto_rows": [{"row": r.no, "name": r.name} for r in rows if r.status == "auto"][:SHOW_MAX],
         "skipped": len(rows) - len(todo),
         "columns": [c.key for c in COLUMNS if c.key in columns],
         "missing": [c.name for c in COLUMNS if c.main and c.key not in columns],
         "ignored": others,
+        "problems": [{"code": e.code, "message": e.message, "params": e.params} for e in _unknown(rows)[:SHOW_MAX]],
         "rows": [_json_row(r, off) for r in todo[:SHOW_MAX]],
         "notes": sorted(notes, key=lambda x: not x["skipped"])[:SHOW_MAX],
     }
@@ -376,9 +394,14 @@ def check(cu: CurrentUser, factory_code: str | None, content: bytes) -> dict:
 
 
 def import_rows(
-    cu: CurrentUser, factory_code: str | None, content: bytes, file_name: str | None, idem_key: str | None
+    cu: CurrentUser,
+    factory_code: str | None,
+    content: bytes,
+    file_name: str | None,
+    idem_key: str | None,
+    auto: bool = False,
 ) -> dict:
-    """整个文件一个事务。同一幂等键重复提交返回原来的行数，不多排号。"""
+    """整个文件一个事务；有系统里没有的选项、有要系统排号的行而用户没有确认（auto）时都不导入。同一幂等键重复提交返回原来的行数，不多排号。"""
     fac = rn._factory(cu, factory_code)
     key = rn._idem(idem_key)
     off = register.tz_offset(cu)
@@ -387,7 +410,7 @@ def import_rows(
     rn._ensure_defaults()
     for left in range(rn.CREATE_ATTEMPTS - 1, -1, -1):
         try:
-            return retry_deadlock(lambda: _import(cu, fac, rows, off, fname, key))
+            return retry_deadlock(lambda: _import(cu, fac, rows, off, fname, key, auto))
         except Exception as e:
             # 检查之后、写入之前别人刚生成了同一个名称或流水号：整笔已回滚，重新检查一遍
             if not is_duplicate(e) or not left:
@@ -415,9 +438,12 @@ def _bump(c: rn.Counter, to: int, now: datetime) -> None:
     )
 
 
-def _import(cu: CurrentUser, fac: dict, rows: list[Row], off: int, fname: str, key: str) -> dict:
+def _import(cu: CurrentUser, fac: dict, rows: list[Row], off: int, fname: str, key: str, allow_auto: bool) -> dict:
     with db.tx():
         now = util.now()
+        unknown = _unknown(rows)
+        if unknown:
+            raise unknown[0]
         # 先锁住涉及的计数器（按固定顺序），再读库：与同一计数的自动排号互相等待，不会撞号
         for r in rows:
             _parse(r, off)
@@ -427,10 +453,12 @@ def _import(cu: CurrentUser, fac: dict, rows: list[Row], off: int, fname: str, k
         if same:
             return {"imported": len(same), "skipped": len(rows) - len(same), "duplicate": True}
         _plan(rows, off)
+        blank = [r.no for r in rows if r.status == "auto"]
+        if blank and not allow_auto:
+            raise biz(ErrorCode.REPORT_RN_IMPORT_AUTO, row=register._rows_text(blank))
         todo = [r for r in rows if r.status in ("new", "auto")]
         if not todo:
             return {"imported": 0, "skipped": len(rows), "duplicate": False}
-        _add_options(cu, todo, now)
         args = []
         for r, k in zip(todo, rn._idem_keys(key, len(todo)), strict=True):
             # 自定义内容、占位行显示的流水号（见 report_name._serial_of）
@@ -464,28 +492,6 @@ def _import(cu: CurrentUser, fac: dict, rows: list[Row], off: int, fname: str, k
             ),
         )
     return {"imported": len(todo), "skipped": len(rows) - len(todo), "duplicate": False}
-
-
-def _add_options(cu: CurrentUser, rows: list[Row], now: datetime) -> None:
-    """文件里的新位置、文件类型、模式加进下拉（排在同类最后），与生成时直接输入新值一样留痕迹。"""
-    have = {(o["kind"], o["code"]) for o in rn._options()}
-    for col, kind in rn.PICKS.items():
-        for code in dict.fromkeys(r.val[col] for r in rows):
-            if not code or (kind, code) in have:
-                continue
-            db.exec(
-                "INSERT INTO rpt_rn_option(kind, code, enabled, sort_no, created_by, created_at) "
-                "SELECT %s, %s, 1, COALESCE(MAX(sort_no), 0) + 1, %s, %s FROM rpt_rn_option WHERE kind = %s",
-                kind,
-                code,
-                cu.emp_no,
-                now,
-                kind,
-            )
-            audit.record(
-                cu,
-                audit.entry(audit.REPORT_RN_OPTION).info(f"报告命名排号：新增{rn.KINDS[kind]} {code}（导入）"),
-            )
 
 
 def template() -> Iterator[bytes]:
