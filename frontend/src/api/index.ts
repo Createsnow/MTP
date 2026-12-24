@@ -286,9 +286,9 @@ export const api = {
   rnOptionAdd: (kind: string, code: string) => post("/report/report-name/options", { kind, code }),
   rnOptionState: (kind: string, code: string, enabled: boolean) => post("/report/report-name/options/state", { kind, code, enabled }),
   /** xlsx 直接作请求体（与 SN 导入相同） */
-  /** 导入前检查列名（不写库）：将导入的行数、不能导入的列名 */
+  /** 导入前检查列名（不写库）：将导入的行数、不能导入的列名、内容的问题（有就不能导入） */
   registerImportCheck: (file: Blob) =>
-    http.post<any, { total: number; ignored: string[] }>("/report/register/import", file, {
+    http.post<any, { total: number; ignored: string[]; problems: { code: string; message: string; params: Record<string, unknown> }[] }>("/report/register/import", file, {
       params: { check: true },
       headers: { "Content-Type": "application/octet-stream" },
       timeout: 0,

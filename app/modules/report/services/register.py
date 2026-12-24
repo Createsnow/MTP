@@ -7,6 +7,7 @@
 - 导入：xlsx 第一张表，按列名认列（与原手工登记表、本页导出的列相同，顺序不限）；认出的列全空的行跳过
   （不要求有订单）；日期单元格写成 yyyy-MM-dd。导入的行一律追加，创建人为导入人。
   列名都相同时直接导入；有不能导入的列时，页面先列出来，确认后才导入（2026-12-24，import_check）。
+  内容有问题（年度、生产组织不对，超长，只填了年度）时整个文件不导入，检查时一次列出全部问题和行号，由用户改文件。
 - 年度（year_no，2026-12-08）：可空的整数列，排在「订单」之后；新增时页面默认填当年，导入认「年度 / 年份」列。
 - 新增列（2026-12-08）：页面「列设置」里新增的文字列（表 rpt_register_col），插在指定列之后，值存 rpt_register.ext；
   所有页面账户都可以新增、修改（改名 / 移动）、删除列（留操作痕迹）。删除列只标删除（值保留），
@@ -24,6 +25,7 @@ import io
 import itertools
 import json
 import re
+import unicodedata
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -1214,12 +1216,50 @@ def _factory_lookup() -> dict[str, str]:
     return out
 
 
+def _rows_text(rows: list[int], most: int = 10) -> int | str:
+    """行号写成「2～78、80」，最多写 most 段；只有一行时就是这个行号。"""
+    if len(rows) == 1:
+        return rows[0]
+    parts: list[list[int]] = []
+    for n in rows:
+        if parts and n == parts[-1][1] + 1:
+            parts[-1][1] = n
+        else:
+            parts.append([n, n])
+    text = "、".join(str(a) if a == b else f"{a}～{b}" for a, b in parts[:most])
+    return text + ("…" if len(parts) > most else "")
+
+
+def _factory_near(value: str) -> str:
+    """不认识的组织名称：系统里只差全角 / 半角、空白、大小写的，或同名的几个组织，写成「名称（编码）」供用户改。"""
+
+    def key(s: str) -> str:
+        return _norm(unicodedata.normalize("NFKC", s))
+
+    names = sorted(factory_names().items())
+    return "、".join(factory_text(c, {c: n}) for c, n in names if key(n) == key(value))
+
+
+def _problems(found: dict[tuple, list[int]]) -> list[BizError]:
+    """同一种问题的行合成一条，按最先出现的行排。"""
+    out = []
+    for (code, items), rows in found.items():
+        params = dict(items)
+        if code is ErrorCode.REPORT_REGISTER_IMPORT_FACTORY:
+            near = _factory_near(params["value"])
+            if near:
+                code, params["near"] = ErrorCode.REPORT_REGISTER_IMPORT_FACTORY_NEAR, near
+            params["value"] = util.cut(params["value"], 40)
+        out.append(biz(code, row=_rows_text(rows), **params))
+    return out
+
+
 def read_rows(
     content: bytes, cols: list[dict] | None = None, factories: dict[str, str] | None = None
-) -> tuple[list[Values], list[str]]:
+) -> tuple[list[Values], list[str], list[BizError]]:
     """读第一张表：前 HEADER_SCAN_ROWS 行里认出列名最多的一行是表头（认出一列即可，不要求有「订单」；
     一样多取靠上的），其后逐行读，只读认出的列；认出的列全为空的行跳过。
-    返回（各行，不能导入的列名）。cols：当前的列（layout()），新增列按列名认；
+    返回（各行，不能导入的列名，内容的问题）；有问题时整个文件不能导入。cols：当前的列（layout()），新增列按列名认；
     factories：_factory_lookup()，生产组织按编码 / 名称认。"""
     custom_cols = _custom(cols or [])
     custom = {_norm(c["label"]): c["key"] for c in custom_cols}
@@ -1251,6 +1291,14 @@ def read_rows(
         rest = [x for x in head if x[0] > best[0]] if best else []
         width = max(at.values()) + 1
         out: list[Values] = []
+        found: dict[tuple, list[int]] = {}
+
+        def bad(no: int, code: ErrorCode, **params: object) -> None:
+            nos = found.setdefault((code, tuple(params.items())), [])
+            if not nos or nos[-1] != no:
+                nos.append(no)
+
+        count = 0
         for no, cells in itertools.chain(rest, ((n, list(v or ())) for n, v in it)):
             cells += [None] * (width - len(cells))
             row = {k: cell_text(cells[i], k in DATE_FIELDS) for k, i in at.items() if k != YEAR_KEY}
@@ -1261,53 +1309,59 @@ def read_rows(
                 and (YEAR_KEY not in at or not cell_text(cells[at[YEAR_KEY]], False))
             ):
                 continue
+            count += 1
+            if count > MAX_ROWS:
+                raise biz(ErrorCode.IMPORT_TOO_MANY, max=MAX_ROWS, rows=f"{MAX_ROWS}+")
+            year_only = not any(row.values()) and not ftext
             factory = None
             if ftext:
                 factory = (factories or {}).get(_norm(ftext))
                 if factory is None:
-                    raise biz(ErrorCode.REPORT_REGISTER_IMPORT_FACTORY, row=no, value=util.cut(ftext, 40))
+                    bad(no, ErrorCode.REPORT_REGISTER_IMPORT_FACTORY, value=ftext)
             for k, (label, n) in FIELDS.items():
                 if len(row.get(k, "")) > n:
-                    raise biz(ErrorCode.REPORT_REGISTER_IMPORT_TOO_LONG, row=no, field=label, max=n)
+                    bad(no, ErrorCode.REPORT_REGISTER_IMPORT_TOO_LONG, field=label, max=n)
             year = None
             if YEAR_KEY in at:
                 raw = cells[at[YEAR_KEY]]
                 try:
                     year = parse_year(raw)
                 except ValueError:
-                    raise biz(
-                        ErrorCode.REPORT_REGISTER_IMPORT_YEAR,
-                        row=no,
-                        value=util.cut(cell_text(raw, False), 20),
-                        min=YEAR_MIN,
-                        max=YEAR_MAX,
-                    ) from None
+                    text = util.cut(cell_text(raw, False), 20)
+                    bad(no, ErrorCode.REPORT_REGISTER_IMPORT_YEAR, value=text, min=YEAR_MIN, max=YEAR_MAX)
+                else:
+                    if year_only:
+                        bad(no, ErrorCode.REPORT_REGISTER_IMPORT_YEAR_ONLY)
             ext: dict[str, str] = {}
             for k, label in labels.items():
                 v = row.pop(k, "")
                 if len(v) > EXT_MAX:
-                    raise biz(ErrorCode.REPORT_REGISTER_IMPORT_TOO_LONG, row=no, field=label, max=EXT_MAX)
+                    bad(no, ErrorCode.REPORT_REGISTER_IMPORT_TOO_LONG, field=label, max=EXT_MAX)
                 if v:
                     ext[k] = v
             out.append(Values({k: row.get(k, "") for k in FIELDS}, year, ext, factory))
-            if len(out) > MAX_ROWS:
-                raise biz(ErrorCode.IMPORT_TOO_MANY, max=MAX_ROWS, rows=f"{MAX_ROWS}+")
         if not out:
             raise biz(ErrorCode.IMPORT_EMPTY)
-        return out, _ignored(best[1], at)
+        return out, _ignored(best[1], at), _problems(found)
     finally:
         wb.close()
 
 
 def import_check(content: bytes) -> dict:
-    """只检查、不写库：将导入的行数、不能导入的列名（没有就可以直接导入）。"""
-    rows, ignored = read_rows(content, layout(), _factory_lookup())
-    return {"total": len(rows), "ignored": ignored}
+    """只检查、不写库：将导入的行数、不能导入的列名（没有就可以直接导入）、内容的问题（有就不能导入，最多列 50 条）。"""
+    rows, ignored, problems = read_rows(content, layout(), _factory_lookup())
+    return {
+        "total": len(rows),
+        "ignored": ignored,
+        "problems": [{"code": e.code, "message": e.message, "params": e.params} for e in problems[:50]],
+    }
 
 
 def import_rows(cu: CurrentUser, content: bytes, file_name: str | None) -> dict:
     """整个文件一个事务：全部导入或一行也不导入。按文件里的顺序追加（先读到的 id 小）。"""
-    rows, _ = read_rows(content, layout(), _factory_lookup())
+    rows, _, problems = read_rows(content, layout(), _factory_lookup())
+    if problems:
+        raise problems[0]
     now = util.now()
     name = util.cut(cu.name or "", 64)
     fname = util.cut(util.trim(file_name), 200) or "-"

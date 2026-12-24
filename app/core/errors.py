@@ -312,14 +312,22 @@ class ErrorCode(Enum):
         400,
         "导入文件前 10 行里没有找到认识的列名（订单、年度、生产组织、打标贴日期等SN号登记的列名，或表头上新增的列名）",
     )
-    REPORT_REGISTER_IMPORT_TOO_LONG = (400, "第 {row} 行的{field}超过 {max} 字，整个文件未导入")
+    REPORT_REGISTER_IMPORT_TOO_LONG = (400, "第 {row} 行的{field}超过 {max} 字")
     REPORT_REGISTER_YEAR = (400, "年度须为 {min}～{max} 的整数（可不填）")
-    REPORT_REGISTER_IMPORT_YEAR = (400, "第 {row} 行的年度「{value}」不是 {min}～{max} 的整数，整个文件未导入")
+    REPORT_REGISTER_IMPORT_YEAR = (400, "第 {row} 行的年度「{value}」不是 {min}～{max} 的整数")
     REPORT_REGISTER_SORT = (400, "不能按「{sort}」排序")
     REPORT_REGISTER_FACTORY = (400, "生产组织「{factory}」不存在，请从下拉中选择")
     REPORT_REGISTER_IMPORT_FACTORY = (
         400,
-        "第 {row} 行的生产组织「{value}」不认识（填生产组织编码或名称），整个文件未导入",
+        "第 {row} 行的生产组织「{value}」不认识，请改成系统里的生产组织编码或名称",
+    )
+    REPORT_REGISTER_IMPORT_FACTORY_NEAR = (
+        400,
+        "第 {row} 行的生产组织「{value}」不认识，系统里相近的是：{near}，请改填编码（最后一个括号里的）",
+    )
+    REPORT_REGISTER_IMPORT_YEAR_ONLY = (
+        400,
+        "第 {row} 行除年度外没有可导入的内容，请补充内容或删除这些行",
     )
     REPORT_REGISTER_COL_NOT_FOUND = (404, "这一列不存在（可能已被删除），请刷新")
     REPORT_REGISTER_COL_CHANGED = (409, "这一列已被其他人修改，请刷新后再改")

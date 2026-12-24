@@ -221,14 +221,14 @@ def test_register_import_any_known_columns(w, api, sql):
     ws.append(["线别", "不认识", "交期", "年度"])
     ws.append([f"{tag}-L1", "x", "2026-03-01", 2025])
     ws.append([None, "只有不认识的列有值", None, None])  # 认出的列全空：跳过
-    ws.append([None, None, None, "2024年"])  # 只有年度也算
+    ws.append([None, None, "2026-03-02", "2024年"])
     buf = io.BytesIO()
     wb.save(buf)
     assert _upload(api, buf.getvalue(), tok).json() == {"imported": 2}
     rows = sql.all("SELECT * FROM rpt_register ORDER BY id DESC LIMIT 2")[::-1]
     assert [(r["order_text"], r["line_text"], r["due_text"], r["year_no"]) for r in rows] == [
         ("", f"{tag}-L1", "2026-03-01", 2025),
-        ("", "", "", 2024),
+        ("", "", "2026-03-02", 2024),
     ]
     assert rows[0]["remark"] == ""
     # 导入的行没有订单也能再改
@@ -260,19 +260,43 @@ def test_register_import_check_ignored_columns(w, api, sql):
         ).json()
 
     # 原手工登记表、本页导出的文件：没有要提示的列
-    assert check(_manual_sheet(tag)) == {"total": 3, "ignored": []}
+    assert check(_manual_sheet(tag)) == {"total": 3, "ignored": [], "problems": []}
     system = ["序号", "* 订单", "创建人", "创建时间", "修改人", "修改时间", None]
-    assert check(sheet(system, [1, tag, "a", "b", "c", "d"])) == {"total": 1, "ignored": []}
+    assert check(sheet(system, [1, tag, "a", "b", "c", "d"])) == {"total": 1, "ignored": [], "problems": []}
     # 列名不同的、与左边对应同一列的：按文件里的顺序列出；没有列名的不列
     mixed = sheet(["客户\n名称", "订单", "线别", "楼层", None, "数量"], ["x", f"{tag}-M", "L1", "3F", "y", 5])
-    assert check(mixed) == {"total": 1, "ignored": ["客户 名称", "楼层", "数量"]}
+    assert check(mixed) == {"total": 1, "ignored": ["客户 名称", "楼层", "数量"], "problems": []}
     assert sql.count("SELECT COUNT(*) FROM rpt_register WHERE order_text LIKE %s", f"{tag}%") == 0
     # 确认后导入：只导入列名相同的列
     assert _upload(api, mixed, tok).json() == {"imported": 1}
     r = sql.all("SELECT * FROM rpt_register WHERE order_text = %s", f"{tag}-M")[0]
     assert r["line_text"] == "L1" and r["remark"] == "" and r["ext"] is None
-    # 检查时就能报出内容不合法、没有认识的列
-    assert check(sheet(["订单", "年度"], ["X", "26"]))["code"] == "REPORT_REGISTER_IMPORT_YEAR"
+    # 内容的问题一次全部列出，同一种问题的行合成一条；导入时整个文件不导入
+    org = _org(w)
+    sql.exec("UPDATE sn_factory SET factory_name = %s WHERE factory_code = %s", f"{tag}(宿迁)", org)
+    full = f"{tag}（宿迁）"
+    many = sheet(
+        ["订单", "年度", "生产组织", "交期"],
+        [f"{tag}-B", 2026, full, None],
+        [f"{tag}-B", 2026, full, None],
+        [f"{tag}-B", "26", "不存在的组织", "9" * 65],
+        [None, 2026, None, None],
+        [None, None, None, None],
+        [None, 2026, None, None],
+        [None, 2026, None, None],
+    )
+    got = {x["code"].removeprefix("REPORT_REGISTER_IMPORT_"): x["params"] for x in check(many)["problems"]}
+    assert {k: v["row"] for k, v in got.items()} == {
+        "FACTORY_NEAR": "2～3",
+        "FACTORY": 4,
+        "TOO_LONG": 4,
+        "YEAR": 4,
+        "YEAR_ONLY": "5、7～8",
+    }
+    assert got["FACTORY_NEAR"]["near"] == f"{tag}(宿迁)（{org}）"
+    assert _upload(api, many, tok).json()["code"] == "REPORT_REGISTER_IMPORT_FACTORY_NEAR"
+    assert sql.count("SELECT COUNT(*) FROM rpt_register WHERE order_text = %s", f"{tag}-B") == 0
+    # 没有认识的列：直接报错
     assert check(sheet(["客户"], ["x"]))["code"] == "REPORT_REGISTER_HEADER"
 
 

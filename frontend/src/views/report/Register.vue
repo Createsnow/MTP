@@ -431,10 +431,13 @@
         <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
         <div>{{ imp.file ? imp.file.name : t("register.importDrop") }}</div>
       </el-upload>
+      <el-alert v-if="imp.problems.length" class="imp-bad" type="error" show-icon :closable="false" :title="t('register.importProblems')">
+        <div v-for="(x, i) in imp.problems" :key="i">{{ x }}</div>
+      </el-alert>
       <p class="muted help">{{ t("register.importHelp") }}</p>
       <template #footer>
         <el-button @click="imp.visible = false">{{ t("common.cancel") }}</el-button>
-        <el-button type="primary" :loading="imp.running" :disabled="!imp.file" @click="runImport">{{ t("register.importRun") }}</el-button>
+        <el-button type="primary" :loading="imp.running" :disabled="!imp.file || !!imp.problems.length" @click="runImport">{{ t("register.importRun") }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -464,6 +467,7 @@ import { usePaged } from "@/composables/usePaged";
 import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import { downloadWithToken } from "@/utils/download";
+import { translateApiError } from "@/i18n";
 import { useAuthStore } from "@/stores/auth";
 import PageHead from "@/components/PageHead.vue";
 
@@ -1482,24 +1486,32 @@ function onDocPaste(e: ClipboardEvent) {
 
 // ---------------- 导入 / 导出
 const uploader = ref<UploadInstance>();
-const imp = reactive<{ visible: boolean; running: boolean; file: File | null }>({ visible: false, running: false, file: null });
+/** problems：文件内容的问题（整个文件不导入），改好文件后重新选择 */
+const imp = reactive<{ visible: boolean; running: boolean; file: File | null; problems: string[] }>({ visible: false, running: false, file: null, problems: [] });
 
 function openImport() {
   imp.file = null;
+  imp.problems = [];
   imp.visible = true;
 }
 
 function onPick(file: UploadFile) {
   uploader.value?.clearFiles();
   imp.file = file.raw ?? null;
+  imp.problems = [];
 }
 
-/** 列名都相同直接导入；有不能导入的列时先列出来，确认后才导入（2026-12-24） */
+/** 内容有问题时全部列出来、不导入；列名都相同直接导入；有不能导入的列时先列出来，确认后才导入（2026-12-24） */
 async function runImport() {
   if (!imp.file || imp.running) return;
   imp.running = true;
   try {
     const chk = await api.registerImportCheck(imp.file);
+    if (chk.problems.length) {
+      imp.problems = chk.problems.map((x) => translateApiError(x, x.message));
+      if (chk.ignored.length) imp.problems.push(t("register.importIgnoredCols", { cols: chk.ignored.join("、") }));
+      return;
+    }
     if (chk.ignored.length) {
       const ok = await ElMessageBox.confirm(
         t("register.importIgnored", { cols: chk.ignored.join("、"), n: chk.total }),
@@ -1605,6 +1617,8 @@ usePageRefresh(async () => {
 .w-full { width: 100%; }
 .cell-edit :deep(.el-date-editor.w-full) { width: 100%; }
 .foot .tip { font-size: 12px; }
+.imp-bad { margin-top: 10px; }
+.imp-bad :deep(.el-alert__description) { max-height: 180px; overflow: auto; line-height: 1.7; word-break: break-all; }
 .help.top { margin: 0 0 10px; }
 .nowrap { white-space: nowrap; }
 .diff-line { font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
