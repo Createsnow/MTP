@@ -1494,10 +1494,20 @@ function onPick(file: UploadFile) {
   imp.file = file.raw ?? null;
 }
 
+/** 列名都相同直接导入；有不能导入的列时先列出来，确认后才导入（2026-12-24） */
 async function runImport() {
-  if (!imp.file) return;
+  if (!imp.file || imp.running) return;
   imp.running = true;
   try {
+    const chk = await api.registerImportCheck(imp.file);
+    if (chk.ignored.length) {
+      const ok = await ElMessageBox.confirm(
+        t("register.importIgnored", { cols: chk.ignored.join("、"), n: chk.total }),
+        t("register.importTitle"),
+        { type: "warning", confirmButtonText: t("register.importRun"), closeOnClickModal: false },
+      ).then(() => true, () => false);
+      if (!ok) return;
+    }
     const r = await api.registerImport(imp.file, imp.file.name);
     ElMessage.success(t("register.imported", { n: r.imported }));
     imp.visible = false;

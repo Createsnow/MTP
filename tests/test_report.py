@@ -237,6 +237,45 @@ def test_register_import_any_known_columns(w, api, sql):
     assert upd["line_text"] == f"{tag}-L2"
 
 
+def test_register_import_check_ignored_columns(w, api, sql):
+    """导入前检查列名（不写库）：列名都相同 ignored 为空、可直接导入；不同的、对应同一列的第二列列出来；
+    序号、创建 / 修改人与时间由系统记，不列出。"""
+    tok = w.user(_emp(), "operator", _org(w))
+    tag = "CHK-" + uid("")
+
+    def sheet(*rows):
+        wb = Workbook()
+        for r in rows:
+            wb.active.append(list(r))
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    def check(content):
+        return api.client.request(
+            "POST",
+            "/api/report/register/import" + q(check="true"),
+            content=content,
+            headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/octet-stream"},
+        ).json()
+
+    # 原手工登记表、本页导出的文件：没有要提示的列
+    assert check(_manual_sheet(tag)) == {"total": 3, "ignored": []}
+    system = ["序号", "* 订单", "创建人", "创建时间", "修改人", "修改时间", None]
+    assert check(sheet(system, [1, tag, "a", "b", "c", "d"])) == {"total": 1, "ignored": []}
+    # 列名不同的、与左边对应同一列的：按文件里的顺序列出；没有列名的不列
+    mixed = sheet(["客户\n名称", "订单", "线别", "楼层", None, "数量"], ["x", f"{tag}-M", "L1", "3F", "y", 5])
+    assert check(mixed) == {"total": 1, "ignored": ["客户 名称", "楼层", "数量"]}
+    assert sql.count("SELECT COUNT(*) FROM rpt_register WHERE order_text LIKE %s", f"{tag}%") == 0
+    # 确认后导入：只导入列名相同的列
+    assert _upload(api, mixed, tok).json() == {"imported": 1}
+    r = sql.all("SELECT * FROM rpt_register WHERE order_text = %s", f"{tag}-M")[0]
+    assert r["line_text"] == "L1" and r["remark"] == "" and r["ext"] is None
+    # 检查时就能报出内容不合法、没有认识的列
+    assert check(sheet(["订单", "年度"], ["X", "26"]))["code"] == "REPORT_REGISTER_IMPORT_YEAR"
+    assert check(sheet(["客户"], ["x"]))["code"] == "REPORT_REGISTER_HEADER"
+
+
 def test_register_year_and_sort(w, api, sql):
     op = w.user(_emp(), "operator", _org(w))
     tag = "SORT-" + uid("")

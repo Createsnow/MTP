@@ -4,8 +4,9 @@
 - 每行记创建人 / 时间（新增、导入时）与最后修改人 / 时间（修改时）；时间按 UTC 存，页面按账户时区显示。
 - 修改带读到的版本 ver：别人先改了就拒绝（REPORT_REGISTER_CHANGED），刷新后再改，不会互相覆盖。
 - 新增、修改、删除、导入各留一条操作痕迹（删除的痕迹里记被删行的内容）。
-- 导入：xlsx 第一张表，按列名认列（与原手工登记表、本页导出的列相同，顺序不限，其他列不读）；
-  「订单」为空的行跳过；日期单元格写成 yyyy-MM-dd。导入的行一律追加，创建人为导入人。
+- 导入：xlsx 第一张表，按列名认列（与原手工登记表、本页导出的列相同，顺序不限）；认出的列全空的行跳过
+  （不要求有订单）；日期单元格写成 yyyy-MM-dd。导入的行一律追加，创建人为导入人。
+  列名都相同时直接导入；有不能导入的列时，页面先列出来，确认后才导入（2026-12-24，import_check）。
 - 年度（year_no，2026-12-08）：可空的整数列，排在「订单」之后；新增时页面默认填当年，导入认「年度 / 年份」列。
 - 新增列（2026-12-08）：页面「列设置」里新增的文字列（表 rpt_register_col），插在指定列之后，值存 rpt_register.ext；
   所有页面账户都可以新增、修改（改名 / 移动）、删除列（留操作痕迹）。删除列只标删除（值保留），
@@ -1189,6 +1190,15 @@ def cell_text(v: object, as_date: bool) -> str:
     return str(v).strip()
 
 
+def _ignored(titles: list, at: dict[str, int]) -> list[str]:
+    """表头里不能导入的列名（按文件里的顺序）：与系统列名不同的，以及与左边某列对应同一列的（只取最左边的一列）。
+    序号、创建 / 修改人与时间由系统记，不读也不列出（本页导出的文件带这几列）。"""
+    own = {_norm(x) for x in _SYSTEM_HEADERS}
+    used = set(at.values())
+    names = [re.sub(r"\s+", " ", str(v)).strip() for i, v in enumerate(titles) if v is not None and i not in used]
+    return [util.cut(x, 40) for x in names if _header_key(x) and _norm(x) not in own]
+
+
 def _factory_lookup() -> dict[str, str]:
     """导入时认生产组织：编码、名称（名称不重复时）、「名称（编码）」都认，比较时去掉空白、不分大小写。"""
     rows = db.all("SELECT factory_code, factory_name FROM sn_factory")
@@ -1204,10 +1214,13 @@ def _factory_lookup() -> dict[str, str]:
     return out
 
 
-def read_rows(content: bytes, cols: list[dict] | None = None, factories: dict[str, str] | None = None) -> list[Values]:
+def read_rows(
+    content: bytes, cols: list[dict] | None = None, factories: dict[str, str] | None = None
+) -> tuple[list[Values], list[str]]:
     """读第一张表：前 HEADER_SCAN_ROWS 行里认出列名最多的一行是表头（认出一列即可，不要求有「订单」；
     一样多取靠上的），其后逐行读，只读认出的列；认出的列全为空的行跳过。
-    cols：当前的列（layout()），新增列按列名认；factories：_factory_lookup()，生产组织按编码 / 名称认。"""
+    返回（各行，不能导入的列名）。cols：当前的列（layout()），新增列按列名认；
+    factories：_factory_lookup()，生产组织按编码 / 名称认。"""
     custom_cols = _custom(cols or [])
     custom = {_norm(c["label"]): c["key"] for c in custom_cols}
     labels = {c["key"]: c["label"] for c in custom_cols}
@@ -1281,14 +1294,20 @@ def read_rows(content: bytes, cols: list[dict] | None = None, factories: dict[st
                 raise biz(ErrorCode.IMPORT_TOO_MANY, max=MAX_ROWS, rows=f"{MAX_ROWS}+")
         if not out:
             raise biz(ErrorCode.IMPORT_EMPTY)
-        return out
+        return out, _ignored(best[1], at)
     finally:
         wb.close()
 
 
+def import_check(content: bytes) -> dict:
+    """只检查、不写库：将导入的行数、不能导入的列名（没有就可以直接导入）。"""
+    rows, ignored = read_rows(content, layout(), _factory_lookup())
+    return {"total": len(rows), "ignored": ignored}
+
+
 def import_rows(cu: CurrentUser, content: bytes, file_name: str | None) -> dict:
     """整个文件一个事务：全部导入或一行也不导入。按文件里的顺序追加（先读到的 id 小）。"""
-    rows = read_rows(content, layout(), _factory_lookup())
+    rows, _ = read_rows(content, layout(), _factory_lookup())
     now = util.now()
     name = util.cut(cu.name or "", 64)
     fname = util.cut(util.trim(file_name), 200) or "-"

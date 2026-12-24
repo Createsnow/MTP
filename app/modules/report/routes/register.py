@@ -203,13 +203,16 @@ def register_batch_delete(body: RegisterBatchDeleteIn, cu: UserDep) -> dict:
     "/import",
     summary="导入：请求体为 xlsx（application/octet-stream），file_name 为文件名；按列名认列（订单、打标贴日期、"
     "线别/楼层、描述、交期、发品质、品质OK、跟单、年度、生产组织（编码或名称）、备注及新增列），认出哪些列导哪些列（不要求有订单列），"
-    "认出的列全空的行跳过，全部追加，整个文件一个事务",
+    "认出的列全空的行跳过，全部追加，整个文件一个事务；"
+    "check=true 只检查、不写库，返回将导入的行数 total 与不能导入的列名 ignored",
 )
-async def register_import(request: Request, cu: UserDep, file_name: str | None = None) -> dict:
+async def register_import(request: Request, cu: UserDep, file_name: str | None = None, check: bool = False) -> dict:
     n = request.headers.get("content-length")
     if n is not None and n.isdigit() and int(n) > register.MAX_BYTES:
         raise biz(ErrorCode.IMPORT_FILE_TOO_LARGE, max=register.MAX_MB)
     body = await request.body()
+    if check:
+        return await run_sync(register.import_check, body)
     return await run_sync(register.import_rows, cu, body, file_name)
 
 
