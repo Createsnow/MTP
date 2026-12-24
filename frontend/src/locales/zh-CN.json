@@ -294,6 +294,7 @@
     "REPORT_BOX_PI_REOPEN": "0832箱号恢复进行中",
     "REPORT_BOX_GENERATE": "0832箱号生成",
     "REPORT_BOX_VOID": "0832箱号作废",
+    "REPORT_BOX_IMPORT": "0832箱号导入",
     "REPORT_PLT_PI_CREATE": "0832托号新建 PI",
     "REPORT_PLT_PI_DELETE": "0832托号删除 PI",
     "REPORT_PLT_PI_CLOSE": "0832托号结单",
@@ -563,6 +564,21 @@
     "printOverview": "全部订单 PI 总览",
     "printLedgerSub": "客户 {customer}　订单 PI {pi}　共 {batches} 批 / {boxes} 箱　打印时间 {time}",
     "printOverviewSub": "客户 {customer}　共 {n} 个 PI　打印时间 {time}"
+  },
+  "box0832Imp": {
+    "open": "导入",
+    "title": "导入 0832箱号",
+    "template": "下载导入模板",
+    "drop": "把 xlsx 文件拖到这里，或点击选择",
+    "help": "按导入模板填写，读第一张表：订单PI、生产部门、填写时间、箱数四列必填，操作人可不填（不填为你，可写「姓名（工号）」）；按列名认列，顺序不限。列名都相同直接导入；有不同的列名时先列出来，确认后只导入列名相同的列。每一行登记为一批：起止箱号不读文件，由系统按文件里的顺序逐行生成（与「生成箱号」相同）；系统里没有的订单 PI 自动新建，已结单的 PI 不能追加；生产部门须为「组织管理 → 生产部门」里的名称（括号全角、半角均可）。内容有问题时列出行号、整个文件不导入，改好后重新选择文件。同一个文件导入两次会登记两遍。一次最多 1000 行。",
+    "problems": "文件有以下问题，未导入任何数据。请在 Excel 里改好、保存后重新选择文件：",
+    "ignored": "以下列与模板列名不同，不能导入：{x}",
+    "newPis": "将新建订单 PI：{x}",
+    "confirm": "是否继续导入其他列（共 {n} 批、{boxes} 箱）？",
+    "run": "确定导入",
+    "done": "已导入 {n} 批、共 {boxes} 箱",
+    "created": "已新建订单 PI：{x}",
+    "duplicate": "这个文件刚才已经导入（{n} 批、共 {boxes} 箱），没有重复登记"
   },
   "dashboard": {
     "title": "你好，{name}",

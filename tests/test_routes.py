@@ -102,6 +102,8 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/box0832", "box_overview"),
             ("/api/report/box0832", "box_pi_create"),
             ("/api/report/box0832/export", "box_export"),
+            ("/api/report/box0832/import/template", "box_import_template"),
+            ("/api/report/box0832/import", "box_import"),
             ("/api/report/box0832/{pi_no}", "box_pi_detail"),
             ("/api/report/box0832/{pi_no}/batches", "box_generate"),
             ("/api/report/box0832/{pi_no}/batches/{batch_id}/void", "box_void"),

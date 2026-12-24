@@ -294,6 +294,7 @@
     "REPORT_BOX_PI_REOPEN": "Số thùng 0832: mở lại PI",
     "REPORT_BOX_GENERATE": "Số thùng 0832: tạo số",
     "REPORT_BOX_VOID": "Số thùng 0832: hủy lô",
+    "REPORT_BOX_IMPORT": "Số thùng 0832: nhập",
     "REPORT_PLT_PI_CREATE": "Số pallet 0832: tạo PI",
     "REPORT_PLT_PI_DELETE": "Số pallet 0832: xóa PI",
     "REPORT_PLT_PI_CLOSE": "Số pallet 0832: chốt PI",
@@ -563,6 +564,21 @@
     "printOverview": "Tổng quan tất cả PI",
     "printLedgerSub": "Khách {customer}  PI {pi}  {batches} lô / {boxes} thùng  in lúc {time}",
     "printOverviewSub": "Khách {customer}  {n} PI  in lúc {time}"
+  },
+  "box0832Imp": {
+    "open": "Nhập",
+    "title": "Nhập số thùng 0832",
+    "template": "Tải mẫu nhập",
+    "drop": "Kéo tệp xlsx vào đây hoặc bấm để chọn",
+    "help": "Điền theo mẫu nhập, đọc trang tính đầu tiên: bắt buộc 4 cột 订单PI, 生产部门, 填写时间, 箱数; 操作人 có thể để trống (trống là bạn, có thể ghi “tên（mã nhân viên）”); nhận cột theo tên, thứ tự tùy ý. Nếu mọi cột đều trùng tên thì nhập ngay; nếu có cột khác tên thì liệt kê trước, xác nhận xong chỉ nhập các cột trùng tên. Mỗi dòng đăng ký thành một lô: không đọc dải số thùng trong tệp, hệ thống tạo lần lượt theo thứ tự dòng trong tệp (giống “Tạo số thùng”); PI chưa có trong hệ thống được tạo tự động, PI đã chốt không thêm lô được; bộ phận sản xuất phải là tên trong “Tổ chức → Bộ phận sản xuất” (ngoặc toàn góc hay nửa góc đều được). Nội dung có vấn đề sẽ được liệt kê kèm số dòng và không nhập dòng nào; hãy sửa tệp rồi chọn lại. Nhập cùng một tệp hai lần sẽ đăng ký hai lần. Mỗi lần tối đa 1000 dòng.",
+    "problems": "Tệp có các vấn đề sau, chưa nhập dữ liệu nào. Vui lòng sửa trong Excel, lưu rồi chọn lại tệp:",
+    "ignored": "Các cột sau không trùng tên với mẫu nên không thể nhập: {x}",
+    "newPis": "PI sẽ được tạo mới: {x}",
+    "confirm": "Tiếp tục nhập các cột còn lại ({n} lô, {boxes} thùng)?",
+    "run": "Nhập",
+    "done": "Đã nhập {n} lô, tổng {boxes} thùng",
+    "created": "Đã tạo mới PI: {x}",
+    "duplicate": "Tệp này vừa được nhập ({n} lô, tổng {boxes} thùng); không đăng ký lặp lại"
   },
   "dashboard": {
     "title": "Xin chào, {name}",

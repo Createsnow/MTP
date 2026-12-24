@@ -260,6 +260,7 @@ M = {
 "actions.REPORT_BOX_PI_REOPEN": ("0832箱号恢复进行中", "0832 cartons: reopen PI", "Số thùng 0832: mở lại PI"),
 "actions.REPORT_BOX_GENERATE": ("0832箱号生成", "0832 cartons: generate", "Số thùng 0832: tạo số"),
 "actions.REPORT_BOX_VOID": ("0832箱号作废", "0832 cartons: void batch", "Số thùng 0832: hủy lô"),
+"actions.REPORT_BOX_IMPORT": ("0832箱号导入", "0832 cartons: import", "Số thùng 0832: nhập"),
 "actions.REPORT_PLT_PI_CREATE": ("0832托号新建 PI", "0832 pallets: new PI", "Số pallet 0832: tạo PI"),
 "actions.REPORT_PLT_PI_DELETE": ("0832托号删除 PI", "0832 pallets: delete PI", "Số pallet 0832: xóa PI"),
 "actions.REPORT_PLT_PI_CLOSE": ("0832托号结单", "0832 pallets: close PI", "Số pallet 0832: chốt PI"),

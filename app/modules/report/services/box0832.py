@@ -11,7 +11,8 @@
   作废的批次留在表里（status = 0）。
 - 结单：已结单的 PI 只读，不能追加、作废；可恢复进行中（留操作痕迹）。删除 PI：只能删没有有效批次的 PI。
 - 所有页面账户（系统管理员、管理员、普通操作员、审计员）都可查看和登记，不按授权组织过滤（与 SN号登记相同）。
-- 操作人取登录账户（批次的 created_by / created_name），页面不填。
+- 操作人取登录账户（批次的 created_by / created_name），页面不填；导入的批次按文件填的
+  （2026-12-24，见 box0832_import）。
 - 每次写都留操作痕迹（sn_audit，与写入同一事务）。与号池、MES 接口无关：不读写 SN 的表。
 - 厂区筛选（2026-12-16）：总览每张 PI 带厂区分布（by_site，有效批次按厂区合计），页面按厂区筛选（默认全部厂区）；
   导出可带厂区（site_code，不传为全部厂区）。筛选只影响显示、导出，不影响编号（号段仍按 PI 计算）。
@@ -430,7 +431,20 @@ def generate(cu: CurrentUser, pi_no: str, body: dict) -> dict:
         raise
 
 
-def _generate(cu: CurrentUser, rule: BoxRule, pi_no: str, qty: int, site: str, fill: date, key: str) -> dict:
+def _generate(
+    cu: CurrentUser,
+    rule: BoxRule,
+    pi_no: str,
+    qty: int,
+    site: str,
+    fill: date,
+    key: str,
+    by: tuple[str, str] | None = None,
+    note: str = "",
+) -> dict:
+    """生成一批（页面「生成下一批」与导入共用）。by：批次的操作人（工号, 姓名），不传为登录账户（导入时按文件，
+    2026-12-24）；note：接在操作痕迹说明之后。"""
+    emp, name = by if by is not None else (cu.emp_no, util.cut(cu.name or "", 64))
     with db.tx():
         p = _lock(rule, pi_no)
         same = _same_batch(pi_no, key)
@@ -459,8 +473,8 @@ def _generate(cu: CurrentUser, rule: BoxRule, pi_no: str, qty: int, site: str, f
             no,
             start,
             key,
-            cu.emp_no,
-            util.cut(cu.name or "", 64),
+            emp,
+            name,
             util.now(),
         )
         row = db.one("SELECT * FROM rpt_box_batch WHERE id = %s", new_id)
@@ -476,7 +490,7 @@ def _generate(cu: CurrentUser, rule: BoxRule, pi_no: str, qty: int, site: str, f
             .request(key)
             .info(
                 f"{pi_no} 第 {no:02d} 批 {site_name(site)} {fill.isoformat()} {qty} 箱 "
-                f"{rule.range_label(pi_no, start, end)}"
+                f"{rule.range_label(pi_no, start, end)}{note}"
             ),
         )
         p = _one_json(_pi(pi_no), rule)

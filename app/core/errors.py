@@ -363,6 +363,23 @@ class ErrorCode(Enum):
         409,
         "按客户连续编号时只能作废客户的最新一批（{pi} 第 {batch} 批），以保证号段连续",
     )
+    # 0832箱号登记导入（2026-12-24）：按行的问题，有就整个文件不导入
+    REPORT_BOX_IMPORT_HEADER = (400, "文件里没有导入模板的列名，不能导入。模板的列名：{columns}")
+    REPORT_BOX_IMPORT_MISSING = (400, "文件缺少「{missing}」列，不能导入。模板的列名：{columns}（操作人一列可以没有）")
+    REPORT_BOX_IMPORT_BLANK = (400, "第 {row} 行：{column}没有填")
+    REPORT_BOX_IMPORT_PI = (400, "第 {row} 行：订单 PI「{value}」格式不对，应为 {customer}-XXXX（4 位数字）")
+    REPORT_BOX_IMPORT_CLOSED = (400, "第 {row} 行：订单 PI {pi} 已结单，不能追加；如需追加请先在页面上恢复进行中")
+    REPORT_BOX_IMPORT_SITE = (
+        400,
+        "第 {row} 行：生产部门「{value}」系统里没有，须为「组织管理 → 生产部门」里的部门名称",
+    )
+    REPORT_BOX_IMPORT_DEPT_LONG = (
+        400,
+        "第 {row} 行：生产部门「{value}」的名称超过 {max} 个字，暂不能登记，请联系管理员",
+    )
+    REPORT_BOX_IMPORT_DATE = (400, "第 {row} 行：填写时间「{value}」认不出，须为 2000～2100 年的日期，如 2026-12-01")
+    REPORT_BOX_IMPORT_QTY = (400, "第 {row} 行：箱数「{value}」不对，须为 1～{max} 的整数")
+    REPORT_BOX_IMPORT_WHO = (400, "第 {row} 行：操作人「{value}」太长（工号最多 {emp} 个字符，姓名最多 {name} 个字）")
     # ---------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记） ----------
     # 文字都带「托号」：ErrorCode 是 Enum，与箱号的错误码文字完全相同会成为它的别名（返回 REPORT_BOX_ 的码）
     REPORT_PLT_PI_FORMAT = (400, "托号台账的订单 PI 格式应为 {customer}-XXXX（4 位数字）")

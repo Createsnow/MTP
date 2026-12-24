@@ -441,6 +441,30 @@ export interface Box0832GenResult {
   earlier_than: string | null;
 }
 
+/** 0832箱号登记导入前的检查（2026-12-24，不写库） */
+export interface Box0832ImportCheck {
+  /** 将登记的行数（每行一批） */
+  total: number;
+  /** 合计箱数 */
+  boxes: number;
+  /** 系统里还没有、导入时自动新建的订单 PI */
+  new_pis: string[];
+  /** 与模板列名不同、不导入的列名 */
+  ignored: string[];
+  /** 内容的问题（有就整个文件不导入） */
+  problems: { code: string; message: string; params: Record<string, unknown> }[];
+}
+
+export interface Box0832ImportResult {
+  /** 登记的批数、箱数 */
+  imported: number;
+  boxes: number;
+  /** 新建的订单 PI */
+  created: string[];
+  /** 重复提交：返回的是原来那次的结果，没有再登记 */
+  duplicate: boolean;
+}
+
 // ---------------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记）
 
 /** 0832托号登记的下拉项：code 为存进批次的值（部门名称），

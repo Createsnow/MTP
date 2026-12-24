@@ -2,6 +2,8 @@ import { http } from "./http";
 import type {
   Box0832Detail,
   Box0832GenResult,
+  Box0832ImportCheck,
+  Box0832ImportResult,
   Box0832Overview,
   Box0832Pi,
   PageResult,
@@ -21,6 +23,13 @@ type Q = Record<string, unknown>;
 
 const rnUpload = <T>(file: Blob, params: Q) =>
   http.post<any, T>("/report/report-name/import", file, {
+    params,
+    headers: { "Content-Type": "application/octet-stream" },
+    timeout: 0,
+  });
+
+const boxUpload = <T>(file: Blob, params: Q) =>
+  http.post<any, T>("/report/box0832/import", file, {
     params,
     headers: { "Content-Type": "application/octet-stream" },
     timeout: 0,
@@ -252,6 +261,9 @@ export const api = {
   box0832Close: (pi: string) => post<Box0832Pi>(`/report/box0832/${enc(pi)}/close`),
   box0832Reopen: (pi: string) => post<Box0832Pi>(`/report/box0832/${enc(pi)}/reopen`),
   box0832DeletePi: (pi: string) => post(`/report/box0832/${enc(pi)}/delete`),
+  /** 导入（2026-12-24）：xlsx 直接作请求体；先检查（不写库），再用同一个文件导入；idem_key 防重复提交（重复时返回原结果） */
+  box0832ImportCheck: (file: Blob) => boxUpload<Box0832ImportCheck>(file, { check: true }),
+  box0832Import: (file: Blob, params: { file_name: string; idem_key: string }) => boxUpload<Box0832ImportResult>(file, params),
 
   // ---------------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记）：每张 PI 的托号各自从 1 起；只能作废最新一批；已结单只读
   pltOverview: () => get<PltOverview>("/report/pallet"),
@@ -317,6 +329,8 @@ export const urls = {
   /** 0832箱号登记导出：pi_no 为一张 PI，不传为全部 PI（2026-12-15）；site 为一个生产部门，不传为全部生产部门（2026-12-16；2026-12-17 起厂区改为生产部门） */
   box0832Export: (piNo?: string, site?: string) =>
     withQuery(`${base}/report/box0832/export`, { pi_no: piNo, site_code: site || undefined }),
+  /** 0832箱号登记导入模板（2026-12-24） */
+  box0832ImportTemplate: () => `${base}/report/box0832/import/template`,
   /** 0832托号登记导出（2026-12-17，同 0832箱号登记）：pi_no 为一张 PI，不传为全部 PI；site 为一个生产部门，不传为全部 */
   pltExport: (piNo?: string, site?: string) =>
     withQuery(`${base}/report/pallet/export`, { pi_no: piNo, site_code: site || undefined }),

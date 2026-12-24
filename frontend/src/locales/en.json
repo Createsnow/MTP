@@ -294,6 +294,7 @@
     "REPORT_BOX_PI_REOPEN": "0832 cartons: reopen PI",
     "REPORT_BOX_GENERATE": "0832 cartons: generate",
     "REPORT_BOX_VOID": "0832 cartons: void batch",
+    "REPORT_BOX_IMPORT": "0832 cartons: import",
     "REPORT_PLT_PI_CREATE": "0832 pallets: new PI",
     "REPORT_PLT_PI_DELETE": "0832 pallets: delete PI",
     "REPORT_PLT_PI_CLOSE": "0832 pallets: close PI",
@@ -563,6 +564,21 @@
     "printOverview": "All PIs overview",
     "printLedgerSub": "Customer {customer}  PI {pi}  {batches} batches / {boxes} cartons  printed {time}",
     "printOverviewSub": "Customer {customer}  {n} PIs  printed {time}"
+  },
+  "box0832Imp": {
+    "open": "Import",
+    "title": "Import 0832 cartons",
+    "template": "Download template",
+    "drop": "Drop an xlsx file here, or click to choose",
+    "help": "Fill in the import template; the first sheet is read. 订单PI, 生产部门, 填写时间 and 箱数 are required; 操作人 is optional (empty means you; “name（employee no.）” is accepted). Columns are matched by name, in any order. If every column matches, the file is imported right away; otherwise the different columns are listed first and only the matching ones are imported after you confirm. Each row becomes one batch: carton ranges are not read from the file but generated row by row in file order, the same as “Generate”; PIs not yet in the system are created automatically, and closed PIs cannot take more batches; the production department must be a name under Organization → Production departments (full- or half-width brackets both work). If anything is wrong, the rows are listed and nothing is imported; fix the file and choose it again. Importing the same file twice registers it twice. Up to 1000 rows per import.",
+    "problems": "The file has the problems below and nothing was imported. Fix them in Excel, save, then choose the file again:",
+    "ignored": "These columns do not match the template and cannot be imported: {x}",
+    "newPis": "PIs to be created: {x}",
+    "confirm": "Import the other columns ({n} batches, {boxes} cartons)?",
+    "run": "Import",
+    "done": "{n} batches imported, {boxes} cartons in all",
+    "created": "PIs created: {x}",
+    "duplicate": "This file was already imported just now ({n} batches, {boxes} cartons); nothing was registered again"
   },
   "dashboard": {
     "title": "Hello, {name}",

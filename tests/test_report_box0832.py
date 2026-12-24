@@ -557,3 +557,305 @@ def test_box_legacy_site_batches(w, api, sql, admin):
     ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(site_code="SS"), headers=head).content)
     assert {(r[0], r[3], r[4]) for r in ss[1:]} == {("0832-2536", "SS", "深汕")} and len(ss) == 3
     assert _gen(api, op, "0832-2536", 1, site="SS").code == "REPORT_BOX_SITE"
+
+
+# ---------------------------------------------------------------------- 导入（2026-12-24）
+
+TEMPLATE = ["订单PI", "生产部门", "填写时间", "箱数", "操作人"]
+
+
+def _xlsx(*rows, head=TEMPLATE, title=None) -> bytes:
+    import io
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    for r in ([[title]] if title else []) + ([head] if head else []) + [list(r) for r in rows]:
+        wb.active.append(r)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def _import(api, tok, content, check=False, key=None, name="箱号.xlsx"):
+    """返回 Res（status、code、body）。"""
+    from conftest import Res
+
+    params = {"check": "true"} if check else {"file_name": name, "idem_key": key or uid("k")}
+    r = api.client.request(
+        "POST",
+        f"{BASE}/import" + q(**params),
+        content=content,
+        headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/octet-stream"},
+    )
+    return Res(r.status_code, r.json(), r.content)
+
+
+def _batches(sql, pi):
+    return [
+        (
+            r["batch_no"],
+            r["site_code"],
+            r["fill_date"].isoformat(),
+            r["qty"],
+            r["start_no"],
+            r["end_no"],
+            r["created_by"],
+            r["created_name"],
+        )
+        for r in sql.all("SELECT * FROM rpt_box_batch WHERE pi_no = %s AND status = 1 ORDER BY batch_no", pi)
+    ]
+
+
+def test_box_import_template_and_columns(w, api):
+    """模板只有表头；按列名认列（顺序不限、可有抬头行）；有不同的列时检查列出来（确认后才导入）；缺必填列、
+    没有模板的列、同一列两次、不是 xlsx、没有数据行都不能导入。"""
+    from datetime import datetime
+
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    head = {"Authorization": f"Bearer {op}"}
+    r = api.client.get(f"{BASE}/import/template", headers=head)
+    assert r.status_code == 200 and "filename*=UTF-8''" in r.headers["content-disposition"]
+    assert xlsx_rows(r.content) == [TEMPLATE]
+
+    # 列名都相同：没有不同的列，可以直接导入；顺序不限，列名前后空白、带 * 号也认
+    book = _xlsx(
+        [3, "0832-2600", datetime(2026, 12, 3), None, D2],
+        [12, " 0832-2601 ", "2026/12/4", "张三（Z001）", DA],
+        head=["箱数", "订单PI", "填写时间", "操作人", " 生产部门* "],
+    )
+    chk = ok(_import(api, op, book, check=True)).body
+    assert chk == {"total": 2, "boxes": 15, "new_pis": ["0832-2600", "0832-2601"], "ignored": [], "problems": []}
+    # 导出的文件：其他列列出来（不导入），操作人一列可以没有；第一行是抬头也认
+    exported = _xlsx(
+        ["0832-2600", "0832", 1, "WS02", D2, "2026-12-02", 30, 30, 1, 30, "1-30"],
+        head=[
+            "订单PI",
+            "客户",
+            "批次",
+            "生产部门编码",
+            "生产部门",
+            "填写时间",
+            "箱数",
+            "累计箱号",
+            "起始箱号",
+            "结束箱号",
+            "箱号范围",
+        ],
+        title="0832箱号登记",
+    )
+    chk = ok(_import(api, op, exported, check=True)).body
+    assert chk["ignored"] == ["客户", "批次", "生产部门编码", "累计箱号", "起始箱号", "结束箱号", "箱号范围"]
+    assert (chk["total"], chk["boxes"], chk["problems"]) == (1, 30, [])
+
+    bad = _import(api, op, _xlsx(["0832-2600", D2, 3], head=["订单PI", "生产部门", "箱数", "备注"]), check=True)
+    assert bad.status == 400 and bad.code == "REPORT_BOX_IMPORT_MISSING" and bad["params"]["missing"] == "填写时间"
+    bad = _import(api, op, _xlsx(["a", "b"], head=["名称", "备注"]), check=True)
+    assert bad.code == "REPORT_BOX_IMPORT_HEADER" and bad["params"]["columns"] == "、".join(TEMPLATE)
+    bad = _import(api, op, _xlsx(head=TEMPLATE + ["箱数"]), check=True)
+    assert bad.code == "IMPORT_HEADER_DUPLICATE" and bad["params"] == {"column": "箱数"}
+    assert _import(api, op, _xlsx([None, " ", None]), check=True).code == "IMPORT_EMPTY"
+    many = _import(api, op, _xlsx(*[["0832-2600", D2, "2026-12-01", 1]] * 1001), check=True)
+    assert many.code == "IMPORT_TOO_MANY" and many["params"] == {"max": 1000, "rows": "1000+"}
+    assert _import(api, op, b"not a workbook", check=True).code == "IMPORT_FILE_INVALID"
+    assert _import(api, op, b"", key=uid("k")).code == "IMPORT_EMPTY"
+    assert _import(api, op, book, key="bad key!").code == "VALIDATION"
+
+
+def test_box_import_numbers_new_pi_operator_and_trace(w, api, sql):
+    """起止箱号由系统按文件顺序接着排（同页面生成）；系统里没有的 PI 自动新建；操作人按文件（「姓名（工号）」拆开，
+    其他写法原样，没填为导入的账户）；填写时间认日期、Excel 日期序号与常见写法；同一幂等键重复提交不重复登记。"""
+    from datetime import datetime
+
+    emp = _emp()
+    op = w.user(emp, "operator", w.org(uid("O")[:10]))
+    ok(api.post(BASE, m(pi_no="0832-2600"), op))
+    ok(_gen(api, op, "0832-2600", 30))
+    book = _xlsx(
+        ["0832-2600", D2, "2026-12-03", 10, None],
+        ["0832-2601", DA, datetime(2026, 12, 4), "5", "张三（Z001）"],
+        [None, None, None, None, None],
+        ["0832-2600", DS, "2026年12月5日", 7.0, "李四"],
+        ["0832-2601", D3, 46361, 1, "王五 (W-02)"],
+        ["0832-2600", D2, "2026.12.7", 2, " "],
+    )
+    chk = ok(_import(api, op, book, check=True)).body
+    assert (chk["total"], chk["boxes"], chk["new_pis"], chk["problems"]) == (5, 25, ["0832-2601"], [])
+    assert sql.count("SELECT COUNT(*) FROM rpt_box_pi") == 1, "检查不写库"
+
+    key = uid("imp")
+    r = ok(_import(api, op, book, key=key, name="12月箱号.xlsx"))
+    assert r.body == {"imported": 5, "boxes": 25, "created": ["0832-2601"], "duplicate": False}
+    assert _batches(sql, "0832-2600") == [
+        (1, D2, "2026-12-02", 30, 1, 30, emp, emp),
+        (2, D2, "2026-12-03", 10, 31, 40, emp, emp),
+        (3, DS, "2026-12-05", 7, 41, 47, "李四", ""),
+        (4, D2, "2026-12-07", 2, 48, 49, emp, emp),
+    ]
+    assert _batches(sql, "0832-2601") == [
+        (1, DA, "2026-12-04", 5, 1, 5, "Z001", "张三"),
+        (2, D3, "2026-12-05", 1, 6, 6, "W-02", "王五"),
+    ]
+    p = sql.one("SELECT * FROM rpt_box_pi WHERE pi_no = '0832-2601'")
+    assert (p["status"], p["created_by"], p["max_box_no"], p["batch_count"]) == (1, emp, 6, 2)
+    # 页面接着生成；台账、导出显示文件里的操作人
+    assert ok(_gen(api, op, "0832-2600", 1))["batch"]["start_no"] == 50
+    d = ok(api.get(f"{BASE}/0832-2601", op))
+    assert [(x["created_by"], x["created_name"]) for x in d["items"]] == [("Z001", "张三"), ("W-02", "王五")]
+    head = {"Authorization": f"Bearer {op}"}
+    ex = xlsx_rows(api.client.get(f"{BASE}/export" + q(pi_no="0832-2600"), headers=head).content)
+    assert [x[12] for x in ex[1:]] == [
+        f"{emp}（{emp}）",
+        f"{emp}（{emp}）",
+        "李四",
+        f"{emp}（{emp}）",
+        f"{emp}（{emp}）",
+    ]
+
+    # 操作痕迹：导入一条（实际导入的账户），每批一条生成（说明带文件、行号、操作人），新建 PI 一条
+    s = sql.one(
+        "SELECT operator, qty, request_no, detail FROM sn_audit WHERE action = 'REPORT_BOX_IMPORT' AND result = 'OK'"
+    )
+    assert (s["operator"], s["qty"], s["request_no"]) == (emp, 25, key)
+    assert s["detail"] == "文件 12月箱号.xlsx，导入 5 批 / 25 箱；订单 PI：0832-2600、0832-2601；新建 PI：0832-2601"
+    gens = sql.all(
+        "SELECT operator, pi_no, detail FROM sn_audit WHERE action = 'REPORT_BOX_GENERATE' AND detail LIKE %s "
+        "ORDER BY id",
+        "%（导入：%",
+    )
+    assert [(g["operator"], g["pi_no"]) for g in gens] == [
+        (emp, "0832-2600"),
+        (emp, "0832-2601"),
+        (emp, "0832-2600"),
+        (emp, "0832-2601"),
+        (emp, "0832-2600"),
+    ]
+    assert gens[0]["detail"].endswith("31-40（导入：文件 12月箱号.xlsx 第 2 行）")
+    assert gens[1]["detail"].endswith("（导入：文件 12月箱号.xlsx 第 3 行，操作人 张三（Z001））")
+    assert gens[2]["detail"].endswith("（导入：文件 12月箱号.xlsx 第 5 行，操作人 李四）")
+    assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_BOX_PI_CREATE' AND pi_no = '0832-2601'") == 1
+
+    # 同一幂等键重复提交（超时重试）：返回原来的结果，不重复登记
+    again = ok(_import(api, op, book, key=key))
+    assert again.body == {"imported": 5, "boxes": 25, "created": [], "duplicate": True}
+    assert sql.count("SELECT COUNT(*) FROM rpt_box_batch") == 7
+    # 换一个幂等键就是新的一次导入：同一个文件再登记一遍（每一行都是新的一批）
+    ok(_import(api, op, book))
+    assert sql.count("SELECT COUNT(*) FROM rpt_box_batch") == 12
+
+
+def test_box_import_problems_nothing_imported(w, api, sql):
+    """内容有问题时整个文件不导入：一次列出全部问题和行号（同一种问题的行合成一条）；生产部门名称里的全角、
+    半角括号视为相同，登记为系统里的名称。"""
+    emp = _emp()
+    op = w.user(emp, "operator", w.org(uid("O")[:10]))
+    ok(api.post(BASE, m(pi_no="0832-2610"), op))
+    ok(api.post(f"{BASE}/0832-2610/close", {}, op))
+    sql.exec(
+        "INSERT INTO sn_prd_mo(bill_no, seq, org_code, org_name, dept_code, dept_name, synced_at) "
+        "VALUES ('BOX-MO-K', 1, 'BOX-O2', '组织二', 'WS05', '包装（一）', NOW())"
+    )
+    book = _xlsx(
+        ["0832-2611", "包装(一)", "2026-12-01", 1, None],
+        [None, D2, "2026-12-01", 1, None],
+        ["2611", D2, "2026-12-01", 1, None],
+        ["0832-2610", D2, "2026-12-01", 1, None],
+        ["0832-2610", D2, "2026-12-02", 2, None],
+        ["0832-2611", "不存在的部门", "2026-12-01", 1, None],
+        ["0832-2611", DLONG, "2026-12-01", 1, None],
+        ["0832-2611", D2, "2026-13-01", 1, None],
+        ["0832-2611", D2, "1999-12-01", 1, None],
+        ["0832-2611", D2, "2026-12-01", 0, None],
+        ["0832-2611", D2, "2026-12-01", "1.5", None],
+        ["0832-2611", D2, "2026-12-01", 10000, None],
+        ["0832-2611", D2, "2026-12-01", None, "x" * 33],
+    )
+    chk = ok(_import(api, op, book, check=True)).body
+    assert [(x["code"], x["params"]) for x in chk["problems"]] == [
+        ("REPORT_BOX_IMPORT_BLANK", {"row": 3, "column": "订单PI"}),
+        ("REPORT_BOX_IMPORT_PI", {"row": 4, "value": "2611", "customer": "0832"}),
+        ("REPORT_BOX_IMPORT_CLOSED", {"row": "5～6", "pi": "0832-2610"}),
+        ("REPORT_BOX_IMPORT_SITE", {"row": 7, "value": "不存在的部门"}),
+        ("REPORT_BOX_IMPORT_DEPT_LONG", {"row": 8, "value": DLONG, "max": 16}),
+        ("REPORT_BOX_IMPORT_DATE", {"row": 9, "value": "2026-13-01"}),
+        ("REPORT_BOX_IMPORT_DATE", {"row": 10, "value": "1999-12-01"}),
+        ("REPORT_BOX_IMPORT_QTY", {"row": 11, "value": "0", "max": 9999}),
+        ("REPORT_BOX_IMPORT_QTY", {"row": 12, "value": "1.5", "max": 9999}),
+        ("REPORT_BOX_IMPORT_QTY", {"row": 13, "value": "10000", "max": 9999}),
+        ("REPORT_BOX_IMPORT_BLANK", {"row": 14, "column": "箱数"}),
+        ("REPORT_BOX_IMPORT_WHO", {"row": 14, "value": "x" * 33, "emp": 32, "name": 64}),
+    ]
+    assert (
+        chk["problems"][2]["message"]
+        == "第 5～6 行：订单 PI 0832-2610 已结单，不能追加；如需追加请先在页面上恢复进行中"
+    )
+    bad = _import(api, op, book)
+    assert bad.status == 400 and bad.code == "REPORT_BOX_IMPORT_BLANK"
+    assert sql.count("SELECT COUNT(*) FROM rpt_box_batch") == 0 and sql.count("SELECT COUNT(*) FROM rpt_box_pi") == 1
+    fails = "SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_BOX_IMPORT' AND result = 'FAIL' AND operator = %s"
+    assert sql.count(fails, emp) == 1
+
+    # 改好后（只留第 2 行）可以导入：括号不分全角、半角，登记为系统里的名称
+    r = ok(_import(api, op, _xlsx(["0832-2611", "包装(一)", "2026-12-01", 1, None])))
+    assert r["created"] == ["0832-2611"] and _batches(sql, "0832-2611")[0][1] == "包装（一）"
+    # 恢复进行中以后可以追加
+    ok(api.post(f"{BASE}/0832-2610/reopen", {}, op))
+    assert ok(_import(api, op, _xlsx(["0832-2610", D2, "2026-12-01", 3, None])))["imported"] == 1
+
+
+def test_box_import_customer_scope(w, api, sql, rule_env):
+    """按客户连续编号时：按文件顺序跨 PI 接着客户的最大箱号排，新建的 PI 也一样。"""
+    rule_env(scope="customer")
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    ok(api.post(BASE, m(pi_no="0832-2620"), op))
+    ok(_gen(api, op, "0832-2620", 10))
+    ok(_import(api, op, _xlsx(["0832-2621", D2, "2026-12-01", 5, None], ["0832-2620", D2, "2026-12-01", 3, None])))
+    assert [(b[4], b[5]) for b in _batches(sql, "0832-2621")] == [(11, 15)]
+    assert [(b[4], b[5]) for b in _batches(sql, "0832-2620")] == [(1, 10), (16, 18)]
+
+
+def test_box_import_concurrent_with_page_and_resubmit(app_client, w, api, sql):
+    """同一个文件同时提交两次（同一幂等键）只登记一次；导入与页面同时登记同一 PI 不撞号、不跳号。"""
+    from app.modules.report.services import box0832, box0832_import
+
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    ok(api.post(BASE, m(pi_no="0832-2630"), op))
+    cu = CurrentUser(None, "box-test", "并发", "operator", None, "PAGE", None)
+    book = _xlsx(*[[("0832-2630", "0832-2631")[i % 2], D2, "2026-12-05", i % 5 + 1, None] for i in range(20)])
+    key = uid("imp")
+    errors: list[BaseException] = []
+    results: list[dict] = []
+
+    def imp() -> None:
+        try:
+            results.append(box0832_import.import_rows(cu, book, "并发.xlsx", key))
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    def page(i: int) -> None:
+        try:
+            box0832.generate(cu, "0832-2630", m(site_code=D3, fill_date="2026-12-06", qty="2", idem_key=f"p-{i}"))
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=imp) for _ in range(3)] + [
+        threading.Thread(target=page, args=(i,)) for i in range(6)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert sorted(r["duplicate"] for r in results) == [False, True, True]
+    assert {(r["imported"], r["boxes"]) for r in results} == {(20, sum(i % 5 + 1 for i in range(20)))}
+    assert sql.count("SELECT COUNT(*) FROM rpt_box_batch WHERE idem_key LIKE %s", key + "-%") == 20
+    for pi in ("0832-2630", "0832-2631"):
+        rows = sql.all(
+            "SELECT batch_no, qty, start_no, end_no FROM rpt_box_batch WHERE pi_no = %s ORDER BY batch_no", pi
+        )
+        assert [r["batch_no"] for r in rows] == list(range(1, len(rows) + 1))
+        nxt = 1
+        for r in rows:
+            assert r["start_no"] == nxt and r["end_no"] == nxt + r["qty"] - 1
+            nxt = r["end_no"] + 1
+    assert sql.count("SELECT COUNT(*) FROM rpt_box_batch WHERE pi_no = '0832-2630'") == 16

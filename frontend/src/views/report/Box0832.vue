@@ -1,6 +1,7 @@
 <template>
   <div class="page page--fill box-page box-print-area">
     <PageHead :title="t('box0832.title')" :desc="t('box0832.desc')">
+      <el-button class="no-print" @click="importDlg?.open()"><el-icon><Upload /></el-icon><span>{{ t("box0832Imp.open") }}</span></el-button>
       <el-button class="no-print" @click="openCreate"><el-icon><Plus /></el-icon><span>{{ t("box0832.newPi") }}</span></el-button>
     </PageHead>
 
@@ -255,6 +256,9 @@
         <el-button type="primary" :loading="busy === 'create'" @click="createPi">{{ t("box0832.createPi") }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 导入（2026-12-24） -->
+    <Box0832ImportDialog ref="importDlg" :new-key="newKey" @done="reload" />
   </div>
 </template>
 
@@ -268,6 +272,7 @@
  * - 每次「生成箱号」带幂等键：网络重试、连点不会多生成一段号（成功后才换新键）；
  * - 只能作废最新一批（号段回收）；已结单的 PI 只读；有有效批次的 PI 不能删；
  * - 导出 xlsx（一张 / 全部 PI）、打印（只打印本页的台账）、复制号段。
+ * - 2026-12-24：导入（Box0832ImportDialog）：按导入模板一次登记多批，起止箱号由后端逐行生成，系统里没有的 PI 自动新建。
  * - 2026-12-17：厂区改为生产部门：录入行、筛选的下拉取「组织管理 → 生产部门」的部门名称（按生产组织分组），
  *   批次记部门名称（接口字段 site_code 不变）；旧批次的原厂区等不在部门里的值列在「历史」分组，只供筛选、不能登记；
  * - 2026-12-16：厂区筛选（台账、PI 清单共用，默认全部厂区）：只筛显示、导出、打印、复制，号段仍按 PI 计算；
@@ -286,6 +291,7 @@ import { usePageRefresh } from "@/composables/usePageRefresh";
 import { copyText } from "@/utils/clipboard";
 import { downloadWithToken } from "@/utils/download";
 import PageHead from "@/components/PageHead.vue";
+import Box0832ImportDialog from "./Box0832ImportDialog.vue";
 
 const { t } = useI18n();
 const { fmt } = useTime();
@@ -308,6 +314,7 @@ const customer = computed(() => ov.value.customer_code);
 const loading = ref(false);
 const busy = ref<"" | "gen" | "status" | "delete" | "create" | "void">("");
 const exporting = ref(false);
+const importDlg = ref<InstanceType<typeof Box0832ImportDialog>>();
 const kw = ref("");
 /** 当前打开的 PI（空 = 全部订单）；放在地址栏 ?pi= 里，刷新、收藏后还在同一张 PI */
 const active = ref(typeof route.query.pi === "string" ? route.query.pi : "");

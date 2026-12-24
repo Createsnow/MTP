@@ -757,6 +757,8 @@ def test_db_target_env_overrides_dotenv(monkeypatch):
         ("POST", "/api/generate/revoke-config", "LINE_CONFIG_REVOKE"),
         ("POST", "/api/generate/delete/preview", "SN_GENERATE"),
         ("POST", "/api/orders/alerts/3/handle", "ORDER_ALERT_HANDLE"),
+        ("POST", "/api/report/box0832/import", "REPORT_BOX_IMPORT"),
+        ("POST", "/api/report/box0832", "REPORT_BOX_PI_CREATE"),
         ("POST", "/api/mes/v1/batches/next", "SN_PULL"),
         ("POST", "/api/mes/v1/receipts", "SN_RECEIPT"),
         ("PUT", "/api/auth/lang", "OTHER"),
