@@ -28,15 +28,6 @@ def box_pi_create(body: BoxPiIn, cu: UserDep) -> dict:
     return box0832.create_pi(cu, body.pi_no)
 
 
-@router.post(
-    "/demo",
-    summary="载入示例数据（需求 demo 的 3 张 PI / 19 批 / 774 箱）：逐批走正常生成逻辑；已存在的 PI 跳过不覆盖；"
-    "仅系统管理员、管理员",
-)
-def box_load_demo(cu: UserDep) -> dict:
-    return box0832.load_demo(cu)
-
-
 @router.get(
     "/export",
     summary="导出 xlsx：pi_no 为一张 PI，不传为全部 PI；site_code 为一个生产部门，不传为全部生产部门；"

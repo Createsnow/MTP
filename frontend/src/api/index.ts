@@ -1,6 +1,5 @@
 import { http } from "./http";
 import type {
-  Box0832DemoResult,
   Box0832Detail,
   Box0832GenResult,
   Box0832Overview,
@@ -253,8 +252,6 @@ export const api = {
   box0832Close: (pi: string) => post<Box0832Pi>(`/report/box0832/${enc(pi)}/close`),
   box0832Reopen: (pi: string) => post<Box0832Pi>(`/report/box0832/${enc(pi)}/reopen`),
   box0832DeletePi: (pi: string) => post(`/report/box0832/${enc(pi)}/delete`),
-  /** 载入示例数据（需求 demo 的 3 张 PI，已存在的跳过；仅系统管理员、管理员，2026-12-16） */
-  box0832LoadDemo: () => post<Box0832DemoResult>("/report/box0832/demo"),
 
   // ---------------- 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记）：每张 PI 的托号各自从 1 起；只能作废最新一批；已结单只读
   pltOverview: () => get<PltOverview>("/report/pallet"),

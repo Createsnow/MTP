@@ -492,58 +492,58 @@ def test_box_customer_scope_concurrent_no_overlap(app_client, w, api, sql, rule_
     assert len(rows) == 24
 
 
-def _demo_calc(batches: list[tuple[str, str, int]]) -> list[tuple[int, int, int, int]]:
-    """需求 demo（box-ledger-0832.html）的 calc()：start = 上一批累计 + 1，cum += qty，end = cum。
-    返回 (批次, 起, 止, 累计)。"""
-    out, cum = [], 0
-    for i, (_, _, qty) in enumerate(batches, 1):
-        start = cum + 1
-        cum += qty
-        out.append((i, start, cum, cum))
-    return out
+#: 2026-12-17 前按原厂区登记的旧批次：PI → [(原厂区编码, 填写时间, 箱数)]，按批次顺序
+LEGACY = {
+    "0832-2534": (("X3-VN", "2026-12-04", 65), ("X2-VN", "2026-12-06", 30), ("X3-VN", "2026-12-07", 35)),
+    "0832-2536": (
+        ("SS", "2026-12-06", 10),
+        ("SZ-A5", "2026-12-01", 177),
+        ("SZ-B5", "2026-12-03", 60),
+        ("SS", "2026-12-08", 20),
+    ),
+}
 
 
-def test_box_demo_data_same_as_demo(w, api, sql, admin):
-    """载入示例数据：与需求 demo 的 SEED 原样一致，号段、累计、合计与 demo 的 calc() 逐项相同；再载入不覆盖。"""
-    from app.modules.report.services import box0832
+def test_box_legacy_site_batches(w, api, sql, admin):
+    """原厂区的旧批次：照常显示原厂区名称，分布按下拉的顺序（生产部门在前），列在下拉的历史分组（只供筛选），
+    可筛选导出，不能再登记。「载入示例数据」已移除（2026-12-24），接口不在了。"""
+    from datetime import date
 
-    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
-    assert api.post(f"{BASE}/demo", {}, op).code == "FORBIDDEN"
+    from app.modules.report.services import box0832, box_rule
+
+    assert api.post(f"{BASE}/demo", {}, admin).status in (404, 405)
     assert sql.count("SELECT COUNT(*) FROM rpt_box_pi") == 0
 
-    since = sql.one("SELECT COALESCE(MAX(id), 0) AS n FROM sn_audit")["n"]
-    got = ok(api.post(f"{BASE}/demo", {}, admin)).body
-    assert got == {"created": ["0832-2534", "0832-2535", "0832-2536"], "skipped": [], "batches": 19, "boxes": 774}
-    for pi, batches in box0832.DEMO:
-        d = ok(api.get(f"{BASE}/{pi}", op))
-        assert [(x["batch_no"], x["start_no"], x["end_no"], x["cum"]) for x in d["items"]] == _demo_calc(list(batches))
-        assert [(x["site_code"], x["fill_date"], x["qty"]) for x in d["items"]] == list(batches)
-        total = sum(q for _, _, q in batches)
-        assert (d["pi"]["total"], d["pi"]["max_box_no"], d["pi"]["next_box_no"]) == (total, total, total + 1)
-        assert d["pi"]["last_fill_date"] == max(f for _, f, _ in batches)
-    # demo 方案说明里的号段：2534 到 357、最后一批 321-357；2535 重新从 1 开始到 120；2536 共 297
-    d = ok(api.get(f"{BASE}/0832-2534", op))
-    assert (d["items"][1]["range_label"], d["items"][-1]["range_label"], d["pi"]["total"]) == ("31-95", "321-357", 357)
-    assert [x["range_label"] for x in ok(api.get(f"{BASE}/0832-2535", op))["items"]] == ["1-40", "41-75", "76-120"]
+    # 旧批次：现在的页面只能选生产部门，这里绕过页面的校验，按正常的生成逻辑写入
+    cu = CurrentUser(None, "box-test", "旧批次", "operator", None, "PAGE", None)
+    rule = box_rule.rule()
+    for pi, rows in LEGACY.items():
+        box0832.create_pi(cu, pi)
+        for i, (site, fill, qty) in enumerate(rows, 1):
+            box0832._generate(cu, rule, pi, qty, site, date.fromisoformat(fill), f"legacy-{pi}-{i}")
+    op = w.user(_emp(), "operator", w.org(uid("O")[:10]))
+    # 有旧批次的 PI 照常接着登记生产部门（旧批次共 267 箱）
+    r = ok(_gen(api, op, "0832-2536", 5))
+    assert (r["batch"]["start_no"], r["batch"]["end_no"], r["batch"]["site_name"]) == (268, 272, D2)
 
+    d = ok(api.get(f"{BASE}/0832-2534", op))
+    assert [(x["site_code"], x["site_name"], x["range_label"]) for x in d["items"]] == [
+        ("X3-VN", "三厂-越南", "1-65"),
+        ("X2-VN", "二厂-越南", "66-95"),
+        ("X3-VN", "三厂-越南", "96-130"),
+    ]
     ov = ok(api.get(BASE, op))
-    assert ov["stats"] == {"orders": 3, "open": 3, "batches": 19, "boxes": 774}
-    assert [(x["pi_no"], x["batch_count"], x["total"], x["max_box_no"]) for x in ov["items"]] == [
-        ("0832-2534", 9, 357, 357),
-        ("0832-2535", 3, 120, 120),
-        ("0832-2536", 7, 297, 297),
+    assert [(x["site_code"], x["site_name"], x["qty"], x["batches"]) for x in ov["items"][0]["by_site"]] == [
+        ("X2-VN", "二厂-越南", 30, 1),
+        ("X3-VN", "三厂-越南", 100, 2),
     ]
-    # 总览带各 PI 的厂区分布（示例数据是原厂区编码：不在生产部门里，列在历史分组，按原厂区的顺序）
-    assert [(x["site_code"], x["qty"], x["batches"]) for x in ov["items"][0]["by_site"]] == [
-        ("X2-VN", 90, 3),
-        ("X3-VN", 267, 6),
-    ]
-    assert [(x["site_code"], x["qty"], x["batches"]) for x in ov["items"][2]["by_site"]] == [
+    assert [(x["site_code"], x["qty"], x["batches"]) for x in ov["items"][1]["by_site"]] == [
+        (D2, 5, 1),
         ("SZ-A5", 177, 1),
         ("SZ-B5", 60, 1),
-        ("SS", 60, 5),
+        ("SS", 30, 2),
     ]
-    # 下拉：生产部门在前；批次里的原厂区编码不在生产部门里，列在历史分组（legacy，只供筛选），显示原厂区名称
+    # 下拉：生产部门在前；批次里的原厂区编码不在生产部门里，列在历史分组（legacy，只供筛选），按原厂区的顺序
     assert [(x["code"], x["name"], x["legacy"]) for x in ov["sites"] if x["legacy"]] == [
         ("SZ-A5", "A栋5楼-深圳", True),
         ("SZ-B5", "B栋5楼-深圳", True),
@@ -555,20 +555,5 @@ def test_box_demo_data_same_as_demo(w, api, sql, admin):
     # 历史分组里的值可以筛选导出（导出的生产部门编码列为原厂区编码），但不能再登记
     head = {"Authorization": f"Bearer {op}"}
     ss = xlsx_rows(api.client.get(f"{BASE}/export" + q(site_code="SS"), headers=head).content)
-    assert {(r[0], r[3], r[4]) for r in ss[1:]} == {("0832-2536", "SS", "深汕")} and len(ss) == 6
+    assert {(r[0], r[3], r[4]) for r in ss[1:]} == {("0832-2536", "SS", "深汕")} and len(ss) == 3
     assert _gen(api, op, "0832-2536", 1, site="SS").code == "REPORT_BOX_SITE"
-    # 走正常生成：每批都留痕
-    trace = "SELECT COUNT(*) FROM sn_audit WHERE id > %s AND action = %s AND result = 'OK'"
-    assert sql.count(trace, since, "REPORT_BOX_GENERATE") == 19 and sql.count(trace, since, "REPORT_BOX_PI_CREATE") == 3
-
-    # 再载入：已存在的 PI 整张跳过，不覆盖、不追加；只缺的那张补上
-    ok(_gen(api, op, "0832-2535", 5))
-    ok(api.post(f"{BASE}/0832-2536/close", {}, op))
-    for b in reversed(ok(api.get(f"{BASE}/0832-2534", op))["items"]):
-        ok(api.post(f"{BASE}/0832-2534/batches/{b['id']}/void", {}, op))
-    ok(api.post(f"{BASE}/0832-2534/delete", {}, op))
-    again = ok(api.post(f"{BASE}/demo", {}, admin)).body
-    assert again == {"created": ["0832-2534"], "skipped": ["0832-2535", "0832-2536"], "batches": 9, "boxes": 357}
-    assert ok(api.get(f"{BASE}/0832-2535", op))["pi"]["total"] == 125
-    assert ok(api.get(f"{BASE}/0832-2536", op))["pi"]["status"] == "closed"
-    assert ok(api.get(f"{BASE}/0832-2534", op))["items"][-1]["range_label"] == "321-357"

@@ -391,14 +391,6 @@ export interface Box0832SiteSum {
   batches: number;
 }
 
-/** 载入示例数据（需求 demo 的 3 张 PI）的结果：created 新建的 PI，skipped 已存在而跳过的 PI */
-export interface Box0832DemoResult {
-  created: string[];
-  skipped: string[];
-  batches: number;
-  boxes: number;
-}
-
 export interface Box0832Batch {
   id: number;
   pi_no: string;

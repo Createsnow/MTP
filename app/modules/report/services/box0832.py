@@ -20,8 +20,6 @@
   （仍写在 site_code 列，接口字段名不变）。批次里已有、但现在不在部门名称里的值（原厂区编码 SZ-A5 等、
   金蝶已改名的部门）列在「历史」分组，只供筛选，不能再登记。site_code 列为 VARCHAR(16)、不改表：
   名称超过 16 个字的部门不能登记（REPORT_BOX_DEPT_LONG）。
-- 示例数据（2026-12-16）：load_demo 把需求 demo 的 3 张 PI（19 批 / 774 箱）按 demo 原样写入：逐批走正常的生成逻辑
-  （同一套编号规则、行锁、操作痕迹），操作人为点按钮的账户；某张 PI 已存在就整张跳过、不覆盖。
 """
 
 from __future__ import annotations
@@ -48,7 +46,7 @@ OPEN, CLOSED = 1, 0
 VALID, VOIDED = 1, 0
 
 #: 原厂区（需求 demo，2026-12-17 起下拉改为生产部门）：编码 → (名称, 简称, 地区)。
-#: 只用于显示已登记的旧批次（与示例数据）的名称；新批次只能选生产部门
+#: 只用于显示已登记的旧批次的名称；新批次只能选生产部门
 SITES: dict[str, tuple[str, str, str]] = {
     "SZ-A5": ("A栋5楼-深圳", "A栋5楼", "深圳"),
     "SZ-B5": ("B栋5楼-深圳", "B栋5楼", "深圳"),
@@ -75,48 +73,6 @@ EXPORT_HEADERS = [
     "操作人",
     "登记时间",
 ]
-
-
-#: 需求 demo 的示例数据（box-ledger-0832.html 的 SEED，原样）：PI → [(厂区, 填写时间, 箱数)]，按批次顺序。
-#: 按 PI 独立编号时号段与 demo 相同：2534 为 1-30 … 321-357（357 箱）、2535 为 1-40 … 76-120、2536 为 1-177 … 288-297
-DEMO: tuple[tuple[str, tuple[tuple[str, str, int], ...]], ...] = (
-    (
-        "0832-2534",
-        (
-            ("X2-VN", "2026-12-02", 30),
-            ("X3-VN", "2026-12-04", 65),
-            ("X3-VN", "2026-12-05", 35),
-            ("X3-VN", "2026-12-06", 50),
-            ("X2-VN", "2026-12-06", 30),
-            ("X2-VN", "2026-12-07", 30),
-            ("X3-VN", "2026-12-07", 40),
-            ("X3-VN", "2026-12-08", 40),
-            ("X3-VN", "2026-12-08", 37),
-        ),
-    ),
-    (
-        "0832-2535",
-        (
-            ("X2-VN", "2026-12-04", 40),
-            ("X3-VN", "2026-12-06", 35),
-            ("X2-VN", "2026-12-08", 45),
-        ),
-    ),
-    (
-        "0832-2536",
-        (
-            ("SZ-A5", "2026-12-01", 177),
-            ("SZ-B5", "2026-12-03", 60),
-            ("SS", "2026-12-06", 10),
-            ("SS", "2026-12-06", 10),
-            ("SS", "2026-12-07", 10),
-            ("SS", "2026-12-08", 20),
-            ("SS", "2026-12-09", 10),
-        ),
-    ),
-)
-#: 示例数据批次的幂等键前缀（demo-0832-2534-01 …）
-DEMO_KEY = "demo"
 
 
 # ================================================================== 读
@@ -625,31 +581,6 @@ def delete_pi(cu: CurrentUser, pi_no: str) -> dict:
             ),
         )
     return {"pi_no": pi_no, "voided_removed": voided}
-
-
-def load_demo(cu: CurrentUser) -> dict:
-    """载入需求 demo 的示例数据（DEMO）：每张 PI 一个事务——新建 PI，再按 demo 的顺序逐批生成（同一套编号规则、
-    行锁、操作痕迹，操作人为当前账户，幂等键 demo-<PI>-<批次>）。已存在的 PI 整张跳过，不覆盖、不追加。
-    返回 {created: [PI…], skipped: [PI…], batches, boxes}（batches / boxes 为本次写入的批次数、箱数）。
-    只有系统管理员、管理员可以载入（其他账户照常登记，但不能一键灌示例 PI）。"""
-    if not (cu.is_admin or cu.is_manager):
-        raise biz(ErrorCode.FORBIDDEN)
-    rule = box_rule.rule()
-    created: list[str] = []
-    skipped: list[str] = []
-    batches = boxes = 0
-    for pi_no, rows in DEMO:
-        with db.tx():
-            if db.exists("SELECT 1 FROM rpt_box_pi WHERE pi_no = %s FOR UPDATE", pi_no):
-                skipped.append(pi_no)
-                continue
-            create_pi(cu, pi_no)
-            for i, (site, fill, qty) in enumerate(rows, 1):
-                _generate(cu, rule, pi_no, qty, site, date.fromisoformat(fill), f"{DEMO_KEY}-{pi_no}-{i:02d}")
-            created.append(pi_no)
-            batches += len(rows)
-            boxes += sum(q for _, _, q in rows)
-    return {"created": created, "skipped": skipped, "batches": batches, "boxes": boxes}
 
 
 # ================================================================== 导出

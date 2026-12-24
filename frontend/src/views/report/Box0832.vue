@@ -57,7 +57,6 @@
           <span><b class="num">{{ ov.stats.boxes }}</b> {{ t("box0832.unitBox") }}</span>
         </div>
         <span class="grow" />
-        <el-button v-if="canLoadDemo" :loading="busy === 'demo'" @click="loadDemo"><el-icon><DataAnalysis /></el-icon><span>{{ t("box0832.loadDemo") }}</span></el-button>
         <el-button :loading="exporting" :disabled="!shownPis.length" @click="exportXlsx()"><el-icon><Download /></el-icon><span>{{ t("box0832.exportAll") }}</span></el-button>
         <el-button @click="doPrint"><el-icon><Printer /></el-icon><span>{{ t("box0832.print") }}</span></el-button>
       </template>
@@ -272,8 +271,7 @@
  * - 2026-12-17：厂区改为生产部门：录入行、筛选的下拉取「组织管理 → 生产部门」的部门名称（按生产组织分组），
  *   批次记部门名称（接口字段 site_code 不变）；旧批次的原厂区等不在部门里的值列在「历史」分组，只供筛选、不能登记；
  * - 2026-12-16：厂区筛选（台账、PI 清单共用，默认全部厂区）：只筛显示、导出、打印、复制，号段仍按 PI 计算；
- *   显示口径与 demo 一致：当前最大箱号、累计箱号、预览「生成后最大箱号 · PI 总箱数」、厂区分布「N 箱 / N 批」；
- *   系统管理员、管理员可「载入示例数据」（demo 的 3 张 PI，已存在的跳过）。
+ *   显示口径与 demo 一致：当前最大箱号、累计箱号、预览「生成后最大箱号 · PI 总箱数」、厂区分布「N 箱 / N 批」。
  * 所有页面账户都可用（不按授权组织过滤），与号池、MES 接口无关。
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
@@ -288,10 +286,8 @@ import { usePageRefresh } from "@/composables/usePageRefresh";
 import { copyText } from "@/utils/clipboard";
 import { downloadWithToken } from "@/utils/download";
 import PageHead from "@/components/PageHead.vue";
-import { useAuthStore } from "@/stores/auth";
 
 const { t } = useI18n();
-const auth = useAuthStore();
 const { fmt } = useTime();
 const route = useRoute();
 const router = useRouter();
@@ -310,7 +306,7 @@ const ov = ref<Box0832Overview>({
 });
 const customer = computed(() => ov.value.customer_code);
 const loading = ref(false);
-const busy = ref<"" | "gen" | "status" | "delete" | "create" | "void" | "demo">("");
+const busy = ref<"" | "gen" | "status" | "delete" | "create" | "void">("");
 const exporting = ref(false);
 const kw = ref("");
 /** 当前打开的 PI（空 = 全部订单）；放在地址栏 ?pi= 里，刷新、收藏后还在同一张 PI */
@@ -325,8 +321,6 @@ const siteSel = computed({
   get: () => siteFilter.value || ALL,
   set: (v: string) => (siteFilter.value = v === ALL ? "" : v),
 });
-/** 载入示例数据：系统管理员、管理员（后端同样只放这两个角色） */
-const canLoadDemo = computed(() => auth.isAdmin || auth.isManager);
 
 /** PI 清单：按 PI 搜索；筛了厂区时只列在这个厂区有有效批次的 PI */
 const shownPis = computed(() => {
@@ -683,26 +677,6 @@ async function exportXlsx(pi?: string) {
     ElMessage.error((e as Error).message);
   } finally {
     exporting.value = false;
-  }
-}
-
-// ---------------------------------------------------------------- 载入示例数据（需求 demo 的 3 张 PI）
-
-async function loadDemo() {
-  try {
-    await ElMessageBox.confirm(t("box0832.loadDemoConfirm"), t("box0832.loadDemo"), { type: "info" });
-  } catch {
-    return;
-  }
-  busy.value = "demo";
-  try {
-    const r = await api.box0832LoadDemo();
-    if (r.created.length)
-      ElMessage.success(t("box0832.loadDemoDone", { pis: r.created.join("、"), batches: r.batches, boxes: r.boxes }));
-    if (r.skipped.length) ElMessage.warning(t("box0832.loadDemoSkipped", { pis: r.skipped.join("、") }));
-    await reload();
-  } finally {
-    busy.value = "";
   }
 }
 

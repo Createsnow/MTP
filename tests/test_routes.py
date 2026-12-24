@@ -108,8 +108,6 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/box0832/{pi_no}/close", "box_close"),
             ("/api/report/box0832/{pi_no}/reopen", "box_reopen"),
             ("/api/report/box0832/{pi_no}/delete", "box_pi_delete"),
-            # 载入示例数据（2026-12-16，需求 demo 的 3 张 PI；仅系统管理员、管理员）
-            ("/api/report/box0832/demo", "box_load_demo"),
         )
     ),
     # 登记管理 · 0832托号登记（2026-12-17，复制 0832箱号登记，不带示例数据）：只在 /api/report/pallet 下，
