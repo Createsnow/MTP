@@ -341,13 +341,13 @@
       "PROCESSING": "To handle",
       "ALLOCATED": "Allocated"
     },
-    "pickBill": "Pick a bill on the left",
     "piOrBill": "PI / bill No.",
     "pickPi": "Pick a PI or a bill on the left",
     "scopePi": "Whole PI ({n} bills)",
     "scopeBill": "Bill {bill}",
     "pushing": "Pushing",
     "failedQty": "Push failed",
+    "billN": "{n} bills",
     "unbatched": "To push",
     "resumeBtn": "Resume push ({n} left)",
     "resumed": "Push resumed, {n} left",
@@ -735,6 +735,9 @@
     "snFrom": "From SN",
     "snTo": "To SN",
     "seqOf": "serial of {pi}",
+    "piHint": "Downloads all fully allocated bills of this PI (within the current material and SN range filter); bills not yet fully allocated or pushed are not included",
+    "dlBill": "Download bill xlsx",
+    "dlPi": "Download PI xlsx",
     "rangeHint": "Exports the SNs within the current material and SN range filter"
   },
   "factories": {

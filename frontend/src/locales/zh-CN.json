@@ -341,13 +341,13 @@
       "PROCESSING": "待处理",
       "ALLOCATED": "已分配"
     },
-    "pickBill": "从左侧选择一张单据",
     "piOrBill": "PI / 单据编号",
     "pickPi": "从左侧选择 PI 或单据",
     "scopePi": "整张 PI（{n} 张单据）",
     "scopeBill": "单据 {bill}",
     "pushing": "推送中",
     "failedQty": "推送失败",
+    "billN": "{n} 张单据",
     "unbatched": "待推送",
     "resumeBtn": "继续推送（剩余 {n} 次）",
     "resumed": "已继续推送，剩余 {n} 次",
@@ -735,6 +735,9 @@
     "snFrom": "SN 起始号",
     "snTo": "SN 截止号",
     "seqOf": "流水归属 {pi}",
+    "piHint": "下载本 PI 已分配完的全部单据（按当前物料编码、SN 起止号筛选），不含还没分配完或没推送完的单据",
+    "dlBill": "下载单据 xlsx",
+    "dlPi": "下载 PI xlsx",
     "rangeHint": "按当前物料编码、SN 起止号筛选导出范围内的 SN"
   },
   "factories": {

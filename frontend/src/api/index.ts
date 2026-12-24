@@ -134,7 +134,6 @@ export const api = {
   saveVoidRule: (data: { enabled: boolean; biz_status: string[]; pick_status: string[] }) => put("/generate/void-rule", data),
 
   // ---------------- SN 分配
-  allocBills: (params?: Q) => get("/allocation/bills", params),
   allocPis: (params?: Q) => get("/allocation/pis", params),
   allocContext: (pi: string) => get("/allocation/context", { pi }),
   allocPreview: (data: Q) => post("/allocation/preview", data),

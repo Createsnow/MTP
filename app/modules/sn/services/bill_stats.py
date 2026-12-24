@@ -352,3 +352,15 @@ class _Loop:
 
 def start_scheduler() -> _Loop:
     return _Loop().start()
+
+
+def done_bills(pi: str, isql: str, iargs: list) -> list[str]:
+    """PI 下已分配完的单据（没有待分配、待推送的号），按单据编号；isql 为授权范围条件（factories.item_scope_sql）。"""
+    refresh()
+    return db.column(
+        "SELECT bill_no FROM sn_bill_stat WHERE pi_no = %s"
+        + isql
+        + " GROUP BY bill_no HAVING SUM(pending) = 0 AND SUM(to_push) = 0 ORDER BY bill_no",
+        pi,
+        *iargs,
+    )

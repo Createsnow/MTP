@@ -5,7 +5,7 @@
     </PageHead>
 
     <div class="split fill">
-      <!-- 左：待分配按 PI 列出、可展开单据；已分配按单据列出（按 PI / 单据编号筛选） -->
+      <!-- 左：两个页签都按 PI 列出、可展开该页签的单据（按 PI / 单据编号筛选） -->
       <div class="surface pane list-pane">
         <div class="toolbar">
           <el-radio-group v-model="tab" size="small" @change="loadList()">
@@ -18,11 +18,10 @@
           <el-table v-loading="listLoading" :data="list.items" size="small" height="100%" class="fit-table" :row-key="rowKey" highlight-current-row
             :expand-row-keys="openPis" :tree-props="{ children: 'children' }" @expand-change="(row: any, on: any) => toggleOpen(row.pi_no, !!on)"
             :row-class-name="({ row }: any) => (isCurrent(row) ? 'current-row' : '')" :empty-text="t('common.empty')" @row-click="pick">
-            <el-table-column :label="tab === 'TO_ALLOCATE' ? t('allocate.piOrBill') : t('common.billNo')" :min-width="150 - (listQtyW - 86)" show-overflow-tooltip>
+            <el-table-column :label="t('allocate.piOrBill')" :min-width="150 - (listQtyW - 86)" show-overflow-tooltip>
               <template #default="{ row }">
                 <template v-if="row.children"><b>{{ row.pi_no }}</b><span class="muted bill-n">{{ row.children.length }}</span></template>
-                <span v-else-if="tab === 'TO_ALLOCATE'">{{ row.bill_no }}</span>
-                <b v-else>{{ row.bill_no }}</b>
+                <span v-else>{{ row.bill_no }}</span>
               </template>
             </el-table-column>
             <!-- SN 数量：表头与右侧单据物料行统一（allocate.snQty）；列宽至少放下表头，不截断 -->
@@ -42,17 +41,17 @@
 
       <!-- 右：所选 PI（全部单据）或单据的分配与推送（待分配页签）/ 已分配的号（已分配页签） -->
       <div v-loading="ctxLoading" class="surface pane detail-pane">
-        <!-- 已分配页签：左侧点了单据才显示，只有一个页签，头部为筛选框，下面逐枚列出 SN -->
+        <!-- 已分配页签：左侧点了 PI 或单据才显示，只有一个页签，头部为筛选框，下面逐枚列出 SN -->
         <template v-if="tab === 'ALLOCATED'">
-          <div v-if="pi && bill" class="tabs-wrap">
+          <div v-if="pi" class="tabs-wrap">
             <AllocatedPane ref="allocated" :pi="pi" :bill="bill" />
-            <!-- 页签右上角：所选单据的分配时间、去生成（带所选单据的 PI 到 SN 生成页） -->
+            <!-- 页签右上角：所选单据（或 PI）最近的分配时间、去生成（带 PI 到 SN 生成页） -->
             <div class="tabs-extra">
               <span v-if="allocated?.allocatedAt" class="muted num alloc-at">{{ t("allocate.allocatedAt") }} {{ fmtTime(allocated.allocatedAt) }}</span>
               <el-button type="primary" plain size="small" @click="goGenerate(pi)">{{ t("allocate.goGenerate") }}<el-icon class="el-icon--right"><Right /></el-icon></el-button>
             </div>
           </div>
-          <p v-else class="muted empty">{{ list.items.length ? t("allocate.pickBill") : t("common.empty") }}</p>
+          <p v-else class="muted empty">{{ list.items.length ? t("allocate.pickPi") : t("common.empty") }}</p>
         </template>
         <p v-else-if="!ctx" class="muted empty">{{ list.items.length ? t("allocate.pickPi") : t("common.empty") }}</p>
         <template v-else>
@@ -280,7 +279,7 @@ type ProgState = "PENDING" | "TO_PUSH" | "FAILED" | "DONE";
 type TagType = "" | "info" | "primary" | "success" | "warning" | "danger";
 type LineRef = { bill_no: string; seq: number };
 type Counts = { qty: number; pending_alloc: number; to_push: number; failed: number };
-/** 左侧列表的行：待分配页签为 PI（bill_no 为空，children 为其单据）或其下的单据，已分配页签为单据。 */
+/** 左侧列表的行：PI（bill_no 为空，children 为其属于本页签的单据）或其下的单据。 */
 type BillRow = { pi_no: string; bill_no: string; children?: BillRow[] };
 /** 单据没推完的号，按组织（后台 push_scopes）：未入批枚数、停下的批次、在途的批次、停下的原因。 */
 type Scope = { org: string; unbatched: number; broken: string[]; inflight: string[]; problem: { batch_no: string; fail_reason: string } | null };
@@ -320,35 +319,32 @@ function toggleOpen(no: string, on: boolean) {
 }
 const isCurrent = (row: BillRow) => row.pi_no === pi.value && row.bill_no === bill.value;
 
-/** 分页取 PI（待分配页签）或单据（已分配页签），处理时间近的在前；silent = 刷新当前页，不改右侧所选；
+/** 分页取 PI 及其单据，处理时间近的在前；silent = 刷新当前页，不改右侧所选；
  *  keep = 所选单据不在本页时也保持（分配完成自动切到已分配页签时，右侧仍看这张单据）。 */
 async function loadList(silent = false, p = 1, keep = false) {
   if (!listRows.value) return;
   if (!silent) listLoading.value = true;
   try {
-    const toAllocate = tab.value === "TO_ALLOCATE";
-    const params = { q: q.value.trim(), page: silent ? page.value : p, page_size: listRows.value };
-    const r = toAllocate ? await api.allocPis(params) : await api.allocBills({ tab: tab.value, ...params });
+    const params = { tab: tab.value, q: q.value.trim(), page: silent ? page.value : p, page_size: listRows.value };
+    const r = await api.allocPis(params);
     // 等待期间切了页签：由切换后的那次加载显示
-    if (toAllocate !== (tab.value === "TO_ALLOCATE")) return;
+    if (params.tab !== tab.value) return;
     list.value = r;
     // 按关键字筛选时展开，便于看到匹配的单据
-    if (toAllocate && !silent && params.q) openPis.value = r.items.map(rowKey);
+    if (!silent && params.q) openPis.value = r.items.map(rowKey);
     page.value = list.value.page;
   } finally {
     listLoading.value = false;
   }
   if (silent) return;
-  // 右侧跟随左侧列表：待分配页签所选 PI 在本页时保持，不在时改选第一张 PI；
-  // 已分配页签等左侧点单据；列表为空时右侧也为空
+  // 右侧跟随左侧列表：所选 PI 在本页时保持；不在时待分配页签改选第一张 PI，已分配页签等左侧点选；列表为空时右侧也为空
   const items: BillRow[] = list.value.items;
-  if ((tab.value === "ALLOCATED" && items.some(isCurrent)) || (keep && bill.value)) return;
-  const cur = tab.value === "TO_ALLOCATE" ? items.find((r) => r.pi_no === pi.value) : undefined;
-  if (cur && (!bill.value || cur.children?.some(isCurrent))) {
+  const cur = items.find((r) => r.pi_no === pi.value);
+  if ((keep && bill.value) || (cur && (!bill.value || cur.children?.some(isCurrent)))) {
     toggleOpen(pi.value, true);
     return;
   }
-  // 所选单据已不在待分配中（如从已分配页签切回）：改看它的 PI
+  // 所选单据已不在本页签中（如切了页签）：改看它的 PI
   const hit = cur ?? (tab.value === "TO_ALLOCATE" ? items[0] : undefined);
   if (hit) pick(hit);
   else if (pi.value && route.active) router.replace({ query: { tab: tab.value } });
@@ -356,7 +352,7 @@ async function loadList(silent = false, p = 1, keep = false) {
 
 function pick(row: BillRow) {
   if (route.active && (row.pi_no !== pi.value || row.bill_no !== bill.value)) router.replace({ query: { pi: row.pi_no, ...(row.bill_no ? { bill: row.bill_no } : {}), tab: tab.value } });
-  if (tab.value === "TO_ALLOCATE") toggleOpen(row.pi_no, true);
+  toggleOpen(row.pi_no, true);
 }
 
 // ================================================================ 详情（所选 PI；选了单据时只显示该单据）

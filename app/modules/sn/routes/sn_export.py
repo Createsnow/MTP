@@ -25,7 +25,11 @@ def export_bills(
     return sn_export.bills(cu, factory_code, q, mes, page_of(page, page_size), pi)
 
 
-@router.get("/lines", summary="明细顶部：每个 ERP行号 + 物料一行，枚数、米数、暂停枚数、申请中枚数、分配时间")
+@router.get(
+    "/lines",
+    summary="明细顶部（不填单据编号 = 该 PI 已分配完的全部单据）：每张单据每个 ERP行号 + 物料一行，"
+    "枚数、米数、暂停枚数、申请中枚数、分配时间",
+)
 def export_lines(
     cu: UserDep, pi: str | None = None, bill_no: str | None = None, factory_code: str | None = None
 ) -> list:
@@ -46,7 +50,8 @@ def export_segments(
 
 @router.get(
     "/items",
-    summary="明细：逐枚列出该单据的全部已分配号（不按号段合并），顺序同下载文件；bill_seq + material 只看一个物料行，"
+    summary="明细：逐枚列出该单据（不填 = 该 PI 已分配完的全部单据）的全部已分配号（不按号段合并），"
+    "顺序同下载文件；bill_seq + material 只看一个物料行，"
     "只给 material 看该物料编码的号；sn_from / sn_to 按 SN 起止号（含两端）；q 按完整 SN 模糊匹配",
 )
 def export_items(
@@ -69,7 +74,8 @@ def export_items(
 
 @router.get(
     "/file",
-    summary="下载一张单据的已分配号 xlsx（列与 SN 导入模板相同：PI、单据编号、附件项次、物料编码、ERP行号、完整 SN、"
+    summary="下载一张单据（不填单据编号 = 该 PI 已分配完的全部单据）的已分配号 xlsx（"
+    "列与 SN 导入模板相同：PI、单据编号、附件项次、物料编码、ERP行号、完整 SN、"
     "流水位数、进制位数、流水号、十进制流水号、米数、产品单位、生产组织编号、生产组织）；"
     "material、sn_from / sn_to 同明细筛选，只下载范围内的号；不改状态",
 )

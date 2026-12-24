@@ -95,30 +95,47 @@ def _bill_where(cu: CurrentUser, factory: str | None, pi: str | None, bill: str 
     return p, b, where + " AND i.pi_no = %s AND i.bill_no = %s", [*args, p, b]
 
 
+def _scope(cu: CurrentUser, factory: str | None, pi: str | None, bill: str | None) -> tuple[str, list[str], str, list]:
+    """明细、下载的范围：（PI，单据，条件，参数）。填单据 = 该单据的已分配号；
+    不填 = 该 PI 下已分配完的单据（与分配页「已分配」页签左侧列出的一致，不含还有待分配、待推送的单据）。"""
+    if not util.blank(bill):
+        p, b, where, args = _bill_where(cu, factory, pi, bill)
+        return p, [b], where, args
+    p = util.trim(pi)
+    if not p:
+        raise biz(ErrorCode.PI_REQUIRED)
+    where, args = _where(cu, factory)
+    nos = bill_stats.done_bills(p, *factories.item_scope_sql(cu.read_factories(factory)))
+    in_bills = f"i.bill_no IN ({marks(len(nos))})" if nos else "FALSE"
+    return p, nos, where + f" AND i.pi_no = %s AND {in_bills}", [*args, p, *nos]
+
+
 def lines(cu: CurrentUser, factory: str | None, pi: str | None, bill: str | None) -> list[dict]:
-    """明细顶部：每个单据序号 + 物料一行，附件项次、米数、枚数、暂停枚数、申请中枚数、最近一次分配时间，
-    及单据所属的生产组织（同一单据各行相同；与分配详情的 bill_org_code / bill_org_name 同一口径）。"""
-    _p, no, where, args = _bill_where(cu, factory, pi, bill)
+    """明细顶部（范围见 _scope）：每张单据的每个单据序号 + 物料一行，附件项次、米数、枚数、暂停枚数、
+    申请中枚数、最近一次分配时间，及单据所属的生产组织
+    （同一单据各行相同；与分配详情的 bill_org_code / bill_org_name 同一口径）。"""
+    _p, nos, where, args = _scope(cu, factory, pi, bill)
     rows = db.all(
-        "SELECT i.bill_seq, i.material_code, MAX(i.attach_no) attach_no, MAX(i.length_text) length_text, "
+        "SELECT i.bill_no, i.bill_seq, i.material_code, MAX(i.attach_no) attach_no, MAX(i.length_text) length_text, "
         "COUNT(*) qty, MAX(i.allocated_at) allocated_at, "
         + _NOTES
         + " FROM sn_item i"
         + where
-        + " GROUP BY i.bill_seq, i.material_code ORDER BY i.bill_seq, i.material_code",
+        + " GROUP BY i.bill_no, i.bill_seq, i.material_code ORDER BY i.bill_no, i.bill_seq, i.material_code",
         *args,
     )
-    org, org_name = next(iter(orders.bill_org_names([no]).values()), ("", "")) if rows else ("", "")
+    orgs = orders.bill_org_names(nos) if rows else {}
     return [
         {
+            "bill_no": r["bill_no"],
             "bill_seq": r["bill_seq"],
             "material_code": r["material_code"],
             "attach_no": r["attach_no"] or "",
             "length": r["length_text"] or "",
             "qty": int(r["qty"]),
             "allocated_at": util.jv(r["allocated_at"]),
-            "bill_org_code": org,
-            "bill_org_name": org_name,
+            "bill_org_code": orgs.get(r["bill_no"], ("", ""))[0],
+            "bill_org_name": orgs.get(r["bill_no"], ("", ""))[1],
             **_notes(r),
         }
         for r in rows
@@ -182,13 +199,13 @@ def items(
     sn_from: str | None = None,
     sn_to: str | None = None,
 ) -> dict:
-    """明细：逐枚列出该单据的全部已分配号（不按号段合并），按附件项次从小到大（按数字比，空的排最后），
-    项次相同按单据序号、流水排序，与下载文件的行顺序一致。
+    """明细：逐枚列出范围内（单据或整张 PI，见 _scope）的全部已分配号（不按号段合并），按单据编号、附件项次从小到大
+    （按数字比，空的排最后），项次相同按单据序号、流水排序，与下载文件的行顺序一致。
     可只看一个物料行（bill_seq + material）或一个物料编码（只给 material），q 按完整 SN 模糊匹配；
     sn_from / sn_to 为 SN 起止号（含两端，可只给一端）：按号的流水（流水归属 PI + 十进制流水）取范围，
-    起止号须是该单据已分配的号，否则没有结果。每枚带 PI、生产组织（编号与名称）、物料行、进制、流水位数、
+    起止号须是范围内已分配的号，否则没有结果。每枚带 PI、生产组织（编号与名称）、物料行、进制、流水位数、
     进制 / 十进制流水、附件项次、米数、产品单位、流水归属（转入号注明）、状态、交付方式、交付批次、暂停。"""
-    p, _b, where, args = _bill_where(cu, factory, pi, bill)
+    p, _nos, where, args = _scope(cu, factory, pi, bill)
     got = _filter(where, args, bill_seq, material, sn_from, sn_to)
     if got is None:
         return util.page_result([], 0, page)
@@ -200,12 +217,13 @@ def items(
     attaches = _attaches(where, args)
     rank = f"FIELD(i.attach_no, {marks(len(attaches))}), " if len(attaches) > 1 else ""
     rows = db.all(
-        "SELECT i.sn, i.rule_version_id, i.pi_no, i.factory_code, f.factory_name, i.bill_seq, i.material_code, "
-        "i.attach_no, i.length_text, i.seq_pi_no, i.seq_dec, i.status, i.delivery_mode, i.delivery_batch_no, "
-        "i.suspend, s2.sn2 FROM sn_item i LEFT JOIN sn_factory f ON f.factory_code = i.factory_code "
+        "SELECT i.sn, i.rule_version_id, i.pi_no, i.bill_no, i.factory_code, f.factory_name, "
+        "i.bill_seq, i.material_code, i.attach_no, i.length_text, i.seq_pi_no, i.seq_dec, "
+        "i.status, i.delivery_mode, i.delivery_batch_no, i.suspend, s2.sn2 "
+        "FROM sn_item i LEFT JOIN sn_factory f ON f.factory_code = i.factory_code "
         "LEFT JOIN sn_item_sub s2 ON s2.item_id = i.id"
         + where
-        + " ORDER BY "
+        + " ORDER BY i.bill_no, "
         + rank
         + "i.bill_seq, i.seq_pi_no, i.seq_dec, i.id LIMIT %s, %s",
         *args,
@@ -217,6 +235,7 @@ def items(
         {
             "line_no": page.offset + n + 1,
             "pi_no": r["pi_no"],
+            "bill_no": r["bill_no"],
             "factory_code": r["factory_code"] or "",
             "factory_name": r["factory_name"] or "",
             "sn": _text(r["sn"]),
@@ -399,10 +418,12 @@ def file(
     sn_from: str | None = None,
     sn_to: str | None = None,
 ) -> tuple[str, Iterator[bytes]]:
-    """下载一行（生产组织 + PI + 单据）的已分配号；可按物料编码、SN 起止号（同明细的筛选）只下载范围内的号。
-    不改状态，可反复下载。"""
-    p, b, where, args = _bill_where(cu, factory, pi, bill)
+    """下载一张单据或整张 PI（范围见 _scope）的已分配号，行顺序同明细；
+    可按物料编码、SN 起止号（同明细的筛选）只下载范围内的号。不改状态，可反复下载。"""
+    p, nos, where, args = _scope(cu, factory, pi, bill)
     got = _filter(where, args, None, material, sn_from, sn_to)
     if got is None or not db.exists("SELECT EXISTS(SELECT 1 FROM sn_item i" + got[0] + ")", *got[1]):
-        raise biz(ErrorCode.EXPORT_NOTHING, pi=p, bill_no=b)
-    return f"SN_{p}_{b}", files.xlsx_bytes("SN", FILE_HEADERS, _file_rows(*got))
+        raise biz(ErrorCode.EXPORT_NOTHING, pi=p, bill_no=util.trim(bill) or "—")
+    name = f"SN_{p}" if util.blank(bill) else f"SN_{p}_{nos[0]}"
+    rows = (r for no in nos for r in _file_rows(got[0] + " AND i.bill_no = %s", [*got[1], no]))
+    return name, files.xlsx_bytes("SN", FILE_HEADERS, rows)

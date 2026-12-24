@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import pytest
-from conftest import MES, emp, m, ok, uid
+from conftest import MES, emp, m, ok, uid, xlsx_rows
 
 from app.core.config import settings
 
@@ -180,3 +180,42 @@ def test_resume_bill_nothing(w):
     org, pi, (a, b) = make(w, 3, 2)
     fail_each(w, org, pi, [a])
     assert resume(w, org, pi, b).code == "PUSH_NOTHING"
+
+
+def test_allocated_tab_and_download_by_pi_or_bill(w):
+    """「已分配」按 PI 列出已分配完的单据；明细、下载填单据为该单据，不填为整张 PI 已分配完的单据，不含没推送完的。"""
+    org, pi, (a, b, c) = make(w, 3, 2, 4)
+    fail_each(w, org, pi, [c])
+    w.allocate(pi, bills=[b])
+    w.allocate(pi, bills=[a])
+    w.push()
+    row = ok(w.api.get(f"/api/allocation/pis?tab=ALLOCATED&q={pi}", w.admin))["items"][0]
+    assert (row["qty"], row["state"], [x["bill_no"] for x in row["children"]]) == (5, "ALLOCATED", [a, b])
+    assert [x["bill_no"] for x in pis(w, pi)[0]["children"]] == [c], "没推送完的单据仍在待分配"
+
+    def rows(q: str) -> list[list]:
+        r = w.api.client.get(f"/api/export/file?pi={pi}{q}", headers={"Authorization": f"Bearer {w.admin}"})
+        assert r.status_code == 200, r.text
+        return xlsx_rows(r.content)[1:]
+
+    whole = rows("")
+    assert [r[1] for r in whole] == [a] * 3 + [b] * 2
+    assert whole == rows(f"&bill_no={a}") + rows(f"&bill_no={b}"), "整张 PI = 各单据依次相接"
+    got = ok(w.api.get(f"/api/export/items?pi={pi}&page_size=50", w.admin))
+    assert [(x["bill_no"], x["sn"]) for x in got["items"]] == [(r[1], r[5]) for r in whole], "明细与下载同一顺序"
+    assert [r[5] for r in rows(f"&sn_from={whole[1][5]}&sn_to={whole[3][5]}")] == [r[5] for r in whole[1:4]]
+    lines = ok(w.api.get(f"/api/export/lines?pi={pi}", w.admin)).body
+    assert [(x["bill_no"], x["qty"], x["bill_org_code"]) for x in lines] == [(a, 3, org), (b, 2, org)]
+
+
+def test_pi_download_keeps_org_scope(w):
+    """普通操作员按 PI 下载只有授权组织的号；该 PI 没有已分配完的单据时提示没有。"""
+    org, pi, (a, _b) = make(w, 3, 2)
+    url = f"/api/export/file?pi={pi}"
+    assert w.api.get(url, w.admin).code == "EXPORT_NOTHING"
+    w.allocate(pi, bills=[a])
+    w.push()
+    mine, other = w.user(emp("F"), "operator", org), w.user(emp("F"), "operator", w.org(uid("O")[:10]))
+    assert ok(w.api.get(f"/api/export/items?pi={pi}", mine))["total"] == 3
+    assert ok(w.api.get(f"/api/export/items?pi={pi}", other))["total"] == 0
+    assert w.api.get(url, other).code == "EXPORT_NOTHING"

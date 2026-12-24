@@ -341,13 +341,13 @@
       "PROCESSING": "Chờ xử lý",
       "ALLOCATED": "Đã phân bổ"
     },
-    "pickBill": "Chọn một chứng từ ở bên trái",
     "piOrBill": "PI / số chứng từ",
     "pickPi": "Chọn PI hoặc chứng từ ở bên trái",
     "scopePi": "Cả PI ({n} chứng từ)",
     "scopeBill": "Chứng từ {bill}",
     "pushing": "Đang đẩy",
     "failedQty": "Đẩy lỗi",
+    "billN": "{n} chứng từ",
     "unbatched": "Chờ đẩy",
     "resumeBtn": "Đẩy tiếp (còn {n} lần)",
     "resumed": "Đã đẩy tiếp, còn {n} lần",
@@ -735,6 +735,9 @@
     "snFrom": "SN bắt đầu",
     "snTo": "SN kết thúc",
     "seqOf": "tuần tự thuộc {pi}",
+    "piHint": "Tải tất cả chứng từ đã phân bổ xong của PI này (theo bộ lọc mã vật tư và khoảng SN hiện tại), không gồm chứng từ chưa phân bổ hoặc chưa đẩy xong",
+    "dlBill": "Tải xlsx chứng từ",
+    "dlPi": "Tải xlsx PI",
     "rangeHint": "Xuất các SN trong phạm vi lọc mã vật tư và SN hiện tại"
   },
   "factories": {

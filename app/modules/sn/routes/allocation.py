@@ -28,11 +28,13 @@ def alloc_bills(
 
 @router.get(
     "/pis",
-    summary="分配页「待分配」列表（按 PI 分页）：每张 PI 带没分配完的单据、SN 枚数、状态，处理时间近的在前；"
-    "q 按 PI 或单据编号",
+    summary="分配页左侧列表（按 PI 分页）：每张 PI 带该页签的单据、SN 枚数、状态，处理时间近的在前；"
+    "q 按 PI 或单据编号；tab = TO_ALLOCATE（默认，没分配完的单据）/ ALLOCATED（已分配完的单据）",
 )
-def alloc_pis(cu: OperatorDep, q: str | None = None, page: OptInt = None, page_size: OptInt = None) -> dict:
-    return allocation.pis(cu, q, page_of(page, page_size))
+def alloc_pis(
+    cu: OperatorDep, q: str | None = None, tab: str | None = None, page: OptInt = None, page_size: OptInt = None
+) -> dict:
+    return allocation.pis(cu, q, page_of(page, page_size), tab)
 
 
 @router.get("/context", summary="分配详情：各单据物料行（枚数、号段、目标组织、推送进度）、各组织推送进度、推送批次")

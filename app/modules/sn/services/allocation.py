@@ -401,20 +401,22 @@ def _pool_summary(isql: str, iargs: list) -> dict:
     return {"pending_alloc": int(s["pending"] or 0), "unbatched": int(s["unbatched"] or 0)}
 
 
-def pis(cu: CurrentUser, q: str | None, page: util.Page) -> dict:
-    """分配页「待分配」页签左侧：每行一张 PI，children 为其中没分配完的单据（待分配、待处理）；按 PI 分页。
+def pis(cu: CurrentUser, q: str | None, page: util.Page, tab: str | None = None) -> dict:
+    """分配页左侧：每行一张 PI，children 为其中属于该页签的单据：待分配（默认）= 没分配完的（待分配、待处理），
+    ALLOCATED = 已分配完的；同一 PI 可两个页签都有。按 PI 分页。
     PI 的枚数、状态按列出的单据汇总；处理时间近的 PI 在前，PI 内按单据编号。
     q 按 PI、单据编号匹配，匹配到单据时列出整张 PI。
     口径与 bills 相同（查单据汇总，按授权范围过滤）。"""
     bill_stats.refresh()
     isql, iargs = factories.item_scope_sql(cu.read_factories(None))
-    open_bills = (
+    done = "NOT " if util.trim(tab) == ALLOCATED else ""
+    listed = (
         "SELECT pi_no, bill_no, SUM(qty) qty, SUM(pending) pending, SUM(to_push) to_push, "
         "MAX(handled_at) handled_at FROM sn_bill_stat WHERE 1=1"
         + isql
-        + " GROUP BY pi_no, bill_no HAVING SUM(pending) > 0 OR SUM(to_push) > 0"
+        + f" GROUP BY pi_no, bill_no HAVING {done}(SUM(pending) > 0 OR SUM(to_push) > 0)"
     )
-    grouped, args = f"SELECT pi_no, MAX(handled_at) handled_at FROM ({open_bills}) b GROUP BY pi_no", list(iargs)
+    grouped, args = f"SELECT pi_no, MAX(handled_at) handled_at FROM ({listed}) b GROUP BY pi_no", list(iargs)
     text = util.trim(q)
     if text:
         grouped += " HAVING SUM(pi_no LIKE %s OR bill_no LIKE %s) > 0"
@@ -426,7 +428,7 @@ def pis(cu: CurrentUser, q: str | None, page: util.Page) -> dict:
     children: dict[str, list[dict]] = {no: [] for no in names}
     if names:
         for r in db.all(
-            f"SELECT * FROM ({open_bills}) b WHERE pi_no IN ({marks(len(names))}) ORDER BY bill_no", *iargs, *names
+            f"SELECT * FROM ({listed}) b WHERE pi_no IN ({marks(len(names))}) ORDER BY bill_no", *iargs, *names
         ):
             children[r["pi_no"]].append(
                 _state_row(r["pi_no"], r["bill_no"], int(r["qty"]), int(r["pending"] or 0), int(r["to_push"] or 0))
