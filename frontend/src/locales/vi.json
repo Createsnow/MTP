@@ -600,7 +600,11 @@
       "flow": "Đang xử lý",
       "alarm": "Bất thường",
       "allOk": "Tất cả bình thường",
-      "zeroOthers": "Không có: {items}"
+      "zeroOthers": "Không có: {items}",
+      "flowHelp": "SN trong kho chưa giao xong, không theo thời đoạn, trong các tổ chức sản xuất được ủy quyền.\nChờ phân bổ: đã tạo, chưa phân bổ cho tổ chức sản xuất.\nChờ đẩy: đã phân bổ cho tổ chức kết nối MES, MES chưa xác nhận; xác nhận xong thì không tính nữa.\nKhác với \"Số SN đã phân bổ\" trên bảng xếp hạng (số phân bổ trong thời đoạn đã chọn).",
+      "alarmTitle": "Bất thường và cần xử lý",
+      "alarmBar": "Có {n} loại bất thường",
+      "toAlarm": "Xem chi tiết"
     },
     "today": "Hôm nay",
     "todaySince": "Từ {time} ({tz})",

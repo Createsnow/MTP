@@ -600,7 +600,11 @@
       "flow": "In progress",
       "alarm": "Issues",
       "allOk": "All clear",
-      "zeroOthers": "None: {items}"
+      "zeroOthers": "None: {items}",
+      "flowHelp": "SNs in the pool not yet delivered, all time, within your authorized production orgs.\nTo allocate: generated, not yet allocated to a production org.\nTo push: allocated to an MES-connected org, not yet confirmed by MES; no longer counted once confirmed.\nDiffers from \"SNs allocated\" on the leaderboard, which counts allocations in the selected period.",
+      "alarmTitle": "Issues and to handle",
+      "alarmBar": "{n} issue types",
+      "toAlarm": "View details"
     },
     "today": "Today",
     "todaySince": "Since {time} ({tz})",

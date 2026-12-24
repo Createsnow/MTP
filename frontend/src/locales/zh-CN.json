@@ -600,7 +600,11 @@
       "flow": "在途",
       "alarm": "异常",
       "allOk": "全部正常",
-      "zeroOthers": "无异常：{items}"
+      "zeroOthers": "无异常：{items}",
+      "flowHelp": "当前号池里还没交付完的号，不分时段，按账户授权的生产组织统计。\n待分配：已生成、还没分配到生产组织。\n待推送：已分配到对接 MES 的组织，MES 还没确认收到；确认后不再算在途。\n与排行榜「SN 号分配数」口径不同：排行榜是所选时段内分配了多少枚。",
+      "alarmTitle": "异常与待处理",
+      "alarmBar": "有 {n} 项异常",
+      "toAlarm": "查看明细"
     },
     "today": "今日作业",
     "todaySince": "自 {time}（{tz}）起",
