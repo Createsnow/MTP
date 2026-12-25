@@ -6,7 +6,7 @@
 
     <div class="split fill">
       <!-- 左：两个页签都按 PI 列出、可展开该页签的单据（按 PI / 单据编号筛选） -->
-      <div class="surface pane list-pane">
+      <div class="surface pane list-pane" :style="{ width: `${listPaneW}px` }">
         <div class="toolbar">
           <el-radio-group v-model="tab" size="small" @change="loadList()">
             <el-radio-button v-for="v in TABS" :key="v" :value="v">{{ t(`allocate.tab.${v}`) }}</el-radio-button>
@@ -18,7 +18,8 @@
           <el-table v-loading="listLoading" :data="list.items" size="small" height="100%" class="fit-table" :row-key="rowKey" highlight-current-row
             :expand-row-keys="openPis" :tree-props="{ children: 'children' }" @expand-change="(row: any, on: any) => toggleOpen(row.pi_no, !!on)"
             :row-class-name="({ row }: any) => (isCurrent(row) ? 'current-row' : '')" :empty-text="t('common.empty')" @row-click="pick">
-            <el-table-column :label="t('allocate.piOrBill')" :min-width="150 - (listQtyW - 86)" show-overflow-tooltip>
+            <!-- PI / 单据编号：完整显示、不截断，列宽按本页的 PI、单据编号量出（listCodeW），左侧宽度随之放宽 -->
+            <el-table-column :label="t('allocate.piOrBill')" :min-width="listCodeW">
               <template #default="{ row }">
                 <template v-if="row.children"><b>{{ row.pi_no }}</b><span class="muted bill-n">{{ row.children.length }}</span></template>
                 <span v-else>{{ row.bill_no }}</span>
@@ -82,7 +83,7 @@
 
           <!-- 单据物料行：勾选有待分配号的物料行为范围，不勾选 = 左侧所选的 PI 或单据；单据头、物料行都带推送进度条；
                列依次为附件项次、物料编码、ERP行号、订单数量、客户 P/N、十进制流水号、SN 数量、SN 范围、推送进度、分到；
-               单据内物料行按附件项次从小到大（bills）；列宽按右侧宽度放下；客户 P/N、SN 范围单行完整显示，放不下时表格左右滑动 -->
+               单据内物料行按附件项次从小到大（bills）；各列（推送进度除外）单行完整显示、不截断，列宽按内容量出，放不下时表格左右滑动 -->
           <section v-if="bills.length" class="box lines-box">
             <div class="box-h">
               <b>{{ t("allocate.linesTitle") }}</b>
@@ -124,14 +125,15 @@
                       <el-table-column :label="t('common.attachNo')" :min-width="attachW" class-name="nowrap-cell" label-class-name="nowrap-cell">
                         <template #default="{ row }">{{ row.attach_no || "—" }}</template>
                       </el-table-column>
-                      <el-table-column :label="t('common.material')" prop="material_code" min-width="72" show-overflow-tooltip />
-                      <el-table-column :label="t('common.lineNo')" width="72">
+                      <!-- 物料编码、ERP行号、订单数量、分到：同样单行完整显示、不截断，列宽按表头与本 PI 各行的值量出 -->
+                      <el-table-column :label="t('common.material')" prop="material_code" :min-width="matW" class-name="nowrap-cell" label-class-name="nowrap-cell" />
+                      <el-table-column :label="t('common.lineNo')" :width="lineNoW" class-name="nowrap-cell" label-class-name="nowrap-cell">
                         <!-- SN 导入的号与生成的号一样按 ERP行号逐行列出、逐行勾选分配，不另加标记 -->
                         <template #default="{ row }">{{ row.seq }}</template>
                       </el-table-column>
                       <!-- 订单数量、客户 P/N：金蝶物料行的值（只显示）；已不在快照的物料行为「—」；
                            客户 P/N 完整显示、单行不折行：列宽按本 PI 各行的值量出（pnW），放不下时表格左右滑动 -->
-                      <el-table-column :label="t('generate.orderQty')" align="right" width="64">
+                      <el-table-column :label="t('generate.orderQty')" align="right" :width="orderQtyW" class-name="nowrap-cell" label-class-name="nowrap-cell">
                         <template #default="{ row }"><span class="num">{{ num(row.order_qty) }}</span></template>
                       </el-table-column>
                       <el-table-column :label="t('orders.customerPn')" :min-width="pnW" class-name="nowrap-cell" label-class-name="nowrap-cell">
@@ -165,8 +167,8 @@
                           </div>
                         </template>
                       </el-table-column>
-                      <el-table-column :label="t('allocate.toOrg')" min-width="56" show-overflow-tooltip>
-                        <template #default="{ row }">{{ row.org_code ? row.org_name || nameOf(row.org_code) : "—" }}</template>
+                      <el-table-column :label="t('allocate.toOrg')" :min-width="orgW" class-name="nowrap-cell" label-class-name="nowrap-cell">
+                        <template #default="{ row }">{{ toOrgName(row) }}</template>
                       </el-table-column>
                     </el-table>
                   </div>
@@ -211,19 +213,20 @@
                 <span v-else-if="p.waiting_receipt" class="muted">{{ t("allocate.waitingReceipt") }}</span>
                 <span v-else-if="p.message" class="muted">{{ p.message }}</span>
               </div>
-              <el-table v-loading="batches.state.loading" :data="batches.items.value" size="small" :empty-text="t('common.empty')">
+              <!-- 推送批次：生产组织、枚数、建立方式单行完整显示、不截断，列宽按本页各批次的值量出 -->
+              <el-table v-loading="batches.state.loading" :data="batches.items.value" size="small" class="batch-table" :empty-text="t('common.empty')">
                 <el-table-column :label="t('common.batchNo')" min-width="226">
                   <template #default="{ row }">
                     <el-button link type="primary" class="sn-mono" @click="batchNo = row.batch_no">{{ row.batch_no }}</el-button>
                   </template>
                 </el-table-column>
-                <el-table-column :label="t('common.factory')" min-width="90" show-overflow-tooltip>
+                <el-table-column :label="t('common.factory')" :min-width="bFactoryW" class-name="nowrap-cell" label-class-name="nowrap-cell">
                   <template #default="{ row }">{{ nameOf(row.factory_code) }}</template>
                 </el-table-column>
-                <el-table-column :label="t('common.qty')" align="right" width="56">
+                <el-table-column :label="t('common.qty')" align="right" :width="bQtyW" class-name="nowrap-cell" label-class-name="nowrap-cell">
                   <template #default="{ row }"><span class="num">{{ num(row.qty) }}</span></template>
                 </el-table-column>
-                <el-table-column :label="t('allocate.batchSource')" width="76">
+                <el-table-column :label="t('allocate.batchSource')" :width="bSourceW" class-name="nowrap-cell" label-class-name="nowrap-cell">
                   <template #default="{ row }">{{ batchSourceLabel(row.source) }}</template>
                 </el-table-column>
                 <el-table-column :label="t('common.status')" width="110">
@@ -517,9 +520,36 @@ const decW = computed(() =>
 );
 const qtyW = computed(() => colWidth(t("allocate.snQty"), (ctx.value?.lines ?? []).map((l: any) => textWidth(num(l.qty)))));
 
-/** 左侧单据列表 SN 数量列宽：原 86px，各语言表头更长时按表头放宽（如越南语），多出的宽度从单据编号列的最小宽度扣，
- *  左侧总宽不变、不出横向滚动条；中文、英文仍为 86 / 150。 */
+/** 物料编码、ERP行号、订单数量、分到的生产组织：按表头与本 PI 各物料行的值量出，单行完整显示（原最小宽度为下限）。 */
+const matW = computed(() => colWidth(t("common.material"), (ctx.value?.lines ?? []).map((l: any) => textWidth(l.material_code)), { min: 72 }));
+const lineNoW = computed(() => colWidth(t("common.lineNo"), (ctx.value?.lines ?? []).map((l: any) => textWidth(l.seq)), { min: 72 }));
+const orderQtyW = computed(() => colWidth(t("generate.orderQty"), (ctx.value?.lines ?? []).map((l: any) => textWidth(num(l.order_qty))), { min: 64 }));
+const toOrgName = (l: any) => (l.org_code ? l.org_name || nameOf(l.org_code) : "—");
+const orgW = computed(() => colWidth(t("allocate.toOrg"), (ctx.value?.lines ?? []).map((l: any) => textWidth(toOrgName(l))), { min: 56 }));
+
+/** 推送批次表的生产组织、枚数、建立方式：按表头与本页各批次的值量出（原宽度为下限）。 */
+const bFactoryW = computed(() => colWidth(t("common.factory"), batches.items.value.map((b: any) => textWidth(nameOf(b.factory_code))), { min: 90 }));
+const bQtyW = computed(() => colWidth(t("common.qty"), batches.items.value.map((b: any) => textWidth(num(b.qty))), { min: 56 }));
+const bSourceW = computed(() => colWidth(t("allocate.batchSource"), batches.items.value.map((b: any) => textWidth(batchSourceLabel(b.source))), { min: 76 }));
+
+/** 左侧单据列表 SN 数量列宽：原 86px，各语言表头更长时按表头放宽（如越南语）。 */
 const listQtyW = computed(() => Math.max(86, colWidth(t("allocate.snQty"), [])));
+/** 左侧「PI / 单据编号」列宽：按本页各 PI（加粗 + 单据数，带展开箭头）与单据编号（缩进一级）量出，完整显示、不截断；
+ *  原最小宽度（150，SN 数量列放宽时相应扣减）为下限，PI、单据编号不长时左侧宽度与原来相同。 */
+const TREE_ICON = 20; // 展开箭头 / 占位（12px + 右边距 8px）
+const TREE_INDENT = 16; // 子行缩进一级
+const listCodeW = computed(() =>
+  colWidth(
+    t("allocate.piOrBill"),
+    (list.value.items as BillRow[]).flatMap((p) => [
+      TREE_ICON + textWidth(p.pi_no, { bold: true }) + 6 + textWidth(p.children?.length ?? 0),
+      ...(p.children ?? []).map((c) => TREE_INDENT + TREE_ICON + textWidth(c.bill_no)),
+    ]),
+    { min: 150 - (listQtyW.value - 86) },
+  ),
+);
+/** 左侧宽度：三列之和加左右内边距（42px），至少原来的 380px。 */
+const listPaneW = computed(() => Math.max(380, listCodeW.value + listQtyW.value + 100 + 42));
 
 /** 单据所属的生产组织名称（详情物料行上的 bill_org_name：金蝶订单，已离开快照的取单据台账；没有名称时按编号查组织列表）。 */
 const billOrgName = (l: any): string => l.bill_org_name || (l.bill_org_code ? nameOf(l.bill_org_code) : "");
@@ -810,6 +840,6 @@ onUnmounted(() => {
 .push-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px dashed var(--el-border-color-lighter); font-size: 13px; }
 .list-pane :deep(.current-row > td) { background: var(--el-color-primary-light-9) !important; }
 .list-pane :deep(.el-table__row) { cursor: pointer; }
-/* 附件项次、客户 P/N、十进制流水号、SN 数量、SN 范围：表头与数据单行显示、不折行（列宽已按内容量出，放不下时表格左右滑动） */
-.bills :deep(.nowrap-cell .cell) { white-space: nowrap; }
+/* 附件项次、物料编码、ERP行号、订单数量、客户 P/N、十进制流水号、SN 数量、SN 范围、分到，推送批次的生产组织、枚数、建立方式：表头与数据单行显示、不折行（列宽已按内容量出，放不下时表格左右滑动） */
+.bills :deep(.nowrap-cell .cell), .batch-table :deep(.nowrap-cell .cell) { white-space: nowrap; }
 </style>

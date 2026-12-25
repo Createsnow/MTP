@@ -23,33 +23,34 @@
           </el-tooltip>
         </div>
 
-        <!-- 每页条数按高度算，正好放满，不出滚动条；PI 列宽按内容量出，完整显示；
+        <!-- 每页条数按高度算，正好放满，不出纵向滚动条；选中 PI 或单据都带单据编号列；
+             各列单行完整显示、不截断：列宽按表头与本页各行的值量出（w），总宽超出右侧时表格左右滑动；
              物料编码前为附件项次、后为 ERP行号；流水号后为十进制流水号；行按附件项次从小到大（后台排好，与下载文件同一顺序） -->
         <div ref="box" class="ap-table">
           <el-table v-loading="sns.state.loading" :data="sns.items.value" size="small" class="fit-table" :empty-text="t('common.empty')">
-            <el-table-column prop="pi_no" label="PI" :min-width="piW" />
-            <el-table-column v-if="!bill" prop="bill_no" :label="t('common.billNo')" :min-width="billW" />
-            <el-table-column :label="t('common.attachNo')" min-width="66" show-overflow-tooltip><template #default="{ row }">{{ row.attach_no || "—" }}</template></el-table-column>
-            <el-table-column prop="material_code" :label="t('common.material')" min-width="86" show-overflow-tooltip />
-            <el-table-column prop="bill_seq" :label="t('common.lineNo')" width="72" />
-            <el-table-column :label="t('common.sn')" min-width="170" show-overflow-tooltip>
+            <el-table-column prop="pi_no" label="PI" :min-width="w.pi" />
+            <el-table-column prop="bill_no" :label="t('common.billNo')" :min-width="w.bill" />
+            <el-table-column :label="t('common.attachNo')" :min-width="w.attach"><template #default="{ row }">{{ row.attach_no || "—" }}</template></el-table-column>
+            <el-table-column prop="material_code" :label="t('common.material')" :min-width="w.material" />
+            <el-table-column prop="bill_seq" :label="t('common.lineNo')" :min-width="w.lineNo" />
+            <el-table-column :label="t('common.sn')" :min-width="w.sn">
               <template #default="{ row }">
                 <span class="sn-mono">{{ row.sn }}</span>
-                <el-tag v-if="row.transferred_in" size="small" type="info" effect="plain" class="ml">{{ t("export.seqOf", { pi: row.seq_pi_no }) }}</el-tag>
+                <el-tag v-if="row.transferred_in" size="small" type="info" effect="plain" class="ml">{{ seqOf(row) }}</el-tag>
               </template>
             </el-table-column>
             <!-- 双 SN：第二 SN（本页有双 SN 的号时才显示这一列） -->
-            <el-table-column v-if="(sns.items.value || []).some((r: any) => r.sn2)" :label="t('generate.dual.sn2')" min-width="150" show-overflow-tooltip>
+            <el-table-column v-if="hasSn2" :label="t('generate.dual.sn2')" :min-width="w.sn2">
               <template #default="{ row }"><span class="sn-mono">{{ row.sn2 || "—" }}</span></template>
             </el-table-column>
-            <el-table-column :label="t('rules.seqDigits')" min-width="66" align="right"><template #default="{ row }">{{ row.seq_len ?? "—" }}</template></el-table-column>
-            <el-table-column :label="t('common.seqBase')" min-width="66" align="right"><template #default="{ row }">{{ row.base ?? "—" }}</template></el-table-column>
-            <el-table-column :label="t('rules.seqNo')" min-width="76"><template #default="{ row }"><span class="sn-mono">{{ row.seq_text }}</span></template></el-table-column>
-            <el-table-column :label="t('generate.seqDec')" min-width="96" align="right"><template #default="{ row }"><span class="sn-mono">{{ row.seq_dec ?? "—" }}</span></template></el-table-column>
-            <el-table-column :label="t('common.length')" min-width="56" show-overflow-tooltip><template #default="{ row }">{{ row.length || "—" }}</template></el-table-column>
-            <el-table-column :label="t('common.unit')" min-width="66" show-overflow-tooltip><template #default="{ row }">{{ row.unit || "—" }}</template></el-table-column>
-            <el-table-column prop="factory_code" :label="t('common.factoryCode')" min-width="90" show-overflow-tooltip />
-            <el-table-column prop="factory_name" :label="t('common.factory')" min-width="100" show-overflow-tooltip />
+            <el-table-column :label="t('rules.seqDigits')" :min-width="w.seqLen" align="right"><template #default="{ row }">{{ row.seq_len ?? "—" }}</template></el-table-column>
+            <el-table-column :label="t('common.seqBase')" :min-width="w.base" align="right"><template #default="{ row }">{{ row.base ?? "—" }}</template></el-table-column>
+            <el-table-column :label="t('rules.seqNo')" :min-width="w.seqText"><template #default="{ row }"><span class="sn-mono">{{ row.seq_text }}</span></template></el-table-column>
+            <el-table-column :label="t('generate.seqDec')" :min-width="w.seqDec" align="right"><template #default="{ row }"><span class="sn-mono">{{ row.seq_dec ?? "—" }}</span></template></el-table-column>
+            <el-table-column :label="t('common.length')" :min-width="w.length"><template #default="{ row }">{{ row.length || "—" }}</template></el-table-column>
+            <el-table-column :label="t('common.unit')" :min-width="w.unit"><template #default="{ row }">{{ row.unit || "—" }}</template></el-table-column>
+            <el-table-column prop="factory_code" :label="t('common.factoryCode')" :min-width="w.factoryCode" />
+            <el-table-column prop="factory_name" :label="t('common.factory')" :min-width="w.factory" />
           </el-table>
         </div>
         <el-pagination class="pager" small layout="total, prev, pager, next" :total="sns.state.total" :page-size="sns.state.pageSize"
@@ -60,8 +61,8 @@
 </template>
 
 <script setup lang="ts">
-/** SN 分配页「已分配」页签的右侧（F-14 SN 导出）：左侧点一张单据（或 PI：其已分配完的全部单据，多一列单据编号）后，逐枚列出已分配号（PI、物料编码、完整 SN、
- *  流水位数、进制位数（规则进制 10 / 16 / 32 / 36）、流水号、十进制流水号、附件项次、米数、产品单位、生产组织编号、生产组织），
+/** SN 分配页「已分配」页签的右侧（F-14 SN 导出）：左侧点一张单据（或 PI：其已分配完的全部单据）后，逐枚列出已分配号（PI、物料编码、完整 SN、
+ *  流水位数、进制位数（规则进制 10 / 16 / 32 / 36）、流水号、十进制流水号、附件项次、米数、产品单位、生产组织编号、生产组织；选中 PI 或单据都带单据编号列；各列完整显示、不截断），
  *  按附件项次从小到大（项次相同按单据序号、流水），头部按物料编码、SN 起止号筛选，分页；可按同一筛选下载范围内的号（xlsx，
  *  列与 SN 导入模板相同，比明细多单据编号列），只读、可反复下载。
  *  与分配后的推送、拉取相互独立：推送成败都不影响列出和下载。 */
@@ -71,7 +72,7 @@ import { ElMessage } from "element-plus";
 import { api, urls } from "@/api";
 import { useFactories } from "@/composables/useFactories";
 import { useFitRows } from "@/composables/useFitRows";
-import { colWidth, textWidth } from "@/colWidth.js";
+import { colWidth, tagWidth, textWidth } from "@/colWidth.js";
 import { usePaged } from "@/composables/usePaged";
 import { downloadWithToken } from "@/utils/download";
 
@@ -91,6 +92,7 @@ interface SnRow {
   seq_text: string;
   seq_dec: number | null;
   attach_no: string;
+  sn2?: string;
   length: string;
   unit: string;
 }
@@ -127,10 +129,34 @@ const { rows } = useFitRows(box, (n) => {
 });
 const ready = computed(() => rows.value > 0);
 
-/** PI 列宽：按本单据 PI（及本页各行）量出，PI 完整显示、不截断。 */
-const piW = computed(() => colWidth("PI", [props.pi, ...sns.items.value.map((r) => r.pi_no)].map((v) => textWidth(v))));
+/** 转入的号：流水归属 PI 的标签文字。 */
+const seqOf = (r: SnRow) => t("export.seqOf", { pi: r.seq_pi_no });
+const hasSn2 = computed(() => sns.items.value.some((r) => r.sn2));
 
-const billW = computed(() => colWidth(t("common.billNo"), sns.items.value.map((r) => textWidth(r.bill_no))));
+/** 各列宽：按表头与本页各行的值量出，单行完整显示、不截断（原宽度为下限）；PI 另按所选 PI 量，翻页前后不变窄。 */
+const w = computed(() => {
+  const rows = sns.items.value;
+  const col = (header: string, val: (r: SnRow) => unknown, min: number, mono = false) =>
+    colWidth(header, rows.map((r) => textWidth(val(r), { mono })), { min });
+  return {
+    pi: colWidth("PI", [props.pi, ...rows.map((r) => r.pi_no)].map((v) => textWidth(v))),
+    bill: col(t("common.billNo"), (r) => r.bill_no, 0),
+    attach: col(t("common.attachNo"), (r) => r.attach_no || "—", 66),
+    material: col(t("common.material"), (r) => r.material_code, 86),
+    lineNo: col(t("common.lineNo"), (r) => r.bill_seq, 72),
+    // 完整 SN 后可能带「流水属 PI」标签（左边距 6px）
+    sn: colWidth(t("common.sn"), rows.map((r) => textWidth(r.sn, { mono: true }) + (r.transferred_in ? 6 + tagWidth(seqOf(r)) : 0)), { min: 170 }),
+    sn2: col(t("generate.dual.sn2"), (r) => r.sn2 || "—", 150, true),
+    seqLen: col(t("rules.seqDigits"), (r) => r.seq_len ?? "—", 66),
+    base: col(t("common.seqBase"), (r) => r.base ?? "—", 66),
+    seqText: col(t("rules.seqNo"), (r) => r.seq_text, 76, true),
+    seqDec: col(t("generate.seqDec"), (r) => r.seq_dec ?? "—", 96, true),
+    length: col(t("common.length"), (r) => r.length || "—", 56),
+    unit: col(t("common.unit"), (r) => r.unit || "—", 66),
+    factoryCode: col(t("common.factoryCode"), (r) => r.factory_code, 90),
+    factory: col(t("common.factory"), (r) => r.factory_name, 100),
+  };
+});
 
 function resetFilter() {
   material.value = "";
