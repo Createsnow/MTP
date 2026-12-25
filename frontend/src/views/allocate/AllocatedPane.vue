@@ -24,10 +24,10 @@
         </div>
 
         <!-- 每页条数按高度算，正好放满，不出纵向滚动条；选中 PI 或单据都带单据编号列；
-             各列单行完整显示、不截断：列宽按表头与本页各行的值量出（w），总宽超出右侧时表格左右滑动；
+             各列单行完整显示、不截断：列宽按表头与本页各行的值量出（w），总宽超出右侧时表格左右滑动，横向滚动条一直显示；
              物料编码前为附件项次、后为 ERP行号；流水号后为十进制流水号；行按附件项次从小到大（后台排好，与下载文件同一顺序） -->
         <div ref="box" class="ap-table">
-          <el-table v-loading="sns.state.loading" :data="sns.items.value" size="small" class="fit-table" :empty-text="t('common.empty')">
+          <el-table v-loading="sns.state.loading" :data="sns.items.value" size="small" class="fit-table" scrollbar-always-on :empty-text="t('common.empty')">
             <el-table-column prop="pi_no" label="PI" :min-width="w.pi" />
             <el-table-column prop="bill_no" :label="t('common.billNo')" :min-width="w.bill" />
             <el-table-column :label="t('common.attachNo')" :min-width="w.attach"><template #default="{ row }">{{ row.attach_no || "—" }}</template></el-table-column>

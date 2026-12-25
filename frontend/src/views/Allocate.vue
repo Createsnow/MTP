@@ -111,7 +111,8 @@
                   </div>
                   <!-- 只渲染滚动到的附近几十行，其余等高占位（useRowWindow）；收起的单据不渲染 -->
                   <div v-if="!isFolded(b.bill_no)" :data-rows="b.bill_no" :style="rowsWin.holdStyle(b.bill_no)">
-                    <el-table v-if="winRows(b)" :data="winRows(b)!" size="small" class="lines" row-key="key">
+                    <!-- 放不下时左右滑动：横向滚动条一直显示（scrollbar-always-on），不用鼠标移上去才出现 -->
+                    <el-table v-if="winRows(b)" :data="winRows(b)!" size="small" class="lines" row-key="key" scrollbar-always-on>
                       <el-table-column width="40" class-name="el-table-column--selection" label-class-name="el-table-column--selection">
                         <template #header>
                           <el-checkbox size="small" :model-value="!!marks.get(b.bill_no)?.all" :indeterminate="!!marks.get(b.bill_no)?.some"
