@@ -25,7 +25,7 @@
         <!-- 网格与纵轴刻度 -->
         <g v-for="g in grid" :key="g.v">
           <line :x1="ML" :x2="w - MR" :y1="g.y" :y2="g.y" class="grid" :class="{ base: g.v === 0 }" />
-          <text :x="ML - 6" :y="g.y + 4" text-anchor="end" class="axis">{{ short(g.v) }}</text>
+          <text :x="ML - 6" :y="g.y + 4" text-anchor="end" class="axis ya">{{ short(g.v) }}</text>
         </g>
         <!-- 悬停列底色（新增）/ 十字竖线（每日累计） -->
         <rect v-if="hover >= 0 && !cum" :x="x(hover) - step / 2" :y="MT" :width="step" :height="ph" class="hov" />
@@ -106,7 +106,9 @@ function onMode() {
 /** 分类色按固定顺序给到组织（按全部组织编码排序后的位置），不随名次、时段变；第 9 个起为灰色 */
 const PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 const OTHER = "#94a3b8";
-const ML = 48;
+/** 左边距放得下纵轴刻度标签：按标签实际渲染的宽度量（英文、越南文的「×10k」比「万」宽），至少 48（中文时不变） */
+const yLabelW = ref(0);
+const ML = computed(() => Math.max(48, Math.ceil(yLabelW.value) + 10));
 const MR = 12;
 const MT = 10;
 const MB = 24;
@@ -150,9 +152,9 @@ const series = computed<any[]>(() => (ready.value ? data.value?.series || [] : [
 const legend = computed(() => series.value.map((s) => ({ code: s.factory_code, name: s.factory_name, color: colorOf.value[s.factory_code] })));
 const n = computed(() => (ready.value ? data.value?.labels || [] : []).length);
 const hasAny = computed(() => (data.value?.totals || []).some((v: number) => v > 0) || prevArr.value.some((v: number) => v > 0));
-const step = computed(() => (n.value ? (w.value - ML - MR) / n.value : 0));
+const step = computed(() => (n.value ? (w.value - ML.value - MR) / n.value : 0));
 const every = computed(() => Math.max(1, Math.ceil(40 / Math.max(1, step.value))));
-const x = (i: number) => ML + step.value * (i + 0.5);
+const x = (i: number) => ML.value + step.value * (i + 0.5);
 /** 横轴标签：每隔 every 个显示一个，最后一格总显示；离最后一格太近的那个让位，免得重叠（本年按日累计时格子很密）。
  *  格子窄（< 30px）时最后一格的标签靠右对齐、向左占满一个标签宽，前一个标签要让得更远 */
 const showTick = (i: number) => i === n.value - 1 || (i % every.value === 0 && n.value - 1 - i >= every.value * (step.value < 30 ? 1.6 : 0.8));
@@ -168,6 +170,15 @@ const yMax = computed(() => {
 });
 const y = (v: number) => MT + ph.value - (v / yMax.value) * ph.value;
 const grid = computed(() => [0, 0.25, 0.5, 0.75, 1].map((f) => ({ v: Math.round(yMax.value * f), y: y(yMax.value * f) })));
+/** 纵轴刻度标签的文字、语言或大屏字号变了，等页面更新后重量一次标签宽度 */
+watch(
+  () => [grid.value.map((g) => short(g.v)).join("|"), props.big, w.value > 0],
+  () => {
+    const els = box.value?.querySelectorAll<SVGTextElement>("text.ya") || [];
+    yLabelW.value = Math.max(0, ...Array.from(els, (el) => el.getComputedTextLength()));
+  },
+  { flush: "post" },
+);
 
 /** 顶端 4px 圆角的矩形路径（只圆上边，底边贴基线） */
 function topRounded(x0: number, y0: number, bw: number, bh: number, r: number) {
