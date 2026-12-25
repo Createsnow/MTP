@@ -1,7 +1,8 @@
 <template>
   <!-- 分配趋势（口径同排行榜：按分配，分配后才算）。两种看法：
        新增 = 各组织按时段分格堆叠（今日按时、本周/本月按日、本年按月），虚线为上期同期合计；
-       每日累计 = 各组织一条折线，从时段起点逐格累加（本年也按日），最后一点即排行榜上的数；只看一个组织时虚线为上期同期累计 -->
+       每日累计 = 各组织一条折线，从时段起点逐格累加（本年也按日），最后一点即排行榜上的数；只看一个组织时虚线为上期同期累计。
+       2026-12-25：排行榜左右分栏时由排行榜给图高、不列组织图例（排行里的色点即图例），鼠标停在排行某组织上时突出该组织；大屏为深色 -->
   <div class="trend" :class="{ big }">
     <div class="trend-head">
       <span class="trend-title">
@@ -13,7 +14,9 @@
         <span v-if="cum" class="muted note">{{ t("dashboard.trend.cumNote") }}</span>
       </span>
       <div class="legend">
-        <span v-for="s in legend" :key="s.code" class="lg"><i class="sw" :class="{ ln: cum }" :style="{ background: s.color }" />{{ s.name }}</span>
+        <template v-if="!hideLegend">
+          <span v-for="s in legend" :key="s.code" class="lg"><i class="sw" :class="{ ln: cum }" :style="{ background: s.color }" />{{ s.name }}</span>
+        </template>
         <span v-if="prevPts" class="lg"><i class="sw line" />{{ prevName }}</span>
       </div>
     </div>
@@ -30,7 +33,7 @@
         <template v-if="!cum">
           <!-- 堆叠柱：段间留 2px 白缝，顶端圆角 -->
           <g v-for="(b, i) in bars" :key="i">
-            <path v-for="seg in b" :key="seg.code" :d="seg.d" :fill="seg.color" />
+            <path v-for="seg in b" :key="seg.code" :d="seg.d" :fill="seg.color" :opacity="dim(seg.code)" />
           </g>
         </template>
         <!-- 上期同期（新增：合计；每日累计：只看一个组织时该组织的累计） -->
@@ -40,12 +43,13 @@
         </template>
         <template v-else>
           <!-- 各组织累计折线：2px，颜色按组织固定；只有一格时画点 -->
-          <polyline v-for="l in lines" :key="l.code" :points="l.pts" class="cum-line" :stroke="l.color" />
+          <polyline v-for="l in lines" :key="l.code" :points="l.pts" class="cum-line" :class="{ hl: highlight === l.code }" :stroke="l.color"
+            :opacity="dim(l.code)" />
           <template v-if="n === 1">
-            <circle v-for="l in lines" :key="'o' + l.code" :cx="x(0)" :cy="y(l.cum[0])" r="4" :fill="l.color" class="dot" />
+            <circle v-for="l in lines" :key="'o' + l.code" :cx="x(0)" :cy="y(l.cum[0])" r="4" :fill="l.color" :opacity="dim(l.code)" class="dot" />
           </template>
           <template v-if="hover >= 0">
-            <circle v-for="l in lines" :key="'h' + l.code" :cx="x(hover)" :cy="y(l.cum[hover])" r="4.5" :fill="l.color" class="dot" />
+            <circle v-for="l in lines" :key="'h' + l.code" :cx="x(hover)" :cy="y(l.cum[hover])" r="4.5" :fill="l.color" :opacity="dim(l.code)" class="dot" />
           </template>
         </template>
         <!-- 横轴标签（格子密时隔几个显示一个） -->
@@ -74,7 +78,20 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "@/api";
 
-const props = defineProps<{ period: string; factoryCode: string | null; codes: string[]; big?: boolean }>();
+const props = defineProps<{
+  period: string;
+  factoryCode: string | null;
+  codes: string[];
+  big?: boolean;
+  /** 图高（px，含横轴）；不给时普通 220、大屏 300 */
+  height?: number;
+  /** 不列组织图例（上期虚线的说明照常显示） */
+  hideLegend?: boolean;
+  /** 突出的组织：其余组织的线、柱变淡 */
+  highlight?: string | null;
+}>();
+/** 组织配色（编码 → 颜色）有变化时通知，排行榜据此给组织标色点 */
+const emit = defineEmits<{ colors: [map: Record<string, string>] }>();
 /** 口径固定按分配（与排行榜相同）；接口另支持 gen，首页不用 */
 const BASIS = "alloc";
 const { t } = useI18n();
@@ -98,7 +115,7 @@ const data = ref<any>(null);
 const box = ref<HTMLElement | null>(null);
 const w = ref(0);
 const hover = ref(-1);
-const H = computed(() => (props.big ? 300 : 220));
+const H = computed(() => props.height ?? (props.big ? 300 : 220));
 const ph = computed(() => H.value - MT - MB);
 
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString();
@@ -125,6 +142,10 @@ const colorOf = computed(() => {
   all.forEach((c, i) => (m[c] = PALETTE[i] || OTHER));
   return m;
 });
+// 按内容比较：配色对象每次重算都是新的，内容不变时不通知
+watch(() => JSON.stringify(colorOf.value), () => emit("colors", colorOf.value), { immediate: true });
+/** 有突出的组织时，其余组织的线、柱、点变淡 */
+const dim = (code: string) => (props.highlight && props.highlight !== code ? 0.16 : 1);
 const series = computed<any[]>(() => (ready.value ? data.value?.series || [] : []));
 const legend = computed(() => series.value.map((s) => ({ code: s.factory_code, name: s.factory_name, color: colorOf.value[s.factory_code] })));
 const n = computed(() => (ready.value ? data.value?.labels || [] : []).length);
@@ -132,8 +153,9 @@ const hasAny = computed(() => (data.value?.totals || []).some((v: number) => v >
 const step = computed(() => (n.value ? (w.value - ML - MR) / n.value : 0));
 const every = computed(() => Math.max(1, Math.ceil(40 / Math.max(1, step.value))));
 const x = (i: number) => ML + step.value * (i + 0.5);
-/** 横轴标签：每隔 every 个显示一个，最后一格总显示；离最后一格太近的那个让位，免得重叠（本年按日累计时格子很密） */
-const showTick = (i: number) => i === n.value - 1 || (i % every.value === 0 && n.value - 1 - i >= every.value * 0.8);
+/** 横轴标签：每隔 every 个显示一个，最后一格总显示；离最后一格太近的那个让位，免得重叠（本年按日累计时格子很密）。
+ *  格子窄（< 30px）时最后一格的标签靠右对齐、向左占满一个标签宽，前一个标签要让得更远 */
+const showTick = (i: number) => i === n.value - 1 || (i % every.value === 0 && n.value - 1 - i >= every.value * (step.value < 30 ? 1.6 : 0.8));
 
 /** 纵轴上限取「好看」的整数：1、2、2.5、5 × 10^k */
 const yMax = computed(() => {
@@ -221,6 +243,7 @@ defineExpose({ load });
 .sw.ln { height: 2px; width: 14px; border-radius: 1px; }
 .cross { stroke: #94a3b8; stroke-width: 1; }
 .cum-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.cum-line.hl { stroke-width: 3; }
 .dot { stroke: #fff; stroke-width: 2; pointer-events: none; }
 .inc { margin-left: 6px; font-weight: 400; color: #64748b; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--app-text, #334155); }
@@ -244,4 +267,15 @@ defineExpose({ load });
 .big .trend-title { font-size: 16px; }
 .big .legend { font-size: 14px; }
 .big .axis { font-size: 13px; }
+/* 大屏为深色（底色、文字与 Element Plus 组件的配色由看板一层统一换，见 Dashboard.vue）：这里只改图里写死的浅色 */
+.big .grid { stroke: #1e293b; }
+.big .grid.base { stroke: #475569; }
+.big .axis { fill: #94a3b8; }
+.big .hov { fill: #1e293b; }
+.big .prev { stroke: #94a3b8; }
+.big .prev-dot { fill: #94a3b8; stroke: #111a2e; }
+.big .sw.line { border-top-color: #94a3b8; }
+.big .dot { stroke: #111a2e; }
+.big .inc { color: #94a3b8; }
+.big .tip { background: #0f172a; border-color: #334155; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
 </style>

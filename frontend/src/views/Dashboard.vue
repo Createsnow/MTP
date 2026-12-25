@@ -57,7 +57,7 @@
       </div>
     </div>
 
-    <!-- 管理看板：排行榜 + 各组织状况；「大屏」时整块全屏、字号放大、时段自动轮换 -->
+    <!-- 管理看板：排行榜 + 各组织状况；「大屏」时整块全屏、深色、字号放大、时段自动轮换（可暂停） -->
     <div ref="boardRef" class="board" :class="{ big }">
       <div v-if="big" class="board-head">
         <span class="board-name">{{ t("dashboard.big.title") }}</span>
@@ -377,10 +377,43 @@ usePageRefresh(refresh, { interval: 60_000 });
 .link { cursor: pointer; }
 .ov-foot .link:hover, .ov-chip.link:hover, .alarm-bar__item.link:hover { text-decoration: underline; }
 .board { display: flex; flex-direction: column; gap: 16px; }
-.board.big { position: fixed; inset: 0; z-index: 2000; overflow: auto; padding: 18px 24px; background: #eef2f7; }
+/* 大屏：铺满窗口的深色看板（2026-12-25 起深色）。在看板这一层换掉配色变量，排行榜、趋势图、各组织状况及其中的 Element Plus 组件随之变深色；
+   各组件里写死的浅色（条形、奖牌、图表网格、异常标签等）在各自的 .big 样式里改 */
+.board.big {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  overflow: auto;
+  padding: 18px 24px;
+  background: #0b1220;
+  color: var(--app-text);
+  --app-surface: #111a2e;
+  --app-line: #1e293b;
+  --app-text: #e2e8f0;
+  --app-muted: #94a3b8;
+  --el-bg-color: #111a2e;
+  --el-fill-color: #1e293b;
+  --el-fill-color-light: #16223b;
+  --el-fill-color-lighter: #16223b;
+  --el-fill-color-blank: #16223b;
+  --el-border-color: #334155;
+  --el-border-color-light: #1e293b;
+  --el-border-color-lighter: #1e293b;
+  --el-text-color-primary: #e2e8f0;
+  --el-text-color-regular: #cbd5e1;
+  --el-text-color-secondary: #94a3b8;
+  --el-color-primary: #3b82f6;
+  --el-color-primary-light-3: #2e63ba;
+  --el-color-primary-light-5: #264e92;
+  --el-color-primary-light-7: #1e396a;
+  --el-color-primary-light-8: #192f56;
+  --el-color-primary-light-9: #152442;
+  --el-color-primary-dark-2: #629bf8;
+  --el-mask-color: rgba(11, 18, 32, 0.6);
+}
 .board-head { display: flex; justify-content: space-between; align-items: baseline; }
-.board-name { font-size: 24px; font-weight: 700; color: #0f172a; letter-spacing: 0.04em; }
-.board-clock { font-size: 18px; color: #475569; }
+.board-name { font-size: 24px; font-weight: 700; color: #e2e8f0; letter-spacing: 0.04em; }
+.board-clock { font-size: 18px; color: #94a3b8; }
 .pend-tabs :deep(.el-tabs__header) { margin-bottom: 8px; }
 .cnt { margin-left: 6px; padding: 0 6px; line-height: 18px; border-radius: 9px; font-size: 12px; color: #b91c1c; background: #fee2e2; }
 </style>

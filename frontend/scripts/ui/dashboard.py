@@ -66,13 +66,11 @@ M = {
 "dashboard.rank.period.year": ("本年", "This year", "Năm nay"),
 "dashboard.rank.since": ("自 {time}（{tz}）起", "Since {time} ({tz})", "Từ {time} ({tz})"),
 "dashboard.rank.sumPis": ("PI 数", "PIs", "Số PI"),
-"dashboard.rank.byOrg": ("生产组织排行", "Production org ranking", "Xếp hạng tổ chức sản xuất"),
 "dashboard.rank.prev.today": ("昨日同期", "same time yesterday", "cùng kỳ hôm qua"),
 "dashboard.rank.prev.week": ("上周同期", "same time last week", "cùng kỳ tuần trước"),
 "dashboard.rank.prev.month": ("上月同期", "same time last month", "cùng kỳ tháng trước"),
 "dashboard.rank.prev.year": ("去年同期", "same time last year", "cùng kỳ năm trước"),
 "dashboard.rank.showAll": ("看全部组织", "Show all orgs", "Xem tất cả tổ chức"),
-"dashboard.rank.no": ("名次", "Rank", "Hạng"),
 "dashboard.rank.empty": ("本时段没有生成", "Nothing generated in this period", "Không có SN nào được tạo trong khoảng này"),
 "dashboard.trend.unit.today": ("小时", "hour", "giờ"),
 "dashboard.trend.unit.week": ("日", "day", "ngày"),
@@ -83,12 +81,15 @@ M = {
 "dashboard.trend.wan": ("万", "×10k", "×10k"),
 "dashboard.trend.aria": ("各生产组织 SN 分配数趋势图", "Chart of SNs allocated by production org over time", "Biểu đồ số SN đã phân bổ theo tổ chức sản xuất"),
 # 排行榜（2026-12-10 起只排生产组织：SN 数按分配后才算、PI 数）；dashboard.rank.alloc.* 为按分配的词条
-"dashboard.rank.orgHelp": ("按生产组织排名，页签切换按 PI 数或 SN 号分配数排名（相同时另一项多的在前）。\nSN 号分配数 = 分配到该组织的 SN 枚数（分配后才算，按分配时间；生成了还没分配的不算，SN 导入的号也要分配后才算），与首页「今日 · 分配」同一口径；分配后再删号、转单、转组织不回改。\nPI 数 = 本时段分配到该组织的 PI 个数。\n时段（本周从周一起）按页面时区；全部生产组织都列出，不限授权组织。点一个组织，下方趋势图只看该组织。",
-  "Production orgs ranked by PIs or by SNs allocated (switch with the tabs; ties go to the org with more of the other).\nSNs allocated = SNs allocated to the org (counted only once allocated, by allocation time; generated but unallocated SNs do not count, and imported SNs count once allocated). Same basis as Today · Allocated; later deletions and transfers do not change past figures.\nPIs = PIs allocated to the org in the period.\nPeriods (weeks start Monday) use the page time zone; all production orgs are listed regardless of authorization. Click an org to show only its trend below.",
-  "Xếp hạng tổ chức sản xuất theo số PI hoặc số SN đã phân bổ (chuyển bằng các thẻ; bằng nhau thì tổ chức có chỉ số còn lại lớn hơn xếp trước).\nSố SN đã phân bổ = số SN đã phân bổ cho tổ chức (chỉ tính sau khi phân bổ, theo thời gian phân bổ; SN đã tạo nhưng chưa phân bổ không tính, SN nhập cũng chỉ tính sau khi phân bổ). Giống mục Hôm nay · Đã phân bổ; xóa, chuyển sau đó không làm thay đổi số liệu đã qua.\nSố PI = số PI được phân bổ cho tổ chức trong khoảng này.\nKhoảng thời gian (tuần bắt đầu thứ Hai) theo múi giờ trang; liệt kê mọi tổ chức sản xuất, không giới hạn theo ủy quyền. Bấm một tổ chức để chỉ xem xu hướng của tổ chức đó bên dưới."),
+"dashboard.rank.orgHelp": ("按生产组织排名，「排名依据」切换按 PI 数或 SN 号分配数排名（相同时另一项多的在前）。\nSN 号分配数 = 分配到该组织的 SN 枚数（分配后才算，按分配时间；生成了还没分配的不算，SN 导入的号也要分配后才算），与首页「今日 · 分配」同一口径；分配后再删号、转单、转组织不回改。\nPI 数 = 本时段分配到该组织的 PI 个数。\n时段（本周从周一起）按页面时区；全部生产组织都列出，不限授权组织。点一个组织，趋势图只看该组织。",
+  "Production orgs ranked by PIs or by SNs allocated (switch with Rank by; ties go to the org with more of the other).\nSNs allocated = SNs allocated to the org (counted only once allocated, by allocation time; generated but unallocated SNs do not count, and imported SNs count once allocated). Same basis as Today · Allocated; later deletions and transfers do not change past figures.\nPIs = PIs allocated to the org in the period.\nPeriods (weeks start Monday) use the page time zone; all production orgs are listed regardless of authorization. Click an org to show only its trend.",
+  "Xếp hạng tổ chức sản xuất theo số PI hoặc số SN đã phân bổ (chuyển ở mục Xếp hạng theo; bằng nhau thì tổ chức có chỉ số còn lại lớn hơn xếp trước).\nSố SN đã phân bổ = số SN đã phân bổ cho tổ chức (chỉ tính sau khi phân bổ, theo thời gian phân bổ; SN đã tạo nhưng chưa phân bổ không tính, SN nhập cũng chỉ tính sau khi phân bổ). Giống mục Hôm nay · Đã phân bổ; xóa, chuyển sau đó không làm thay đổi số liệu đã qua.\nSố PI = số PI được phân bổ cho tổ chức trong khoảng này.\nKhoảng thời gian (tuần bắt đầu thứ Hai) theo múi giờ trang; liệt kê mọi tổ chức sản xuất, không giới hạn theo ủy quyền. Bấm một tổ chức để chỉ xem xu hướng của tổ chức đó."),
 "dashboard.rank.metric.pis": ("PI 数", "PIs", "Số PI"),
 "dashboard.rank.metric.qty": ("SN 号分配数", "SNs allocated", "Số SN đã phân bổ"),
 "dashboard.rank.orgTrendHint": ("点组织只看其趋势", "Click an org to see only its trend", "Bấm tổ chức để chỉ xem xu hướng"),
+# 排行榜左右分栏（2026-12-25）
+"dashboard.rank.basis": ("排名依据", "Rank by", "Xếp hạng theo"),
+"dashboard.rank.only": ("只看 {name}", "Only {name}", "Chỉ xem {name}"),
 "dashboard.rank.alloc.sumQty": ("SN 号分配数", "SNs allocated", "Số SN đã phân bổ"),
 "dashboard.rank.alloc.empty": ("本时段没有分配", "Nothing allocated in this period", "Không có SN nào được phân bổ trong khoảng này"),
 # 趋势：新增（堆叠柱）/ 每日累计（各组织折线，2026-12-10）
@@ -120,4 +121,8 @@ M = {
 "dashboard.big.enter": ("大屏", "Big screen", "Màn hình lớn"),
 "dashboard.big.exit": ("退出大屏", "Exit big screen", "Thoát màn hình lớn"),
 "dashboard.big.title": ("SN 生成看板", "SN generation board", "Bảng theo dõi tạo SN"),
+# 大屏轮换进度与暂停（2026-12-25）
+"dashboard.big.next": ("下一个：{next}", "Next: {next}", "Tiếp theo: {next}"),
+"dashboard.big.pause": ("暂停轮换", "Pause rotation", "Tạm dừng luân phiên"),
+"dashboard.big.resume": ("继续轮换", "Resume rotation", "Tiếp tục luân phiên"),
 }

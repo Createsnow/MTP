@@ -89,4 +89,10 @@ load(false);
 /* 合计行：浅底加粗，与各组织行区分 */
 :deep(.total-row) td.el-table__cell { background: #f8fafc; font-weight: 600; }
 .big .fun, .big .alr-i, .big .ok-tag { font-size: 14px; }
+/* 大屏为深色（2026-12-25；底色、文字与表格配色由看板一层统一换，见 Dashboard.vue）：这里只改写死的浅色 */
+.big .fun .arrow { color: #64748b; }
+.big .alr-i { color: #cbd5e1; background: #1e293b; }
+.big .alr-i.on { color: #fecaca; background: rgba(220, 38, 38, 0.22); }
+.big .ok-tag { color: #86efac; background: rgba(22, 163, 74, 0.18); }
+.big :deep(.total-row) td.el-table__cell { background: #16223b; }
 </style>

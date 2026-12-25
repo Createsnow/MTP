@@ -661,7 +661,6 @@
       },
       "since": "Since {time} ({tz})",
       "sumPis": "PIs",
-      "byOrg": "Production org ranking",
       "prev": {
         "today": "same time yesterday",
         "week": "same time last week",
@@ -669,14 +668,15 @@
         "year": "same time last year"
       },
       "showAll": "Show all orgs",
-      "no": "Rank",
       "empty": "Nothing generated in this period",
-      "orgHelp": "Production orgs ranked by PIs or by SNs allocated (switch with the tabs; ties go to the org with more of the other).\nSNs allocated = SNs allocated to the org (counted only once allocated, by allocation time; generated but unallocated SNs do not count, and imported SNs count once allocated). Same basis as Today · Allocated; later deletions and transfers do not change past figures.\nPIs = PIs allocated to the org in the period.\nPeriods (weeks start Monday) use the page time zone; all production orgs are listed regardless of authorization. Click an org to show only its trend below.",
+      "orgHelp": "Production orgs ranked by PIs or by SNs allocated (switch with Rank by; ties go to the org with more of the other).\nSNs allocated = SNs allocated to the org (counted only once allocated, by allocation time; generated but unallocated SNs do not count, and imported SNs count once allocated). Same basis as Today · Allocated; later deletions and transfers do not change past figures.\nPIs = PIs allocated to the org in the period.\nPeriods (weeks start Monday) use the page time zone; all production orgs are listed regardless of authorization. Click an org to show only its trend.",
       "metric": {
         "pis": "PIs",
         "qty": "SNs allocated"
       },
       "orgTrendHint": "Click an org to see only its trend",
+      "basis": "Rank by",
+      "only": "Only {name}",
       "alloc": {
         "sumQty": "SNs allocated",
         "empty": "Nothing allocated in this period"
@@ -728,7 +728,10 @@
     "big": {
       "enter": "Big screen",
       "exit": "Exit big screen",
-      "title": "SN generation board"
+      "title": "SN generation board",
+      "next": "Next: {next}",
+      "pause": "Pause rotation",
+      "resume": "Resume rotation"
     }
   },
   "dupSn": {
