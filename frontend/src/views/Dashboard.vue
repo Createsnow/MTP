@@ -13,32 +13,47 @@
       <el-button link type="danger" class="alarm-bar__more" @click="toAlarm">{{ t("dashboard.ov.toAlarm") }}</el-button>
     </div>
 
-    <!-- 概览：在途（当前号池里还没交付完的号）、今日作业；可点的数字跳到对应页面 -->
-    <div class="ov">
-      <div class="ov-card">
-        <div class="ov-h"><span>{{ t("dashboard.ov.flow") }}<HelpTip :content="t('dashboard.ov.flowHelp')" /></span></div>
-        <div class="ov-nums">
-          <div v-for="k in flowKpis" :key="k.key" class="ov-n" :class="{ link: !!k.to }" @click="go(k.to)">
-            <div class="v num">{{ num(k.value) }}</div>
-            <div class="l">{{ k.label }}</div>
+    <!-- 概览（2026-12-25）：只看业务层面，已分配 = 已交付业务方（不分 MES 是否收到）。
+         上排左「SN 总量」（当前，各带今日变化），右「今日作业」（较昨日同一时段）；下面近 7 天每日生成与分配；
+         可点的数字跳到对应页面 -->
+    <div class="ov-card">
+      <div class="ov-top">
+        <div class="ov-g">
+          <div class="ov-h">
+            <span class="ov-t">{{ t("dashboard.ov.totals") }}</span><span class="muted ov-sub">{{ t("dashboard.ov.now") }}</span><HelpTip :content="t('dashboard.ov.help')" />
+          </div>
+          <div class="ov-row">
+            <div v-for="k in totalKpis" :key="k.key" class="ov-n" :class="{ link: !!k.to }" @click="go(k.to)">
+              <div class="l">{{ k.label }}</div>
+              <div class="v num">{{ num(k.value) }}</div>
+              <div class="s num">{{ t("dashboard.ov.pisBills", { pis: num(k.pis), bills: num(k.bills) }) }}</div>
+              <div class="chg">
+                <span v-for="c in k.chg" :key="c.kind" class="chip num"><i :class="c.kind" />{{ c.text }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ov-g sep">
+          <div class="ov-h">
+            <span class="ov-t">{{ t("dashboard.today") }}</span><span class="muted ov-sub">{{ t("dashboard.todaySince", { time: fmt(data?.today_start, false), tz: tzLabel(data?.tz_offset_min) }) }}</span>
+          </div>
+          <div class="ov-row">
+            <div v-for="r in todayMain" :key="r.key" class="ov-n">
+              <div class="l"><i :class="r.kind" />{{ r.label }}</div>
+              <div class="v num">{{ num(r.qty) }}</div>
+              <div class="s num">{{ t("dashboard.ov.pisBills", { pis: num(r.pis), bills: num(r.bills) }) }}</div>
+              <div class="dl">
+                <template v-if="r.delta"><span class="delta num">{{ r.delta }}</span><span class="muted">{{ t("dashboard.ov.vsPrev") }}</span></template>
+                <span v-else class="muted">{{ t("dashboard.ov.noPrev") }}</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-
-      <div class="ov-card">
-        <div class="ov-h">
-          <span>{{ t("dashboard.today") }}</span>
-          <span class="muted ov-since">{{ t("dashboard.todaySince", { time: fmt(data?.today_start, false), tz: tzLabel(data?.tz_offset_min) }) }}</span>
-        </div>
-        <div class="ov-nums">
-          <div v-for="r in todayRows" :key="r.key" class="ov-n">
-            <div class="v num">{{ num(r.qty) }}</div>
-            <div class="l">{{ r.label }}</div>
-          </div>
-        </div>
-        <div v-if="footKpis.length" class="ov-foot muted">
-          <span v-for="k in footKpis" :key="k.key" :class="{ link: !!k.to }" @click="go(k.to)">{{ k.label }} <b class="num">{{ num(k.value) }}</b></span>
-        </div>
+      <DailyFlow :days="data?.daily7?.days || []" :gen="data?.daily7?.SN_GENERATE || []" :alloc="data?.daily7?.SN_ALLOCATE || []" />
+      <div class="ov-foot muted">
+        <span>{{ t("dashboard.ov.xferToday") }} <b class="num">{{ num(xfer.qty) }}</b>{{ t("dashboard.ov.prevParen", { n: num(xfer.prev) }) }}</span>
+        <span v-for="k in footKpis" :key="k.key" :class="{ link: !!k.to }" @click="go(k.to)">{{ k.label }} <b class="num">{{ num(k.value) }}</b></span>
       </div>
     </div>
 
@@ -165,13 +180,14 @@ import { api } from "@/api";
 import { useAuthStore } from "@/stores/auth";
 import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
-import { BATCH_RESULT_TYPE, batchResultLabel, batchSourceLabel, batchTypeLabel, statusLabel } from "@/constants";
+import { BATCH_RESULT_TYPE, batchResultLabel, batchSourceLabel, batchTypeLabel } from "@/constants";
 import { tzLabel } from "@/utils/time";
 import { CircleCheckFilled, WarningFilled } from "@element-plus/icons-vue";
 import HelpTip from "@/components/HelpTip.vue";
 import PageHead from "@/components/PageHead.vue";
 import GenRank from "@/views/dashboard/GenRank.vue";
 import OrgStatus from "@/views/dashboard/OrgStatus.vue";
+import DailyFlow from "@/views/dashboard/DailyFlow.vue";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -186,19 +202,31 @@ const big = ref(false);
 const clock = ref("");
 
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString();
-// 统计范围与「在途数字可能有延迟」一起收进标题旁的问号
+// 统计范围与「数字可能有延迟」一起收进标题旁的问号
 const scopeDesc = computed(() => `${store.bound ? t("dashboard.scopeFactory", { f: store.scopeNames }) : t("dashboard.scopeAll")}\n${t("dashboard.delayNote")}`);
 
-type Kpi = { key: string; label: string; value: number | undefined; to?: string; alarm?: boolean };
+type Chg = { kind: "in" | "out"; text: string };
+type Kpi = { key: string; label: string; value: number | undefined; to?: string; alarm?: boolean; pis?: number; bills?: number; chg?: Chg[] };
 const kpis = computed<Kpi[]>(() => {
   const d = data.value || {};
-  const c = d.status_counts || {};
   const alerts = Object.values(d.delivery_alerts || {}).reduce((a: number, b) => a + Number(b || 0), 0);
   const rows: Kpi[] = [];
-  if ("PENDING_ALLOC" in c) rows.push({ key: "PENDING_ALLOC", label: statusLabel("PENDING_ALLOC"), value: c.PENDING_ALLOC, to: "/allocate" });
+  const al = d.alloc || {};
+  // SN 总量：只看业务层面（待分配、已分配 = 已交付业务方、累计生成），各给 SN 数、PI 数、单据数与今日变化；
+  // 推送、回执等交付过程不在这里
+  const gen = num(d.today?.SN_GENERATE);
+  const alloc = num(d.today?.SN_ALLOCATE);
+  if (al.pending) {
+    rows.push({
+      key: "pending", label: t("dashboard.ov.pending"), value: al.pending.qty, pis: al.pending.pis, bills: al.pending.bills, to: "/allocate",
+      chg: [{ kind: "in", text: t("dashboard.ov.chgGen", { n: gen }) }, { kind: "out", text: t("dashboard.ov.chgAllocOut", { n: alloc }) }],
+    });
+  }
   rows.push(
-    { key: "TO_PUSH", label: statusLabel("TO_PUSH"), value: c.TO_PUSH },
-    { key: "ALLOCATED", label: statusLabel("ALLOCATED"), value: c.ALLOCATED, to: "/allocate" },
+    {
+      key: "allocated", label: t("dashboard.ov.allocated"), value: al.allocated?.qty, pis: al.allocated?.pis, bills: al.allocated?.bills, to: "/allocate?tab=ALLOCATED",
+      chg: [{ kind: "out", text: t("dashboard.ov.chgAllocIn", { n: alloc }) }],
+    },
     { key: "suspended", label: t("dashboard.suspended"), value: d.suspended, alarm: true },
     { key: "interrupted", label: t("dashboard.pushInterrupted"), value: d.push_interrupted, alarm: true, to: "/query?tab=delivery" },
     { key: "pull", label: t("dashboard.pullUnconfirmed"), value: d.pull_unconfirmed, alarm: true, to: "/query?tab=delivery" },
@@ -206,16 +234,20 @@ const kpis = computed<Kpi[]>(() => {
   );
   if (store.canAct) rows.push({ key: "oalerts", label: t("dashboard.orderAlertKpi"), value: d.order_alerts, alarm: true, to: "/orders?tab=alerts" });
   if (store.canAct) rows.push({ key: "running", label: t("dashboard.runningJobs"), value: d.running_jobs, to: "/generate" });
-  if (d.total_generated !== null && d.total_generated !== undefined) rows.push({ key: "total", label: t("dashboard.totalGenerated"), value: d.total_generated });
+  if (d.total_generated !== null && d.total_generated !== undefined) {
+    rows.push({
+      key: "total", label: t("dashboard.totalGenerated"), value: d.total_generated, pis: d.total_pb?.pis, bills: d.total_pb?.bills,
+      chg: [{ kind: "in", text: t("dashboard.ov.chgGen", { n: gen }) }],
+    });
+  }
   // 审计员只有 SN 查询（明细页签，可导出）：已分配跳 SN 查询，其他跳转不给
-  return store.canAct ? rows : rows.map((r) => (r.to?.startsWith("/query") || r.key === "ALLOCATED" ? { ...r, to: "/query" } : { ...r, to: undefined }));
+  return store.canAct ? rows : rows.map((r) => (r.to?.startsWith("/query") || r.key === "allocated" ? { ...r, to: "/query" } : { ...r, to: undefined }));
 });
 
-/** 分组：在途（当前号池里还没交付完的号：待分配、待推送）、今日卡片底部（累计生成、生成中任务）、异常（页面底部；不为 0 的另在页头下方提醒）。
- *  已分配（不对接 MES 的组织，分配后不再变化，只增不减）不算在途，不在首页上方显示；各组织状况的交付进度里有分配数。 */
-const FLOW = ["PENDING_ALLOC", "TO_PUSH"];
-const FOOT = ["total", "running"];
-const flowKpis = computed(() => kpis.value.filter((k) => FLOW.includes(k.key)));
+/** 分组：SN 总量（待分配、已分配、累计生成）、概览底部（生成中任务）、异常（页面底部；不为 0 的另在页头下方提醒） */
+const TOTALS = ["pending", "allocated", "total"];
+const FOOT = ["running"];
+const totalKpis = computed(() => kpis.value.filter((k) => TOTALS.includes(k.key)));
 const footKpis = computed(() => kpis.value.filter((k) => FOOT.includes(k.key)));
 const alarmKpis = computed(() => kpis.value.filter((k) => k.alarm));
 const alarmOn = computed(() => alarmKpis.value.filter((k) => (k.value || 0) > 0));
@@ -226,18 +258,24 @@ function toAlarm() {
   alarmRef.value?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-/** 今日：生成、分配、推送（按确认方式分列）、MES 拉取、转单。 */
-const TODAY_KEYS = ["SN_GENERATE", "SN_ALLOCATE", "CONFIRM_RECEIPT", "CONFIRM_MANUAL", "SN_PULL", "TRANSFER_BILL"];
-const todayRows = computed(() => {
-  const today: Record<string, number> = data.value?.today || {};
-  const keys = [...TODAY_KEYS, ...Object.keys(today).filter((k) => !TODAY_KEYS.includes(k))];
-  return keys.map((k) => ({ key: k, label: todayLabel(k), qty: today[k] ?? 0 }));
-});
-function todayLabel(k: string) {
-  const key = `dashboard.todayItem.${k}`;
-  const s = t(key);
-  return s === key ? k : s;
+/** 今日作业：生成（含 SN 导入）、分配，各给 SN 数、PI 数、单据数与较昨日同一时段的变化；转单放在底部 */
+function deltaText(now: number, prev: number) {
+  if (!prev) return ""; // 昨日同一时段为 0：没有可比的百分比，另写「昨日同时段无」
+  const p = ((now - prev) * 100) / prev;
+  if (Math.abs(p) < 0.05) return t("dashboard.ov.flat");
+  return `${p > 0 ? "↑" : "↓"} ${Math.abs(p).toFixed(1)}%`;
 }
+function todayItem(key: string) {
+  const d = data.value || {};
+  const qty: number = d.today?.[key] ?? 0;
+  const prev: number = d.today_prev?.[key] ?? 0;
+  return { key, qty, prev, pis: d.today_pb?.[key]?.pis ?? 0, bills: d.today_pb?.[key]?.bills ?? 0, delta: deltaText(qty, prev) };
+}
+const todayMain = computed(() => [
+  { ...todayItem("SN_GENERATE"), label: t("dashboard.todayItem.SN_GENERATE"), kind: "in" },
+  { ...todayItem("SN_ALLOCATE"), label: t("dashboard.todayItem.SN_ALLOCATE"), kind: "out" },
+]);
+const xfer = computed(() => todayItem("TRANSFER_BILL"));
 
 /** 大屏：看板整块进浏览器全屏（不支持全屏时铺满窗口）；按 Esc 或「退出大屏」回来 */
 async function setBig(on: boolean) {
@@ -294,14 +332,32 @@ usePageRefresh(refresh, { interval: 60_000 });
 </script>
 
 <style scoped>
-.ov { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr); gap: 16px; }
-@media (max-width: 1100px) { .ov { grid-template-columns: 1fr; } }
 .ov-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; background: var(--app-surface); border: 1px solid var(--app-line); border-radius: 10px; }
-.ov-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 14px; }
-.ov-since { font-weight: 400; font-size: 12px; }
-.ov-nums { display: flex; flex-wrap: wrap; gap: 10px 28px; }
-.ov-n .v { font-size: 22px; font-weight: 700; color: var(--el-color-primary); line-height: 1.2; }
-.ov-n .l { font-size: 12px; color: var(--app-muted); margin-top: 2px; }
+.ov-top { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.ov-g { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ov-g.sep { border-left: 1px solid var(--app-line); padding-left: 22px; margin-left: 4px; }
+@media (max-width: 1100px) {
+  .ov-top { grid-template-columns: 1fr; gap: 14px; }
+  .ov-g.sep { border-left: none; padding-left: 0; margin-left: 0; padding-top: 12px; border-top: 1px dashed var(--app-line); }
+}
+.ov-h { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-weight: 600; font-size: 14px; }
+.ov-t { white-space: nowrap; }
+.ov-sub { font-weight: 400; font-size: 12px; }
+.ov-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; }
+.ov-n { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ov-n .l { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--app-muted); }
+.ov-n .v { font-size: 26px; font-weight: 700; line-height: 1.2; color: var(--el-text-color-primary); white-space: nowrap; }
+.ov-n .s { font-size: 12px; color: var(--el-text-color-regular); white-space: nowrap; }
+.ov-n.link:hover .v { color: var(--el-color-primary); }
+.ov-n .chg { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; }
+.ov-n .dl { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-top: 4px; font-size: 12px; }
+.ov-n .dl > span { white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--el-text-color-primary); white-space: nowrap; }
+.ov-n i { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 2px; }
+.ov-n i.in { background: #257de0; }
+.ov-n i.out { background: #f47230; }
+.delta { padding: 0 6px; border-radius: 4px; line-height: 18px; color: #334155; background: #f1f5f9; }
+@media (max-width: 640px) { .ov-row { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .ov-foot { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 12px; margin-top: auto; padding-top: 10px; border-top: 1px dashed var(--app-line); }
 .ov-foot b { color: var(--el-text-color-primary); margin-left: 2px; }
 .ov-ok { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; font-size: 14px; font-weight: 700; color: #16a34a; }
@@ -319,7 +375,7 @@ usePageRefresh(refresh, { interval: 60_000 });
 .ov-chip.on { color: #b91c1c; background: #fee2e2; }
 .ov-chip b { font-size: 16px; }
 .link { cursor: pointer; }
-.ov-n.link:hover .v, .ov-foot .link:hover, .ov-chip.link:hover, .alarm-bar__item.link:hover { text-decoration: underline; }
+.ov-foot .link:hover, .ov-chip.link:hover, .alarm-bar__item.link:hover { text-decoration: underline; }
 .board { display: flex; flex-direction: column; gap: 16px; }
 .board.big { position: fixed; inset: 0; z-index: 2000; overflow: auto; padding: 18px 24px; background: #eef2f7; }
 .board-head { display: flex; justify-content: space-between; align-items: baseline; }

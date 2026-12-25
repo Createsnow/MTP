@@ -136,3 +136,78 @@ def test_rank_export_alloc_basis(w, api):
     orgs = [list(x) for x in wb.worksheets[0].iter_rows(values_only=True)]
     assert orgs[0] == ["名次", "生产组织编码", "生产组织", "SN 号分配数", "PI 数"]
     assert any(x[1] == a and x[3] == 6 and x[4] == 1 for x in orgs[1:])
+
+
+def test_home_alloc_card(w, api):
+    """首页概览（2026-12-25）：待分配、已分配各自的 SN 数、PI 数、单据数（单据汇总），按授权组织；
+    审计员不看待分配。今日生成、分配另给 PI 数、单据数；累计生成的 PI 数、单据数只给系统管理员。"""
+    from app.modules.sn.services import bill_stats
+
+    a, b = w.org(uid("O")[:10]), w.org(uid("O")[:10])
+    pa, pb, pc = uid("PI"), uid("PI"), uid("PI")
+    w.order(uid("MO"), a, "C1", pa, ("M1", 20))
+    w.order(uid("MO"), a, "C1", pa, ("M1", 5))  # 同一 PI 第二张单据
+    w.order(uid("MO"), b, "C2", pb, ("M1", 15))
+    w.order(uid("MO"), a, "C1", pc, ("M1", 7))  # 只生成、不分配
+    for pi in (pa, pb, pc):
+        ok(w.bind_pi(pi, w.rule("RH" + uid("")[:6].upper(), pi=pi)))
+        w.generate(pi)
+    w.allocate(pa)
+    w.allocate(pb)
+    bill_stats.refresh(budget_seconds=None)
+
+    op_a = w.user(emp("K"), "operator", a)
+    home = ok(api.get("/api/dashboard", op_a))
+    assert home["alloc"] == {
+        "pending": {"qty": 7, "pis": 1, "bills": 1},
+        "allocated": {"qty": 25, "pis": 1, "bills": 2},
+    }, "只算授权组织 a"
+    assert home["status_counts"]["PENDING_ALLOC"] == 7
+    pb_ = home["today_pb"]
+    assert pb_["SN_GENERATE"] == {"pis": 2, "bills": 3}, "组织 a 今日生成 pa（2 张单据）、pc（1 张）"
+    assert pb_["SN_ALLOCATE"] == {"pis": 1, "bills": 2}
+    assert home["today_prev"] == {}, "昨日同一时段没有作业"
+    assert home["total_pb"] is None, "累计生成只给系统管理员"
+
+    au = w.user(emp("K"), "auditor", a)
+    home = ok(api.get("/api/dashboard", au))
+    assert "pending" not in home["alloc"] and home["alloc"]["allocated"]["qty"] == 25, "审计员不看待分配"
+
+    home = ok(api.get("/api/dashboard", w.admin))
+    assert home["alloc"]["allocated"]["qty"] >= 40 and home["alloc"]["pending"]["bills"] >= 1
+    assert home["total_pb"]["pis"] >= 3 and home["total_pb"]["bills"] >= 4, "现有号所在的 PI、单据（不限组织）"
+
+
+def test_home_overview_prev_and_daily7(w, api, sql):
+    """首页概览（2026-12-25）：昨日同一时段的生成、分配枚数，近 7 天每日生成、分配（今天到现在），
+    与「今日」同一口径（成功的操作痕迹，按授权组织）；最后一天即今日的数。"""
+    from datetime import datetime, timedelta
+
+    a = w.org(uid("O")[:10])
+    p1, p2 = uid("PI"), uid("PI")
+    w.order(uid("MO"), a, "C1", p1, ("M1", 10))
+    w.order(uid("MO"), a, "C1", p2, ("M1", 6))
+    for pi in (p1, p2):
+        ok(w.bind_pi(pi, w.rule("RD" + uid("")[:6].upper(), pi=pi)))
+        w.generate(pi)
+        w.allocate(pi)
+    # p2 的生成、分配挪到昨天同一时刻：落在昨日同一时段、近 7 天的倒数第二天
+    sql.exec(
+        "UPDATE sn_audit SET created_at = created_at - INTERVAL 1 DAY "
+        "WHERE pi_no = %s AND action IN ('SN_GENERATE','SN_ALLOCATE')",
+        p2,
+    )
+
+    home = ok(api.get("/api/dashboard", w.user(emp("K"), "operator", a)))
+    assert home["today"]["SN_GENERATE"] == 10 and home["today"]["SN_ALLOCATE"] == 10
+    assert home["today_prev"] == {"SN_GENERATE": 6, "SN_ALLOCATE": 6}
+    d7 = home["daily7"]
+    # today_start 为当天 0 点的 UTC 时间（ISO），加上显示时区即本地日期
+    local_today = datetime.fromisoformat(home["today_start"]).replace(tzinfo=None) + timedelta(
+        minutes=home["tz_offset_min"]
+    )
+    assert len(d7["days"]) == 7 and d7["days"][-1] == local_today.strftime("%Y-%m-%d")
+    assert d7["days"][-2] == (local_today - timedelta(days=1)).strftime("%Y-%m-%d")
+    assert d7["SN_GENERATE"][-2:] == [6, 10] and d7["SN_ALLOCATE"][-2:] == [6, 10]
+    assert d7["SN_GENERATE"][-1] == home["today"]["SN_GENERATE"], "最后一天 = 今日"
+    assert sum(d7["SN_GENERATE"][:-2]) == 0
