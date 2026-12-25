@@ -732,6 +732,11 @@
       "next": "Next: {next}",
       "pause": "Pause rotation",
       "resume": "Resume rotation"
+    },
+    "theme": {
+      "label": "Background color",
+      "light": "Light",
+      "dark": "Dark"
     }
   },
   "dupSn": {

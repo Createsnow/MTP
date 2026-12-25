@@ -1,7 +1,7 @@
 <template>
   <!-- 各生产组织当前状况（只读，全局可看）：交付进度、异常数。口径见后端 dashboard/services/board.py。
        2026-12-10：按单据维度的订单生成覆盖已移除；顶部两张合计卡片（异常、待分配 / 待推送与首页上方卡片重复）去掉，合计改为表格首行 -->
-  <div class="surface ost" :class="{ big }">
+  <div class="surface ost" :class="{ big, dark }">
     <div class="surface__title">
       <span class="ost-title">{{ t("dashboard.ost.title") }}<HelpTip :content="t('dashboard.ost.help')" /></span>
       <span class="muted">{{ t("dashboard.ost.now") }}</span>
@@ -41,7 +41,7 @@ import { useI18n } from "vue-i18n";
 import { api } from "@/api";
 import HelpTip from "@/components/HelpTip.vue";
 
-defineProps<{ big?: boolean }>();
+defineProps<{ big?: boolean; dark?: boolean }>();
 const { t } = useI18n();
 const data = ref<any>(null);
 const loading = ref(false);
@@ -89,10 +89,10 @@ load(false);
 /* 合计行：浅底加粗，与各组织行区分 */
 :deep(.total-row) td.el-table__cell { background: #f8fafc; font-weight: 600; }
 .big .fun, .big .alr-i, .big .ok-tag { font-size: 14px; }
-/* 大屏为深色（2026-12-25；底色、文字与表格配色由看板一层统一换，见 Dashboard.vue）：这里只改写死的浅色 */
-.big .fun .arrow { color: #64748b; }
-.big .alr-i { color: #cbd5e1; background: #1e293b; }
-.big .alr-i.on { color: #fecaca; background: rgba(220, 38, 38, 0.22); }
-.big .ok-tag { color: #86efac; background: rgba(22, 163, 74, 0.18); }
-.big :deep(.total-row) td.el-table__cell { background: #16223b; }
+/* 深色（2026-12-25，首页背景选深色或大屏；底色、文字与表格配色由首页一层统一换，见 Dashboard.vue）：这里只改写死的浅色 */
+.dark .fun .arrow { color: #64748b; }
+.dark .alr-i { color: #cbd5e1; background: #1e293b; }
+.dark .alr-i.on { color: #fecaca; background: rgba(220, 38, 38, 0.22); }
+.dark .ok-tag { color: #86efac; background: rgba(22, 163, 74, 0.18); }
+.dark :deep(.total-row) td.el-table__cell { background: #16223b; }
 </style>

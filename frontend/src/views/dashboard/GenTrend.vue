@@ -2,8 +2,8 @@
   <!-- 分配趋势（口径同排行榜：按分配，分配后才算）。两种看法：
        新增 = 各组织按时段分格堆叠（今日按时、本周/本月按日、本年按月），虚线为上期同期合计；
        每日累计 = 各组织一条折线，从时段起点逐格累加（本年也按日），最后一点即排行榜上的数；只看一个组织时虚线为上期同期累计。
-       2026-12-25：排行榜左右分栏时由排行榜给图高、不列组织图例（排行里的色点即图例），鼠标停在排行某组织上时突出该组织；大屏为深色 -->
-  <div class="trend" :class="{ big }">
+       2026-12-25：排行榜左右分栏时由排行榜给图高、不列组织图例（排行里的色点即图例），鼠标停在排行某组织上时突出该组织；首页背景选深色或大屏时为深色 -->
+  <div class="trend" :class="{ big, dark }">
     <div class="trend-head">
       <span class="trend-title">
         {{ title }}
@@ -83,6 +83,8 @@ const props = defineProps<{
   factoryCode: string | null;
   codes: string[];
   big?: boolean;
+  /** 深色（首页背景选深色或大屏） */
+  dark?: boolean;
   /** 图高（px，含横轴）；不给时普通 220、大屏 300 */
   height?: number;
   /** 不列组织图例（上期虚线的说明照常显示） */
@@ -278,15 +280,15 @@ defineExpose({ load });
 .big .trend-title { font-size: 16px; }
 .big .legend { font-size: 14px; }
 .big .axis { font-size: 13px; }
-/* 大屏为深色（底色、文字与 Element Plus 组件的配色由看板一层统一换，见 Dashboard.vue）：这里只改图里写死的浅色 */
-.big .grid { stroke: #1e293b; }
-.big .grid.base { stroke: #475569; }
-.big .axis { fill: #94a3b8; }
-.big .hov { fill: #1e293b; }
-.big .prev { stroke: #94a3b8; }
-.big .prev-dot { fill: #94a3b8; stroke: #111a2e; }
-.big .sw.line { border-top-color: #94a3b8; }
-.big .dot { stroke: #111a2e; }
-.big .inc { color: #94a3b8; }
-.big .tip { background: #0f172a; border-color: #334155; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+/* 深色（首页背景选深色或大屏；底色、文字与 Element Plus 组件的配色由首页一层统一换，见 Dashboard.vue）：这里只改图里写死的浅色 */
+.dark .grid { stroke: #1e293b; }
+.dark .grid.base { stroke: #475569; }
+.dark .axis { fill: #94a3b8; }
+.dark .hov { fill: #1e293b; }
+.dark .prev { stroke: #94a3b8; }
+.dark .prev-dot { fill: #94a3b8; stroke: #111a2e; }
+.dark .sw.line { border-top-color: #94a3b8; }
+.dark .dot { stroke: #111a2e; }
+.dark .inc { color: #94a3b8; }
+.dark .tip { background: #0f172a; border-color: #334155; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
 </style>

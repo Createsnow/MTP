@@ -1,7 +1,7 @@
 <template>
   <!-- 首页概览：近 7 天每日生成（含 SN 导入）与分配的枚数，与上方「今日作业」同一口径，最后一天是今天到现在。
        每天两根柱（生成、分配），同一纵轴；悬停看当天两项的数 -->
-  <div class="df">
+  <div class="df" :class="{ dark }">
     <div class="df-head">
       <span class="df-title">{{ t("dashboard.ov.daily7") }}</span>
       <div class="legend">
@@ -47,7 +47,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 
 /** days：各天日期（YYYY-MM-DD，按账户显示时区，最后一天是今天）；gen / alloc：对应每天的生成、分配枚数 */
-const props = defineProps<{ days: string[]; gen: number[]; alloc: number[] }>();
+const props = defineProps<{ days: string[]; gen: number[]; alloc: number[]; dark?: boolean }>();
 const { t, locale } = useI18n();
 
 const H = 172;
@@ -166,4 +166,12 @@ onBeforeUnmount(() => ro?.disconnect());
 .tip-t { font-weight: 700; margin-bottom: 4px; }
 .tip-r { display: flex; align-items: center; gap: 6px; line-height: 20px; white-space: nowrap; }
 .tip-r b { margin-left: auto; padding-left: 12px; }
+/* 深色（2026-12-25，首页背景选深色时；底色、文字由首页一层统一换，见 Dashboard.vue）：这里只改图里写死的浅色 */
+.dark .today { fill: #16223b; }
+.dark .hov { fill: #1e293b; }
+.dark .grid { stroke: #1e293b; }
+.dark .grid.base { stroke: #475569; }
+.dark .axis { fill: #94a3b8; }
+.dark .axis.strong { fill: #e2e8f0; }
+.dark .tip { background: #0f172a; border-color: #334155; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
 </style>

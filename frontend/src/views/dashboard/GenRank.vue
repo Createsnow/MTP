@@ -3,7 +3,7 @@
        2026-12-10：客户排行、PI 排行、按生成口径、占比 / 环比 / 同比 / 目标达成都已移除。
        2026-12-25：左右分栏：左为汇总、排名依据与组织排行（色点 = 趋势图里该组织的颜色），右为趋势图（与左栏等高，不另列图例）；窗口窄时上下排。
        大屏为深色看板，另有轮换进度、下一个时段提示与暂停 -->
-  <div class="surface rank" :class="{ big }">
+  <div class="surface rank" :class="{ big, dark }">
     <div class="surface__title">
       <span class="rank-title">
         <el-icon class="trophy"><Trophy /></el-icon>{{ t("dashboard.rank.title") }}
@@ -67,7 +67,7 @@
         </div>
       </section>
       <section ref="rightRef" class="right">
-        <GenTrend ref="trendRef" :period="period" :factory-code="picked" :codes="codes" :big="big"
+        <GenTrend ref="trendRef" :period="period" :factory-code="picked" :codes="codes" :big="big" :dark="dark"
           :height="trendH" hide-legend :highlight="picked ? null : hovered" @colors="colors = $event" />
       </section>
     </div>
@@ -100,7 +100,7 @@ const ROTATE_MS = 30_000;
 /** 窗口窄于此时左右两栏改为上下排（与样式里的断点相同） */
 const STACK_MQ = "(max-width: 1199px)";
 
-const props = defineProps<{ big?: boolean }>();
+const props = defineProps<{ big?: boolean; dark?: boolean }>();
 const emit = defineEmits<{ big: [on: boolean] }>();
 
 const { t } = useI18n();
@@ -345,9 +345,9 @@ fetchRank(false);
 @keyframes rot-fill { from { width: 0; } to { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .rot-bar { display: none; } }
 .rot-next { font-size: 13px; color: var(--app-muted); white-space: nowrap; }
-/* 大屏为深色（底色、文字与 Element Plus 组件的配色由看板一层统一换，见 Dashboard.vue）：这里只改写死的浅色 */
-.big .kpi-i .v, .big .pick-chip { color: #93c5fd; }
-.big .bar i { background: #60a5fa; }
-.big .row:not(.top) .bar i { background: #3b5b8f; }
-.big .medal:not(.m1):not(.m2):not(.m3) { color: #cbd5e1; background: #1e293b; }
+/* 深色（首页背景选深色或大屏；底色、文字与 Element Plus 组件的配色由首页一层统一换，见 Dashboard.vue）：这里只改写死的浅色 */
+.dark .kpi-i .v, .dark .pick-chip { color: #93c5fd; }
+.dark .bar i { background: #60a5fa; }
+.dark .row:not(.top) .bar i { background: #3b5b8f; }
+.dark .medal:not(.m1):not(.m2):not(.m3) { color: #cbd5e1; background: #1e293b; }
 </style>

@@ -732,6 +732,11 @@
       "next": "下一个：{next}",
       "pause": "暂停轮换",
       "resume": "继续轮换"
+    },
+    "theme": {
+      "label": "背景颜色",
+      "light": "浅色",
+      "dark": "深色"
     }
   },
   "dupSn": {

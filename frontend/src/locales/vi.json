@@ -732,6 +732,11 @@
       "next": "Tiếp theo: {next}",
       "pause": "Tạm dừng luân phiên",
       "resume": "Tiếp tục luân phiên"
+    },
+    "theme": {
+      "label": "Màu nền",
+      "light": "Sáng",
+      "dark": "Tối"
     }
   },
   "dupSn": {

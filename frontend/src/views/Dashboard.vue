@@ -1,7 +1,13 @@
 <template>
-  <div class="page">
-    <!-- 页头「刷新」按钮由 usePageRefresh 提供；页面在前台时每 60 秒自动刷新 -->
-    <PageHead :title="t('dashboard.title', { name: store.profile?.name || '' })" :desc="scopeDesc" />
+  <div class="page" :class="{ 'theme-dark': dark }">
+    <!-- 页头「刷新」按钮由 usePageRefresh 提供；页面在前台时每 60 秒自动刷新。
+         背景颜色可选浅色 / 深色（深色同大屏配色），记在本机 -->
+    <PageHead :title="t('dashboard.title', { name: store.profile?.name || '' })" :desc="scopeDesc">
+      <el-radio-group v-model="theme" :aria-label="t('dashboard.theme.label')" @change="onTheme">
+        <el-radio-button value="light"><el-icon class="theme-ic"><Sunny /></el-icon>{{ t("dashboard.theme.light") }}</el-radio-button>
+        <el-radio-button value="dark"><el-icon class="theme-ic"><Moon /></el-icon>{{ t("dashboard.theme.dark") }}</el-radio-button>
+      </el-radio-group>
+    </PageHead>
 
     <!-- 有异常时页头下方一行提醒（全部正常时不显示）：各项可点跳到对应页面，「查看」滚到页面底部的异常与待处理 -->
     <div v-if="alarmOn.length" class="alarm-bar">
@@ -50,7 +56,7 @@
           </div>
         </div>
       </div>
-      <DailyFlow :days="data?.daily7?.days || []" :gen="data?.daily7?.SN_GENERATE || []" :alloc="data?.daily7?.SN_ALLOCATE || []" />
+      <DailyFlow :dark="dark" :days="data?.daily7?.days || []" :gen="data?.daily7?.SN_GENERATE || []" :alloc="data?.daily7?.SN_ALLOCATE || []" />
       <div class="ov-foot muted">
         <span>{{ t("dashboard.ov.xferToday") }} <b class="num">{{ num(xfer.qty) }}</b>{{ t("dashboard.ov.prevParen", { n: num(xfer.prev) }) }}</span>
         <span v-for="k in footKpis" :key="k.key" :class="{ link: !!k.to }" @click="go(k.to)">{{ k.label }} <b class="num">{{ num(k.value) }}</b></span>
@@ -63,8 +69,8 @@
         <span class="board-name">{{ t("dashboard.big.title") }}</span>
         <span class="num board-clock">{{ clock }}</span>
       </div>
-      <GenRank ref="rankRef" :big="big" @big="setBig" />
-      <OrgStatus ref="statusRef" :big="big" />
+      <GenRank ref="rankRef" :big="big" :dark="dark || big" @big="setBig" />
+      <OrgStatus ref="statusRef" :big="big" :dark="dark || big" />
     </div>
 
     <!-- 最近生成任务：没有时不显示 -->
@@ -182,7 +188,7 @@ import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import { BATCH_RESULT_TYPE, batchResultLabel, batchSourceLabel, batchTypeLabel } from "@/constants";
 import { tzLabel } from "@/utils/time";
-import { CircleCheckFilled, WarningFilled } from "@element-plus/icons-vue";
+import { CircleCheckFilled, Moon, Sunny, WarningFilled } from "@element-plus/icons-vue";
 import HelpTip from "@/components/HelpTip.vue";
 import PageHead from "@/components/PageHead.vue";
 import GenRank from "@/views/dashboard/GenRank.vue";
@@ -193,6 +199,13 @@ const { t } = useI18n();
 const router = useRouter();
 const store = useAuthStore();
 const { fmt } = useTime();
+/** 背景颜色：浅色（默认）/ 深色（同大屏配色），记在本机 */
+const KEY_THEME = "sn.dashboard.theme";
+const theme = ref<string>(localStorage.getItem(KEY_THEME) === "dark" ? "dark" : "light");
+const dark = computed(() => theme.value === "dark");
+function onTheme() {
+  localStorage.setItem(KEY_THEME, theme.value);
+}
 const data = ref<any>(null);
 const rankRef = ref<InstanceType<typeof GenRank> | null>(null);
 const statusRef = ref<InstanceType<typeof OrgStatus> | null>(null);
@@ -377,15 +390,10 @@ usePageRefresh(refresh, { interval: 60_000 });
 .link { cursor: pointer; }
 .ov-foot .link:hover, .ov-chip.link:hover, .alarm-bar__item.link:hover { text-decoration: underline; }
 .board { display: flex; flex-direction: column; gap: 16px; }
-/* 大屏：铺满窗口的深色看板（2026-12-25 起深色）。在看板这一层换掉配色变量，排行榜、趋势图、各组织状况及其中的 Element Plus 组件随之变深色；
-   各组件里写死的浅色（条形、奖牌、图表网格、异常标签等）在各自的 .big 样式里改 */
+/* 深色配色（2026-12-25）：首页背景选「深色」时整页用，大屏总是用。在这一层换掉配色变量，卡片、表格、按钮等 Element Plus 组件随之变深色；
+   写死的浅色在下面（概览、异常）和各组件的 .dark 样式里改（条形、奖牌、图表网格、异常标签等） */
+.theme-dark,
 .board.big {
-  position: fixed;
-  inset: 0;
-  z-index: 2000;
-  overflow: auto;
-  padding: 18px 24px;
-  background: #0b1220;
   color: var(--app-text);
   --app-surface: #111a2e;
   --app-line: #1e293b;
@@ -411,9 +419,57 @@ usePageRefresh(refresh, { interval: 60_000 });
   --el-color-primary-dark-2: #629bf8;
   --el-mask-color: rgba(11, 18, 32, 0.6);
 }
+/* 首页深色：页面底色铺满主区域（四周留白用阴影铺，不依赖新浏览器特性） */
+.theme-dark {
+  color-scheme: dark;
+  background: #0b1220;
+  box-shadow: 0 0 0 100vmax #0b1220;
+  /* 状态色（标签、进度条、文字按钮）：浅色变体按深色底重新调和 */
+  --el-color-danger: #ef4444;
+  --el-color-danger-light-3: #ac373d;
+  --el-color-danger-light-5: #802f39;
+  --el-color-danger-light-7: #542735;
+  --el-color-danger-light-8: #3d2232;
+  --el-color-danger-light-9: #271e30;
+  --el-color-danger-dark-2: #f26969;
+  --el-color-warning: #f59e0b;
+  --el-color-warning-light-3: #b17616;
+  --el-color-warning-light-5: #835c1c;
+  --el-color-warning-light-7: #554224;
+  --el-color-warning-light-8: #3f3427;
+  --el-color-warning-light-9: #28272a;
+  --el-color-warning-dark-2: #f7b13c;
+  --el-color-success: #22c55e;
+  --el-color-success-light-3: #1d9250;
+  --el-color-success-light-5: #1a7046;
+  --el-color-success-light-7: #164d3c;
+  --el-color-success-light-8: #143c38;
+  --el-color-success-light-9: #132b33;
+  --el-color-success-dark-2: #4ed17e;
+  --el-color-info: #94a3b8;
+  --el-color-info-light-3: #6d7a8f;
+  --el-color-info-light-5: #525e73;
+  --el-color-info-light-7: #384357;
+  --el-color-info-light-8: #2b354a;
+  --el-color-info-light-9: #1e283c;
+  --el-color-info-dark-2: #a9b5c6;
+}
+.theme-dark .delta { color: #cbd5e1; background: #1e293b; }
+.theme-dark .ov-ok { color: #4ade80; }
+.theme-dark .alarm-bar { border-color: rgba(248, 113, 113, 0.35); background: rgba(220, 38, 38, 0.12); color: #fca5a5; }
+.theme-dark .alarm.bad { border-color: rgba(248, 113, 113, 0.35); }
+.theme-dark .ov-chip.on, .theme-dark .cnt { color: #fecaca; background: rgba(220, 38, 38, 0.22); }
+.theme-ic { margin-right: 4px; vertical-align: -2px; }
+/* 大屏：铺满窗口的深色看板 */
+.board.big { position: fixed; inset: 0; z-index: 2000; overflow: auto; padding: 18px 24px; background: #0b1220; }
 .board-head { display: flex; justify-content: space-between; align-items: baseline; }
 .board-name { font-size: 24px; font-weight: 700; color: #e2e8f0; letter-spacing: 0.04em; }
 .board-clock { font-size: 18px; color: #94a3b8; }
 .pend-tabs :deep(.el-tabs__header) { margin-bottom: 8px; }
 .cnt { margin-left: 6px; padding: 0 6px; line-height: 18px; border-radius: 9px; font-size: 12px; color: #b91c1c; background: #fee2e2; }
+</style>
+
+<style>
+/* 首页背景选「深色」时，主区域的滚动条也用深色（旧浏览器不支持 :has() 时滚动条保持浅色，不影响使用） */
+.main:has(> .page.theme-dark) { color-scheme: dark; }
 </style>

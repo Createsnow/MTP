@@ -121,6 +121,10 @@ M = {
 "dashboard.big.enter": ("大屏", "Big screen", "Màn hình lớn"),
 "dashboard.big.exit": ("退出大屏", "Exit big screen", "Thoát màn hình lớn"),
 "dashboard.big.title": ("SN 生成看板", "SN generation board", "Bảng theo dõi tạo SN"),
+# 首页背景颜色（2026-12-25）
+"dashboard.theme.label": ("背景颜色", "Background color", "Màu nền"),
+"dashboard.theme.light": ("浅色", "Light", "Sáng"),
+"dashboard.theme.dark": ("深色", "Dark", "Tối"),
 # 大屏轮换进度与暂停（2026-12-25）
 "dashboard.big.next": ("下一个：{next}", "Next: {next}", "Tiếp theo: {next}"),
 "dashboard.big.pause": ("暂停轮换", "Pause rotation", "Tạm dừng luân phiên"),
