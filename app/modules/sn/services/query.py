@@ -15,7 +15,7 @@ SN 明细：PI、单据编号按部分字符查（包含所输字符即可，区
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.core import encoding as codec
 from app.core import utils as util
@@ -67,6 +67,20 @@ class Filter:
     @property
     def has_range(self) -> bool:
         return not (util.blank(self.seq_from) and util.blank(self.seq_to))
+
+
+def with_code(f: Filter, code: str | None) -> Filter:
+    """SN 查询页「完整 SN / 物料编码」共用一个框（code）：号池里有这个完整 SN（第一 SN 或双 SN 的第二 SN）就按 SN 查，
+    否则按物料编码查，都是精确匹配。完整 SN 全局唯一，按 SN 查最多一枚，两项不会同时用；先按两个唯一索引判断，
+    按 SN 查与原来一样快。只在 sn、material_code 都没给时生效（原参数照旧可用）；
+    这里不按授权范围判断，范围仍由 _where 过滤。"""
+    if util.blank(code) or not util.blank(f.sn) or f.material_code is not None:
+        return f
+    v = code.strip()
+    hit = db.scalar(
+        "SELECT 1 FROM sn_item WHERE sn = %s UNION ALL SELECT 1 FROM sn_item_sub WHERE sn2 = %s LIMIT 1", v, v
+    )
+    return replace(f, sn=v) if hit else replace(f, material_code=v)
 
 
 @dataclass(frozen=True)

@@ -1,30 +1,49 @@
 <template>
-  <!-- 常用条件：组织、PI、单据、完整 SN、状态；其余条件在第二行 -->
-  <div class="toolbar">
-    <FactorySelect v-if="store.multiScope" v-model="f.factory_code" scoped clearable />
-    <el-input v-model="f.pi" placeholder="PI" clearable @keyup.enter="load(1)" />
-    <el-input v-model="f.bill_no" :placeholder="t('common.billNo')" clearable @keyup.enter="load(1)" />
-    <el-input v-model="f.sn" :placeholder="t('common.sn')" clearable class="sn-mono w240" @keyup.enter="load(1)" />
-    <el-select v-model="f.status" clearable :placeholder="t('common.status')">
+  <!-- 筛选一行（2026-12-25）：生产组织、PI、单据编号、完整 SN / 物料编码（一个框）、状态直接放，客户、米数、流水范围、
+       同一 PI 各组织收在「更多筛选」里（有值时按钮高亮并显示条数）。没有「查询」按钮：下拉框选了就查，输入框回车、清空或
+       离开时（值变了）查，「更多筛选」收起时（条件变了）查；不边输边查（PI、单据编号按部分字符查，字符太少时要扫整个号池）。 -->
+  <div class="toolbar sn-filter">
+    <FactorySelect v-if="store.multiScope" v-model="f.factory_code" scoped clearable class="fi fi-factory" />
+    <el-input v-model="f.pi" placeholder="PI" clearable class="fi fi-pi" @change="load(1)" />
+    <el-input v-model="f.bill_no" :placeholder="t('common.billNo')" clearable class="fi" @change="load(1)" />
+    <el-input v-model="f.code" :placeholder="t('query.snOrMaterial')" clearable class="fi fi-code sn-mono" @change="load(1)" />
+    <el-select v-model="f.status" clearable :placeholder="t('common.status')" class="fi fi-status">
       <el-option v-for="s in STATUS_CODES" :key="s" :value="s" :label="statusLabel(s)" />
       <el-option value="SUSPENDED" :label="t('query.suspended')" />
     </el-select>
-    <el-button type="primary" @click="load(1)">{{ t("common.search") }}</el-button>
-    <el-button @click="reset">{{ t("common.reset") }}</el-button>
+    <el-popover v-model:visible="moreOpen" placement="bottom-start" :width="420" trigger="click">
+      <template #reference>
+        <el-button :type="moreCount ? 'primary' : 'default'" :plain="!!moreCount" class="no-shrink">
+          <el-icon><Filter /></el-icon><span>{{ t("query.moreFilters") }}</span><span v-if="moreCount" class="cnt">{{ moreCount }}</span>
+        </el-button>
+      </template>
+      <el-form label-position="left" label-width="auto" class="more-form" @submit.prevent>
+        <el-form-item :label="t('common.customer')">
+          <el-input v-model="f.customer_code" clearable @keyup.enter="applyMore" />
+        </el-form-item>
+        <el-form-item :label="t('common.length')">
+          <el-input v-model="f.length" clearable @keyup.enter="applyMore" />
+        </el-form-item>
+        <el-form-item>
+          <template #label><span>{{ t("query.seqRange") }}<HelpTip :content="t('query.seqRangeTip')" /></span></template>
+          <div class="seq-range">
+            <el-input v-model="f.seq_from" :placeholder="t('query.seqFrom')" clearable class="sn-mono" @keyup.enter="applyMore" />
+            <span>–</span>
+            <el-input v-model="f.seq_to" :placeholder="t('query.seqTo')" clearable class="sn-mono" @keyup.enter="applyMore" />
+          </div>
+        </el-form-item>
+        <el-form-item v-if="store.isOperator" :label="t('query.piAll')">
+          <el-switch v-model="f.pi_all" :disabled="!f.pi.trim()" />
+        </el-form-item>
+      </el-form>
+      <div class="more-foot">
+        <el-button size="small" @click="clearMore">{{ t("query.moreClear") }}</el-button>
+        <el-button size="small" type="primary" @click="applyMore">{{ t("query.moreApply") }}</el-button>
+      </div>
+    </el-popover>
+    <el-button class="no-shrink" @click="reset">{{ t("common.reset") }}</el-button>
     <span class="push" />
-    <el-button :loading="exporting" @click="exportSn"><el-icon><Download /></el-icon><span>{{ t("common.downloadXlsx") }}</span></el-button>
-  </div>
-  <div class="toolbar">
-    <el-input v-model="f.customer_code" :placeholder="t('common.customer')" clearable @keyup.enter="load(1)" />
-    <el-input v-model="f.material_code" :placeholder="t('common.material')" clearable @keyup.enter="load(1)" />
-    <el-input v-model="f.length" :placeholder="t('common.length')" clearable class="w120" @keyup.enter="load(1)" />
-    <div class="seq-range">
-      <span class="seq-range__label">{{ t("query.seqRange") }}<HelpTip :content="t('query.seqRangeTip')" /></span>
-      <el-input v-model="f.seq_from" :placeholder="t('query.seqFrom')" clearable class="sn-mono" @keyup.enter="load(1)" />
-      <span>–</span>
-      <el-input v-model="f.seq_to" :placeholder="t('query.seqTo')" clearable class="sn-mono" @keyup.enter="load(1)" />
-    </div>
-    <el-switch v-if="store.isOperator" v-model="f.pi_all" :active-text="t('query.piAll')" :disabled="!f.pi.trim()" />
+    <el-button :loading="exporting" class="no-shrink" @click="exportSn"><el-icon><Download /></el-icon><span>{{ t("common.downloadXlsx") }}</span></el-button>
   </div>
   <el-alert v-if="f.pi_all" type="info" :closable="false" show-icon :title="t('query.piAllTip')" class="mb" />
   <div v-if="range" class="range-sum mb">
@@ -131,7 +150,7 @@
 
 <script setup lang="ts">
 /**
- * SN 明细（F-18）：按组织 / PI / 单据 / 完整 SN / 状态，及客户 / 物料 / 米数 / 流水范围筛选，导出。
+ * SN 明细（F-18）：按组织 / PI / 单据 / 完整 SN 或物料编码 / 状态，及「更多筛选」里的客户 / 米数 / 流水范围筛选，导出。
  * 列依次为 PI、附件项次、物料编码、ERP行号、完整 SN、流水位数、进制位数、流水号、十进制流水号、米数、产品单位、状态、单据编号、
  * 流水归属 PI、生产组织编号、生产组织、客户编码、生成时间（PI 至完整 SN 固定在左侧）。
  * 行按 PI、附件项次从小到大（附件项次按数字比，空的排最后；后台在分页前排好）。
@@ -162,9 +181,10 @@ const store = useAuthStore();
 const { nameOf } = useFactories();
 const { fmt } = useTime();
 
+/** code：完整 SN 或物料编码（一个框，后端按号池里有没有这个 SN 决定按哪项查，见 query.with_code） */
 const blank = () => ({
-  factory_code: "", pi: "", customer_code: "", bill_no: "", material_code: "", length: "",
-  status: "", sn: "", seq_from: "", seq_to: "", pi_all: false,
+  factory_code: "", pi: "", customer_code: "", bill_no: "", code: "", length: "",
+  status: "", seq_from: "", seq_to: "", pi_all: false,
 });
 const f = reactive({ ...blank(), ...props.init });
 const exporting = ref(false);
@@ -172,9 +192,13 @@ const params = () => ({ ...trimmed(f), pi_all: f.pi_all || undefined });
 
 type RangeSummary = { found: number; expected: number | null; missing: number | null; by_status: Record<string, number> };
 const range = ref<RangeSummary | null>(null);
+/** 自动查询时可能连着发几次：只用最后一次的结果，先发的晚回来时不覆盖（一直挂起，加载状态由最后一次收尾）。 */
+let reqSeq = 0;
 const { items, state, load, onSize } = usePaged<any>(async (q) => {
+  const my = ++reqSeq;
   range.value = null;
   const r = await api.items({ ...params(), ...q });
+  if (my !== reqSeq) return new Promise<never>(() => {});
   range.value = r.range ?? null;
   return r;
 });
@@ -231,12 +255,38 @@ async function copySn() {
   else ElMessage.error(t("common.copyFailed"));
 }
 
+/** 「更多筛选」：有值的条数（按钮上显示）；打开时记下条件，收起时（点「确定」、点别处）条件变了就查。 */
+const MORE_KEYS = ["customer_code", "length", "seq_from", "seq_to"] as const;
+const moreOpen = ref(false);
+const moreCount = computed(() => MORE_KEYS.filter((k) => f[k].trim()).length + (f.pi_all ? 1 : 0));
+const moreSnap = () => JSON.stringify([...MORE_KEYS.map((k) => f[k].trim()), f.pi_all]);
+let moreBefore = "";
+watch(moreOpen, (open) => {
+  if (open) moreBefore = moreSnap();
+  else if (moreSnap() !== moreBefore) load(1);
+});
+function clearMore() {
+  for (const k of MORE_KEYS) f[k] = "";
+  f.pi_all = false;
+}
+function applyMore() {
+  moreOpen.value = false;
+}
+
+/** 生产组织、状态：选了（或清空）就查；重置时一起清空，只查一次。 */
+let resetting = false;
+watch([() => f.factory_code, () => f.status], () => {
+  if (!resetting) load(1);
+}, { flush: "sync" });
+
 watch(() => f.pi, (v) => {
   if (!v.trim()) f.pi_all = false;
 });
 
 function reset() {
+  resetting = true;
   Object.assign(f, blank());
+  resetting = false;
   load(1);
 }
 
@@ -268,12 +318,22 @@ defineExpose({ reload: () => load() });
 <style scoped>
 .mb { margin-bottom: 12px; }
 .ml { margin-left: 4px; }
-.w120 { width: 120px !important; }
-.w240 { width: 240px !important; }
 .push { margin-left: auto; }
-.seq-range { display: flex; align-items: center; gap: 6px; }
-.seq-range .el-input { width: 150px; }
-.seq-range__label { color: var(--el-text-color-regular); white-space: nowrap; }
+/* 筛选一行：宽屏时各框按 flex-basis，屏幕窄时一起收窄到下限，不换行；1199px 以下（平板）照常换行 */
+.sn-filter { flex-wrap: nowrap; }
+.sn-filter .fi { flex: 1 1 200px; min-width: 100px; max-width: 200px; width: auto; }
+.sn-filter .fi-pi { min-width: 130px; }
+.sn-filter .fi-code { flex-basis: 260px; min-width: 180px; max-width: 280px; }
+.sn-filter .fi-status { flex-basis: 160px; min-width: 90px; max-width: 160px; }
+.sn-filter .no-shrink { flex: none; }
+.sn-filter .el-button + .el-button { margin-left: 0; }
+@media (max-width: 1199px) { .sn-filter { flex-wrap: wrap; } }
+.cnt { margin-left: 6px; min-width: 16px; padding: 0 4px; border: 1px solid currentColor; border-radius: 8px; font-size: 12px; line-height: 14px; }
+.more-form .el-form-item { margin-bottom: 12px; }
+.seq-range { display: flex; align-items: center; gap: 6px; width: 100%; }
+.seq-range .el-input { flex: 1; }
+.more-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.more-foot .el-button + .el-button { margin-left: 0; }
 .range-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; border-radius: 4px; background: var(--el-fill-color-light); font-size: 13px; }
 .range-sum b { font-variant-numeric: tabular-nums; }
 .range-sum__note { color: var(--el-text-color-secondary); }

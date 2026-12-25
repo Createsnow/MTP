@@ -23,9 +23,11 @@ def _filter(
     pi_all: Flag = None,
     seq_from: str | None = None,
     seq_to: str | None = None,
+    code: str | None = None,
 ) -> query.Filter:
-    """列表、导出前检查、导出共用一套查询条件；物料为空也是一个分组：传 material_code= 时按空物料查。"""
-    return query.Filter(
+    """列表、导出前检查、导出共用一套查询条件；物料为空也是一个分组：传 material_code= 时按空物料查。
+    code：完整 SN 或物料编码（页面上一个框），号池里有这个 SN 按 SN 查，否则按物料编码查（query.with_code）。"""
+    f = query.Filter(
         factory_code=factory_code,
         customer_code=customer_code,
         pi_no=pi,
@@ -38,6 +40,7 @@ def _filter(
         seq_from=seq_from,
         seq_to=seq_to,
     )
+    return query.with_code(f, code)
 
 
 FilterDep = Annotated[query.Filter, Depends(_filter)]
