@@ -638,6 +638,28 @@ export interface RnItem {
   created_name: string;
   created_at: string;
 }
+/** 修改前读到的一条（2026-12-28）：名称各段按顺序带内容（年 4 位；流水号为 null 时留空，即接着这一组排）；
+ *  composed 为 false 时名称与各段对不上（导入时按文件原样登记），保存后按各段重新组成 */
+export interface RnEditInfo {
+  id: number;
+  report_name: string;
+  factory_code: string;
+  factory_name: string;
+  parts: { k: string; v: string | number | null }[];
+  composed: boolean;
+}
+/** 修改预览：修改后的名称、流水号，有没有改动，这一组已排到的流水号 */
+export interface RnEditPreview {
+  name: string;
+  serial_no: number;
+  last_no: number;
+  changed: boolean;
+}
+/** 删除、修改后计数器退回了的一组（2026-12-28 删多少退回多少）：from 退回前、to 退回后，下次从 to + 1 开始排 */
+export interface RnBack {
+  from: number;
+  to: number;
+}
 /** 导入检查结果的一行；status：new 登记 / auto 系统排号 / exists 已有、跳过 / bad 放不下、跳过 */
 /** 按行的提示：跳过的原因，或没登记的格子 */
 export interface RnImportNote {

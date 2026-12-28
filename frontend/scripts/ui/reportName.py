@@ -5,11 +5,11 @@ M = {
 "rn.title": ("报告命名排号", "Report naming", "Đặt tên báo cáo"),
 "rn.desc": (
     "给电子档测试报告排名称，默认为 工厂位置-产品文件类型-模式类型-周-年-流水号（如 AD-ENT-SM-51-26-1）。各段勾选才写进名称，可拖动换位置，另可加月、日和最多 5 段自定义；勾选与顺序记在本机。"
-    "工厂位置、产品文件类型、模式类型可从下拉选，也可直接输入；年、月、周、日默认取组织所在时区的当天；流水号由系统自增，名称里的工厂位置、年、月、周、日有一个变了就另从 1 起，与已有名称相同时自动顺延；也可手动填没用过的流水号。一次可生成多个（连续流水号）；名称不可重复，删除后也不回收。每步留操作痕迹。",
+    "工厂位置、产品文件类型、模式类型可从下拉选，也可直接输入；年、月、周、日默认取组织所在时区的当天；流水号由系统自增，名称里的工厂位置、年、月、周、日有一个变了就另从 1 起，与已有名称相同时自动顺延；也可手动填没用过的流水号。一次可生成多个（连续流水号）；名称不可重复。删除即从库里清除，删多少退回多少：删的是一组（工厂位置、年、月、周、日都相同）最后的几个时，流水号退回，下次接着从退回的号排；删中间的，流水号不变，空出的号可手动填。排错了可点「修改」直接改，保留周流水号。每步留操作痕迹。",
     "Names electronic test reports, by default as location-file type-mode-week-year-serial (e.g. AD-ENT-SM-51-26-1). Only ticked parts go into the name; drag parts to reorder them, and add month, day or up to 5 custom parts. Your choice is remembered in this browser. "
-    "Pick the location, file type and mode from the lists or type them in; year, month, week and day default to today in the organization’s time zone. The system assigns the serial: it restarts at 1 whenever the location, year, month, week or day in the name changes, and skips names already taken; you can also enter an unused serial yourself. Several can be generated at once (consecutive serials); names never repeat, even after deletion. Every step is logged.",
+    "Pick the location, file type and mode from the lists or type them in; year, month, week and day default to today in the organization’s time zone. The system assigns the serial: it restarts at 1 whenever the location, year, month, week or day in the name changes, and skips names already taken; you can also enter an unused serial yourself. Several can be generated at once (consecutive serials); names are unique. Deleting removes names for good and gives their serials back: if they are the last ones in their group (same location, year, month, week and day), numbering continues from the returned serial; deleting ones in the middle leaves the serial as it is, and the freed numbers can be entered by hand. To fix a wrong one, use Edit, which keeps its weekly serial. Every step is logged.",
     "Đặt tên báo cáo thử nghiệm điện tử, mặc định là vị trí nhà máy-loại tệp-chế độ-tuần-năm-số thứ tự (ví dụ AD-ENT-SM-51-26-1). Chỉ thành phần được đánh dấu mới ghi vào tên; kéo để đổi thứ tự, có thể thêm tháng, ngày và tối đa 5 mục tùy chỉnh; lựa chọn được lưu trên trình duyệt này. "
-    "Chọn vị trí, loại tệp và chế độ trong danh sách hoặc nhập trực tiếp; năm, tháng, tuần, ngày mặc định theo ngày hiện tại ở múi giờ của tổ chức. Số thứ tự do hệ thống cấp: bắt đầu lại từ 1 khi vị trí, năm, tháng, tuần hoặc ngày trong tên thay đổi, và bỏ qua tên đã có; cũng có thể tự nhập số chưa dùng. Có thể tạo nhiều tên một lần (số liên tiếp); tên không bao giờ trùng, kể cả sau khi xóa. Mỗi bước đều được ghi vết.",
+    "Chọn vị trí, loại tệp và chế độ trong danh sách hoặc nhập trực tiếp; năm, tháng, tuần, ngày mặc định theo ngày hiện tại ở múi giờ của tổ chức. Số thứ tự do hệ thống cấp: bắt đầu lại từ 1 khi vị trí, năm, tháng, tuần hoặc ngày trong tên thay đổi, và bỏ qua tên đã có; cũng có thể tự nhập số chưa dùng. Có thể tạo nhiều tên một lần (số liên tiếp); tên không trùng. Khi xóa, tên bị xóa hẳn và số thứ tự được trả lại: nếu là các số cuối của nhóm (cùng vị trí, năm, tháng, tuần, ngày) thì lần sau đánh tiếp từ số được trả lại; xóa số ở giữa thì số thứ tự không đổi, số trống có thể tự nhập lại. Nếu cấp sai, hãy bấm Sửa để sửa trực tiếp và giữ số thứ tự tuần. Mỗi bước đều được ghi vết.",
 ),
 "rn.seq": ("序号", "No.", "STT"),
 "rn.serial": ("周流水号", "Weekly serial", "Số thứ tự tuần"),
@@ -30,9 +30,9 @@ M = {
 "rn.extraRemove": ("移除这一段", "Remove this part", "Bỏ mục này"),
 "rn.auto": ("自动", "Auto", "Tự động"),
 "rn.serialTip": (
-    "不填则自动接着排。填了从这个号开始（多个时连续），须没用过，已删除的也算用过；填的号比当前大时，之后的自动号接着往下排",
-    "Leave blank for automatic. If filled, numbering starts from it (consecutive for several); it must be unused, deleted names included. If it is higher than the current serial, automatic serials continue after it",
-    "Để trống để tự động. Nếu nhập, bắt đầu từ số này (liên tiếp khi tạo nhiều); số phải chưa dùng, kể cả tên đã xóa. Nếu lớn hơn số hiện tại, các số tự động sẽ tiếp tục sau số đó",
+    "不填则自动接着排。填了从这个号开始（多个时连续），须没用过（删除的号已退回，可以再填）；填的号比当前大时，之后的自动号接着往下排",
+    "Leave blank for automatic. If filled, numbering starts from it (consecutive for several); it must be unused (serials of deleted names are given back and can be entered again). If it is higher than the current serial, automatic serials continue after it",
+    "Để trống để tự động. Nếu nhập, bắt đầu từ số này (liên tiếp khi tạo nhiều); số phải chưa dùng (số của tên đã xóa được trả lại, có thể nhập lại). Nếu lớn hơn số hiện tại, các số tự động sẽ tiếp tục sau số đó",
 ),
 "rn.segTip": ("勾选才写进名称。", "Only ticked parts go into the name. ", "Chỉ mục được đánh dấu mới ghi vào tên. "),
 "rn.move": ("移动{x}", "Move {x}", "Di chuyển {x}"),
@@ -71,16 +71,19 @@ M = {
 "rn.batchDelete": ("批量删除（{n}）", "Delete selected ({n})", "Xóa đã chọn ({n})"),
 "rn.deleteTitle": ("删除报告名称", "Delete report names", "Xóa tên báo cáo"),
 "rn.deleteConfirm": (
-    "删除 {name}？删除后列表、查询、导出里都不再显示；这个名称和流水号不回收、不再使用（名称不可重复），下一个照常接着排。",
-    "Delete {name}? It will no longer show in the list, searches or exports; the name and its serial are not reused (names never repeat) and the next one continues as usual.",
-    "Xóa {name}? Tên sẽ không còn hiển thị trong danh sách, tìm kiếm hay xuất tệp; tên và số thứ tự này không được dùng lại (tên không bao giờ trùng), tên tiếp theo vẫn đánh tiếp như thường.",
+    "删除 {name}？删除后从库里清除，列表、查询、导出里都不再显示。它是这一组（工厂位置、年、月、周、日都相同）最后的号时，流水号退回，下次接着从这个号排；在中间时流水号不变，空出的号可手动填。只是排错了的话，请用「修改」，可保留流水号。",
+    "Delete {name}? It is removed for good and no longer shows in the list, searches or exports. If it is the last serial in its group (same location, year, month, week and day), the serial is given back and numbering continues from it; if it is in the middle, the serial stays as it is and the freed number can be entered by hand. If it was only numbered wrong, use Edit instead to keep its serial.",
+    "Xóa {name}? Tên sẽ bị xóa hẳn, không còn hiển thị trong danh sách, tìm kiếm hay xuất tệp. Nếu là số cuối của nhóm (cùng vị trí, năm, tháng, tuần, ngày), số thứ tự được trả lại và lần sau đánh tiếp từ số này; nếu ở giữa thì số thứ tự không đổi, số trống có thể tự nhập lại. Nếu chỉ cấp sai, hãy dùng Sửa để giữ số thứ tự.",
 ),
 "rn.deleteConfirmMany": (
-    "删除选中的 {n} 条报告名称？删除后列表、查询、导出里都不再显示；这些名称和流水号不回收、不再使用（名称不可重复）。",
-    "Delete the {n} selected report names? They will no longer show in the list, searches or exports; the names and serials are not reused (names never repeat).",
-    "Xóa {n} tên báo cáo đã chọn? Chúng sẽ không còn hiển thị trong danh sách, tìm kiếm hay xuất tệp; tên và số thứ tự không được dùng lại (tên không bao giờ trùng).",
+    "删除选中的 {n} 条报告名称？删除后从库里清除，列表、查询、导出里都不再显示。删多少退回多少：哪一组（工厂位置、年、月、周、日都相同）删的是最后的几个，流水号退回，下次接着从退回的号排；删中间的，流水号不变，空出的号可手动填。",
+    "Delete the {n} selected report names? They are removed for good and no longer show in the list, searches or exports. Their serials are given back: where they are the last ones in a group (same location, year, month, week and day), numbering continues from the returned serial; where they are in the middle, the serial stays as it is and the freed numbers can be entered by hand.",
+    "Xóa {n} tên báo cáo đã chọn? Chúng sẽ bị xóa hẳn, không còn hiển thị trong danh sách, tìm kiếm hay xuất tệp. Số thứ tự được trả lại: nhóm nào (cùng vị trí, năm, tháng, tuần, ngày) bị xóa các số cuối thì lần sau đánh tiếp từ số được trả lại; xóa số ở giữa thì số thứ tự không đổi, số trống có thể tự nhập lại.",
 ),
 "rn.deleted": ("已删除 {n} 条", "Deleted {n}", "Đã xóa {n}"),
+"rn.backOne": ("；流水号退回 {n} 个，下次从 {next} 开始排", "; {n} serial(s) given back, numbering continues from {next}", "; đã trả lại {n} số thứ tự, lần sau đánh tiếp từ {next}"),
+"rn.backMany": ("；{g} 组流水号共退回 {n} 个", "; {n} serial(s) given back across {g} groups", "; {g} nhóm đã trả lại tổng cộng {n} số thứ tự"),
+"rn.backNone": ("；删的不是最后的号，流水号不变", "; these were not the last serials, so numbering is unchanged", "; không phải các số cuối nên số thứ tự không đổi"),
 "rn.deletedSkipped": ("已删除 {n} 条；另有 {skipped} 条已被别人删除", "Deleted {n}; {skipped} had already been deleted by someone else", "Đã xóa {n}; {skipped} mục đã bị người khác xóa trước"),
 "rn.empty": ("还没有报告名称：在上方选好名称各段，点「生成名称」", "No report names yet: set the name parts above and click Generate name", "Chưa có tên báo cáo: chọn các thành phần ở trên rồi bấm Tạo tên"),
 "rn.emptyFilter": ("没有符合条件的报告名称", "No report names match the filters", "Không có tên báo cáo phù hợp"),

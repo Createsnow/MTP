@@ -6,8 +6,8 @@
   增加（或改文件）再重新导入。
 - 其他内容不拦：名称、流水号按文件原样登记，不核对名称与各列是否一致。没有名称的按填了的列拼；也没有流水号的不自动排：
   检查时列出来，用户确认后（auto=true）才由系统按原有规则接着排（report_name.Counter）。认不出的年月周日、创建时间不登记这一格，检查时按行提示。
-- 名称不可重复：库里已有的（含已删除）、文件里重复的跳过。库里放不下（名称超长）或没有内容可拼名称的行跳过，
-  其余照常导入。
+- 名称不可重复：库里已有的（含 2026-12-28 之前删除、留在库里的；之后删除的已从库里清除，可再导入）、
+  文件里重复的跳过。库里放不下（名称超长）或没有内容可拼名称的行跳过，其余照常导入。
 - 流水号与同一计数里别的名称相同（或不是 1～SERIAL_MAX 的整数）时照样登记：唯一键不允许重复，serial_no 存负数占位、
   文件里的流水号存在 parts 里供显示（report_name._serial_of）；占位的不影响计数器与自动排号。
 - 创建人、创建时间按文件登记，没填的取导入人、导入时间；实际导入人记在操作痕迹里。组织取导入时选的。
@@ -441,14 +441,15 @@ def _bump(c: rn.Counter, to: int, now: datetime) -> None:
 def _import(cu: CurrentUser, fac: dict, rows: list[Row], off: int, fname: str, key: str, allow_auto: bool) -> dict:
     with db.tx():
         now = util.now()
-        unknown = _unknown(rows)
-        if unknown:
-            raise unknown[0]
-        # 先锁住涉及的计数器（按固定顺序），再读库：与同一计数的自动排号互相等待，不会撞号
+        # 先锁住涉及的计数器（按固定顺序），再读库：与同一计数的自动排号互相等待，不会撞号。选项也在锁之后读
+        # （2026-12-28，只调顺序）：事务里的读取从第一次读起用同一个快照，锁到之后再读，同组刚删除退回的号能接着用
         for r in rows:
             _parse(r, off)
         for g in sorted({r.group for r in rows if r.status != "bad"}, key=lambda g: g.args):
             _bump(g, 0, now)
+        unknown = _unknown(rows)
+        if unknown:
+            raise unknown[0]
         same = rn._same_batch(key)
         if same:
             return {"imported": len(same), "skipped": len(rows) - len(same), "duplicate": True}

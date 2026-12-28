@@ -143,6 +143,10 @@ ADDED: set[tuple[str, str]] = {
             ("/api/report/report-name/batch-delete", "rn_delete"),
             ("/api/report/report-name/import/template", "rn_import_template"),
             ("/api/report/report-name/import", "rn_import"),
+            # 修改（2026-12-28）：路径带记录 id，注册在最后
+            ("/api/report/report-name/{rid}", "rn_edit_info"),
+            ("/api/report/report-name/{rid}/preview", "rn_edit_preview"),
+            ("/api/report/report-name/{rid}", "rn_update"),
         )
     ),
     # 首页 SN 生成排行榜（2026-12-09，只读，非 MES 接口）

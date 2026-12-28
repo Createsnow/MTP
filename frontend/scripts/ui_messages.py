@@ -273,6 +273,7 @@ M = {
 # 2026-12-18 前的旧痕迹（单条作废，现改为删除）：日志里照常显示中文名
 "actions.REPORT_RN_VOID": ("报告命名排号作废", "Report naming: void", "Đặt tên báo cáo: hủy"),
 "actions.REPORT_RN_OPTION": ("报告命名排号选项设置", "Report naming: options", "Đặt tên báo cáo: tùy chọn"),
+"actions.REPORT_RN_UPDATE": ("报告命名排号修改", "Report naming: edit", "Đặt tên báo cáo: sửa"),
 "actions.OTHER": ("其他", "Other", "Khác"),
 # ---------------- login / password ----------------
 "login.title": ("登录", "Sign in", "Đăng nhập"),

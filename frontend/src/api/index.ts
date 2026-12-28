@@ -11,6 +11,9 @@ import type {
   PltGenResult,
   PltOverview,
   PltPi,
+  RnBack,
+  RnEditInfo,
+  RnEditPreview,
   RnImportCheck,
   RnItem,
   RnOptions,
@@ -293,7 +296,13 @@ export const api = {
   rnImport: (file: Blob, params: { factory_code: string; file_name: string; idem_key: string; auto: boolean }) =>
     rnUpload<{ imported: number; skipped: number; duplicate: boolean }>(file, params),
   rnDelete: (ids: number[]) =>
-    post<{ deleted: number; skipped: number; names: string[] }>("/report/report-name/batch-delete", { ids }),
+    post<{ deleted: number; skipped: number; names: string[]; back: RnBack[] }>("/report/report-name/batch-delete", { ids }),
+  /** 修改（2026-12-28）：读一条的各段、按各段预览（不占号，错误由弹窗显示在预览处）、保存（expect 为页面上看到的名称） */
+  rnEditInfo: (id: number) => get<RnEditInfo>(`/report/report-name/${id}`),
+  rnEditPreview: (id: number, parts: string) =>
+    http.get<any, RnEditPreview>(`/report/report-name/${id}/preview`, { params: { parts }, silent: true }),
+  rnUpdate: (id: number, data: { expect: string; parts: RnPart[] }) =>
+    post<{ item: RnItem; changed: boolean; back: RnBack[] }>(`/report/report-name/${id}`, data),
   rnOptionAdd: (kind: string, code: string) => post("/report/report-name/options", { kind, code }),
   rnOptionState: (kind: string, code: string, enabled: boolean) => post("/report/report-name/options/state", { kind, code, enabled }),
   /** xlsx 直接作请求体（与 SN 导入相同） */

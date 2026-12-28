@@ -306,6 +306,7 @@
     "REPORT_RN_DELETE": "Report naming: delete",
     "REPORT_RN_VOID": "Report naming: void",
     "REPORT_RN_OPTION": "Report naming: options",
+    "REPORT_RN_UPDATE": "Report naming: edit",
     "OTHER": "Other"
   },
   "login": {
@@ -1848,7 +1849,7 @@
   },
   "rn": {
     "title": "Report naming",
-    "desc": "Names electronic test reports, by default as location-file type-mode-week-year-serial (e.g. AD-ENT-SM-51-26-1). Only ticked parts go into the name; drag parts to reorder them, and add month, day or up to 5 custom parts. Your choice is remembered in this browser. Pick the location, file type and mode from the lists or type them in; year, month, week and day default to today in the organization’s time zone. The system assigns the serial: it restarts at 1 whenever the location, year, month, week or day in the name changes, and skips names already taken; you can also enter an unused serial yourself. Several can be generated at once (consecutive serials); names never repeat, even after deletion. Every step is logged.",
+    "desc": "Names electronic test reports, by default as location-file type-mode-week-year-serial (e.g. AD-ENT-SM-51-26-1). Only ticked parts go into the name; drag parts to reorder them, and add month, day or up to 5 custom parts. Your choice is remembered in this browser. Pick the location, file type and mode from the lists or type them in; year, month, week and day default to today in the organization’s time zone. The system assigns the serial: it restarts at 1 whenever the location, year, month, week or day in the name changes, and skips names already taken; you can also enter an unused serial yourself. Several can be generated at once (consecutive serials); names are unique. Deleting removes names for good and gives their serials back: if they are the last ones in their group (same location, year, month, week and day), numbering continues from the returned serial; deleting ones in the middle leaves the serial as it is, and the freed numbers can be entered by hand. To fix a wrong one, use Edit, which keeps its weekly serial. Every step is logged.",
     "seq": "No.",
     "serial": "Weekly serial",
     "name": "Electronic test report name",
@@ -1867,7 +1868,7 @@
     "extraPh": "Any text",
     "extraRemove": "Remove this part",
     "auto": "Auto",
-    "serialTip": "Leave blank for automatic. If filled, numbering starts from it (consecutive for several); it must be unused, deleted names included. If it is higher than the current serial, automatic serials continue after it",
+    "serialTip": "Leave blank for automatic. If filled, numbering starts from it (consecutive for several); it must be unused (serials of deleted names are given back and can be entered again). If it is higher than the current serial, automatic serials continue after it",
     "segTip": "Only ticked parts go into the name. ",
     "move": "Move {x}",
     "moveTip": "Drag to reorder, or press ← →",
@@ -1904,9 +1905,12 @@
     "delete": "Delete",
     "batchDelete": "Delete selected ({n})",
     "deleteTitle": "Delete report names",
-    "deleteConfirm": "Delete {name}? It will no longer show in the list, searches or exports; the name and its serial are not reused (names never repeat) and the next one continues as usual.",
-    "deleteConfirmMany": "Delete the {n} selected report names? They will no longer show in the list, searches or exports; the names and serials are not reused (names never repeat).",
+    "deleteConfirm": "Delete {name}? It is removed for good and no longer shows in the list, searches or exports. If it is the last serial in its group (same location, year, month, week and day), the serial is given back and numbering continues from it; if it is in the middle, the serial stays as it is and the freed number can be entered by hand. If it was only numbered wrong, use Edit instead to keep its serial.",
+    "deleteConfirmMany": "Delete the {n} selected report names? They are removed for good and no longer show in the list, searches or exports. Their serials are given back: where they are the last ones in a group (same location, year, month, week and day), numbering continues from the returned serial; where they are in the middle, the serial stays as it is and the freed numbers can be entered by hand.",
     "deleted": "Deleted {n}",
+    "backOne": "; {n} serial(s) given back, numbering continues from {next}",
+    "backMany": "; {n} serial(s) given back across {g} groups",
+    "backNone": "; these were not the last serials, so numbering is unchanged",
     "deletedSkipped": "Deleted {n}; {skipped} had already been deleted by someone else",
     "empty": "No report names yet: set the name parts above and click Generate name",
     "emptyFilter": "No report names match the filters",
@@ -1920,7 +1924,24 @@
     "optionOff": "Disabled",
     "optionOffHint": " (disabled)",
     "pickTip": "Pick from the list or type any value (up to 16 characters, case-sensitive); a new value is added to the list when you generate",
-    "dateTip": "Defaults to today (organization time zone, ISO week); change it to another date (e.g. to backfill last week) and serials continue for that date"
+    "dateTip": "Defaults to today (organization time zone, ISO week); change it to another date (e.g. to backfill last week) and serials continue for that date",
+    "edit": "Edit"
+  },
+  "rnEdit": {
+    "title": "Edit report name",
+    "before": "Current name",
+    "after": "New name",
+    "unchanged": " (no changes)",
+    "notComposed": "This name does not match its parts (it was imported as written in the file); saving rebuilds it from the parts below.",
+    "serialTip": "Defaults to the current serial. A serial you enter must not be used by another name in this group; clear it to continue the group's numbering",
+    "group": "{group} is numbered up to {n}; clear the weekly serial to continue with {next}",
+    "groupAuto": "{group} is numbered up to {n}",
+    "help": "Change the parts, their ticks or order and the name is rebuilt (same rules as generating). The weekly serial stays as it is; if you change the location, year, month, week or day (another group), it must be unused in the new group, or clear it to continue that group's numbering. Organization, creator and creation time do not change. The old serial is given back as on delete (if it was the last in its old group, numbering there continues from it); the old name is released, and the change is kept in the operation log.",
+    "save": "Save",
+    "saved": "Changed to {name} and copied it to the clipboard",
+    "savedNoCopy": "Changed to {name}",
+    "backTail": "; the old serial was given back, numbering there continues from {next}",
+    "noChange": "Nothing changed, so nothing was saved"
   },
   "rnImp": {
     "open": "Import",

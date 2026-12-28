@@ -8,7 +8,10 @@
 - 名称各段可开关、可换顺序，另可加月、日、自定义（parts，2026-12-23）；流水号按名称里有的位置、年、月、周、日计数，
   与已有名称相同时整批顺延；流水号可手动填；
 - 导入（2026-12-24）：按列名认列、先检查后导入，已有的跳过，没有流水号和名称的行由系统排号；
-- 删除（可批量）：页面、查询、导出不再显示，名称与流水号不回收；并发排号不撞号、不跳号；每步留操作痕迹。
+- 删除（可批量）：页面、查询、导出不再显示；并发排号不撞号、不跳号；每步留操作痕迹；
+  2026-12-28 起删多少退回多少：记录从库里清除，计数器退回到这一组剩下的最大流水号（删中间的不变，空出的号可手动填；
+  删光从 1 开始），之前删除、留在库里的一并清除；修改改出原来的位置同样退回；
+- 修改（2026-12-28）：排错了直接改一条，周流水号默认保留原来的，规则同生成。
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import shutil
 import subprocess
 import threading
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -31,6 +35,7 @@ from pymysql.err import IntegrityError
 from app.core.security import CurrentUser
 from app.db.migrate import HISTORY, HISTORY_DDL, migrations
 from app.modules.report.services import report_name as rn
+from app.platform import audit
 
 BASE = "/api/report/report-name"
 
@@ -157,27 +162,27 @@ def test_rn_batch_generate_idempotent(w, api, sql):
     assert len(ok(_add(api, op, org, "82", qty=50))["items"]) == 50
 
 
-def test_rn_batch_delete_hidden_not_reused_and_export(w, api, sql):
-    """删除（可批量）：页面、查询、导出都不再显示；库里留行打标记；名称与流水号不回收；已删的跳过。"""
+def test_rn_batch_delete_and_export(w, api, sql):
+    """删除（可批量）：页面、查询、导出都不再显示，记录从库里清除；删的不是最后的号时计数器不变；已删的跳过。"""
     org = w.org(uid("O")[:10])
     op = w.user(_emp(), "operator", org)
     items = ok(_add(api, op, org, "82", qty=4))["items"]
     ids = [x["id"] for x in items]
     got = ok(api.post(f"{BASE}/batch-delete", m(ids=ids[:2]), op))
-    assert got["deleted"] == 2 and got["skipped"] == 0
+    assert got["deleted"] == 2 and got["skipped"] == 0 and got["back"] == []
     # 再删：已删的跳过，只删还在的
     got = ok(api.post(f"{BASE}/batch-delete", m(ids=ids[1:3]), op))
     assert got["deleted"] == 1 and got["skipped"] == 1 and got["names"] == [items[2]["report_name"]]
+    assert got["back"] == []
     assert api.post(f"{BASE}/batch-delete", m(ids=ids[:3]), op).code == "REPORT_RN_NOT_FOUND"
     assert api.post(f"{BASE}/batch-delete", m(ids=[]), op).code == "REPORT_RN_DELETE_COUNT"
     assert api.post(f"{BASE}/batch-delete", m(ids=list(range(1, 502))), op).code == "REPORT_RN_DELETE_COUNT"
 
     page = ok(api.get(BASE, op))
     assert page["total"] == 1 and page["items"][0]["id"] == ids[3]
-    # 库里留行、打删除标记（删除人记下）
-    gone = sql.one("SELECT * FROM rpt_rn_report WHERE id = %s", ids[0])
-    assert gone["status"] == 0 and gone["voided_by"] and gone["voided_at"] is not None
-    # 名称与流水号不回收：下一个接着排 5
+    # 从库里清除（2026-12-28 删多少退回多少；删除人、时间在操作痕迹里）
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report WHERE id IN (%s,%s,%s)", *ids[:3]) == 0
+    # 删的是 1～3 号，4 号还在：计数器不变，下一个接着排 5
     nxt = _one(_add(api, op, org, "82"))
     assert nxt["serial_no"] == 5
     assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_RN_DELETE' AND result = 'OK'") == 3
@@ -468,10 +473,11 @@ def test_rn_parts_skip_taken_names(w, api, sql, day):
     assert [x["report_name"] for x in ok(_add_parts(api, op, org, yr, 2))["items"]] == ["AD-26-4", "AD-26-5"]
     assert _one(_add_parts(api, op, org, wk))["report_name"] == "AD-26-6"
     assert _one(_add_parts(api, op, org, yr))["report_name"] == "AD-26-7"
-    # 已删除的名称也不再用
-    ids = [x["id"] for x in ok(api.get(BASE, op))["items"]]
-    ok(api.post(f"{BASE}/batch-delete", m(ids=ids), op))
-    assert _one(_add_parts(api, op, org, wk))["report_name"] == "AD-26-8"
+    # 删掉两组各自最后的 6、7 号：各自退回（周那一组到 3、年那一组到 5）；
+    # 周那一组再排时跳过年那一组的 4、5，用上退回的 6
+    ids = [x["id"] for x in ok(api.get(BASE, op))["items"] if x["report_name"] in ("AD-26-6", "AD-26-7")]
+    assert ok(api.post(f"{BASE}/batch-delete", m(ids=ids), op))["back"] == [{"from": 6, "to": 3}, {"from": 7, "to": 5}]
+    assert _one(_add_parts(api, op, org, wk))["report_name"] == "AD-26-6"
     # 连着很多个被占用（超过一次查的 100 个）：中间只空 2 个放不下 3 个，继续往后
     ok(_add_parts(api, op, org, _p("location=B", "week", "serial"), 50))
     ok(_add_parts(api, op, org, _p("location=B", "week", "serial"), 50))
@@ -597,7 +603,8 @@ def test_rn_parts_concurrent_formats_same_names(app_client, w, api, sql, day):
 
 
 def test_rn_manual_serial(w, api, sql, day):
-    """手动填流水号：从填的号起连续；填大了之后自动接着排，补漏号不影响；用过的（含已删除、别的模式）报错、不顺延。"""
+    """手动填流水号：从填的号起连续；填大了之后自动接着排，补漏号不影响；用过的（别的模式也算）报错、不顺延；
+    删掉的号空出来可再填。"""
     day(2026, 12, 23)
     org = w.org(uid("O")[:10])
     tok = w.user(_emp(), "operator", org)
@@ -627,7 +634,6 @@ def test_rn_manual_serial(w, api, sql, day):
     assert nos(_add_parts(api, tok, org, ps())) == [103]
 
     used = ok(_add_parts(api, tok, org, ps(50)))["items"][0]
-    ok(api.post(f"{BASE}/batch-delete", {"ids": [used["id"]]}, tok))
     before = sql.count("SELECT COUNT(*) FROM rpt_rn_report")
     for body, qty, no in ((ps(3), 1, 3), (ps(3, "MM"), 1, 3), (ps(50), 1, 50), (ps(98), 5, 100)):
         for res in (_preview(api, tok, org, body, qty), _add_parts(api, tok, org, body, qty)):
@@ -647,6 +653,9 @@ def test_rn_manual_serial(w, api, sql, day):
     )
     details = [r["detail"] for r in rows]
     assert ["手动填流水号" in d for d in details] == [True, False, True, True, False, True]
+    # 删掉的号从库里清除、空出来可再填；50 号在中间（后面还有 100～103），计数器不变（2026-12-28）
+    assert ok(api.post(f"{BASE}/batch-delete", {"ids": [used["id"]]}, tok))["back"] == []
+    assert nos(_add_parts(api, tok, org, ps(50))) == [50] and last() == 103
 
 
 def test_rn_manual_serial_name_taken_by_other_format(w, api, sql, day):
@@ -779,13 +788,20 @@ def test_rn_import_check_then_import(w, api, sql, day):
     d = sql.one("SELECT detail, qty FROM sn_audit WHERE action = 'REPORT_RN_IMPORT' AND result = 'OK'")
     assert "历史.xlsx" in d["detail"] and "系统排号 2 个" in d["detail"]
 
-    # 导出再导入：都已有，跳过（含已删除的）
+    # 导出再导入：库里有的跳过；删掉的已从库里清除（2026-12-28），按文件重新登记，名称、流水号同原来
     out = api.call("GET", BASE + "/export", None, op).raw
-    ids = [x["id"] for x in ok(api.get(BASE, op))["items"]]
-    ok(api.post(f"{BASE}/batch-delete", m(ids=ids[:2]), op))
+    gone = ok(api.get(BASE, op))["items"][:2]  # 最后生成的 6 号与导入的 5 号：AD 52 周退回到 4
+    assert [x["report_name"] for x in gone] == ["AD-ENT-SM-52-26-6", "AD-ENT-MM-52-26-5"]
+    assert ok(api.post(f"{BASE}/batch-delete", m(ids=[x["id"] for x in gone]), op))["back"] == [{"from": 6, "to": 4}]
     chk = _import(api, op, org, out, check=True)[1]
-    assert (chk["skipped"], chk["new"], chk["rows"]) == (6, 0, [])
-    assert _import(api, op, org, out)[1] == {"imported": 0, "skipped": 6, "duplicate": False}
+    assert (chk["skipped"], chk["new"]) == (4, 2)
+    assert sorted(x["name"] for x in chk["rows"]) == ["AD-ENT-MM-52-26-5", "AD-ENT-SM-52-26-6"]
+    assert _import(api, op, org, out)[1] == {"imported": 2, "skipped": 4, "duplicate": False}
+    again = sql.all(
+        "SELECT serial_no FROM rpt_rn_report WHERE report_name IN (%s, %s)", *(x["report_name"] for x in gone)
+    )
+    assert sorted(r["serial_no"] for r in again) == [5, 6]
+    assert sql.count("SELECT last_no FROM rpt_rn_seq WHERE location = 'AD' AND week_no = 52") == 6
 
 
 def test_rn_import_roundtrip_custom_formats(w, api, sql, day):
@@ -1077,3 +1093,697 @@ def test_rn_upgrade_keeps_old_data(altered):
             assert (shape(), rows("SELECT * FROM rpt_rn_report"), rows(f"SELECT * FROM {HISTORY}")) == before
         finally:
             c.execute(f"DROP DATABASE IF EXISTS {name}")
+
+
+# ------------------------------------------------ 修改（2026-12-28）
+
+
+def _edit_info(api, tok, rid):
+    return api.get(f"{BASE}/{rid}", tok)
+
+
+def _edit_preview(api, tok, rid, parts):
+    return api.get(f"{BASE}/{rid}/preview" + q(parts=json.dumps(parts)), tok)
+
+
+def _edit(api, tok, rid, parts, expect=None):
+    return api.post(f"{BASE}/{rid}", m(expect=expect, parts=parts), tok)
+
+
+def _with(parts, **kv):
+    """parts 里换掉几段的内容（serial=None 为不填，即自动）。"""
+    return [{"k": p["k"], "v": kv[p["k"]]} if p["k"] in kv else dict(p) for p in parts]
+
+
+def _edits(sql) -> list[str]:
+    """修改成功的操作痕迹（按先后）。"""
+    rows = sql.all("SELECT detail FROM sn_audit WHERE action = 'REPORT_RN_UPDATE' AND result = 'OK' ORDER BY id")
+    return [r["detail"] for r in rows]
+
+
+def test_rn_edit_keeps_serial(w, api, sql, day, admin):
+    """排错了直接改：改模式类型，周流水号保留原来的，名称按各段重新组成；计数器不动，下一个照常接着排；
+    组织、创建人、创建时间、幂等键不变；所有页面账户都能改（同删除）；留操作痕迹，按原名称、新名称都查得到。"""
+    day(2026, 12, 16)  # 第 51 周
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    rid = ok(_add(api, op, org, "AD", qty=3))["items"][1]["id"]
+    info = ok(_edit_info(api, op, rid))
+    assert (info["report_name"], info["factory_code"], info["composed"]) == ("AD-ENT-SM-51-26-2", org, True)
+    assert info["parts"] == [
+        {"k": "location", "v": "AD"},
+        {"k": "file_type", "v": "ENT"},
+        {"k": "mode_type", "v": "SM"},
+        {"k": "week", "v": 51},
+        {"k": "year", "v": 2026},
+        {"k": "serial", "v": 2},
+    ]
+    parts = _with(info["parts"], mode_type="MM")
+    want = {"name": "AD-ENT-MM-51-26-2", "serial_no": 2, "last_no": 3, "changed": True}
+    assert ok(_edit_preview(api, op, rid, parts)).body == want
+    before = sql.one("SELECT * FROM rpt_rn_report WHERE id = %s", rid)
+    aud = w.user(_emp(), "auditor", w.org(uid("O")[:10]))  # 别的组织的审计员也能改（同删除）
+    got = ok(_edit(api, aud, rid, parts, expect="AD-ENT-SM-51-26-2"))
+    assert got["changed"] is True
+    item = got["item"]
+    assert (item["report_name"], item["serial_no"], item["mode_type"], item["id"]) == (
+        "AD-ENT-MM-51-26-2",
+        2,
+        "MM",
+        rid,
+    )
+    after = sql.one("SELECT * FROM rpt_rn_report WHERE id = %s", rid)
+    assert (after["report_name"], after["mode_type"]) == ("AD-ENT-MM-51-26-2", "MM")
+    assert {k: v for k, v in after.items() if k not in ("report_name", "mode_type")} == {
+        k: v for k, v in before.items() if k not in ("report_name", "mode_type")
+    }
+    # 计数器不动：下一个照常接着排 4
+    assert sql.count("SELECT last_no FROM rpt_rn_seq") == 3
+    assert _one(_add(api, op, org, "AD"))["report_name"] == "AD-ENT-SM-51-26-4"
+    names = [x["report_name"] for x in ok(api.get(BASE, op))["items"]]
+    assert names == ["AD-ENT-SM-51-26-4", "AD-ENT-SM-51-26-3", "AD-ENT-MM-51-26-2", "AD-ENT-SM-51-26-1"]
+    # 痕迹：新名称记在起止号上，原名称与改了什么记在说明里
+    a = sql.one("SELECT * FROM sn_audit WHERE action = 'REPORT_RN_UPDATE'")
+    assert (a["result"], a["factory_code"], a["start_sn"], a["end_sn"], a["qty"]) == (
+        "OK",
+        org,
+        "AD-ENT-MM-51-26-2",
+        "AD-ENT-MM-51-26-2",
+        1,
+    )
+    assert a["detail"] == "修改报告名称 AD-ENT-SM-51-26-2 → AD-ENT-MM-51-26-2（模式类型 SM → MM；周流水号 2 不变）"
+    # 操作痕迹页：按原名称、新名称都查得到（痕迹按真实时间记，日期范围放宽）
+    span = {"from": "2000-01-01", "to": "2099-12-31"}
+    for kw in ("AD-ENT-SM-51-26-2", "AD-ENT-MM-51-26-2"):
+        assert ok(api.get("/api/audits" + q(action="REPORT_RN_UPDATE", keyword=kw, **span), admin))["total"] == 1
+    # 改回来也行：原来的名称、流水号是这条自己的，不算被别人用过
+    back = ok(_edit(api, op, rid, info["parts"], expect="AD-ENT-MM-51-26-2"))["item"]
+    assert (back["report_name"], back["serial_no"]) == ("AD-ENT-SM-51-26-2", 2)
+    assert ok(_edit_info(api, op, rid))["parts"] == info["parts"]
+
+
+def test_rn_edit_move_to_other_group(w, api, sql, day):
+    """换了工厂位置（另一组）：保留的流水号须在新的一组没被用过，不填则接着新的一组排；新的一组计数取大的；
+    原来的号同删除一样退回（是原来那一组最后的号时计数器退回），原名称不再占用（空出的号手动填可以再生成）。"""
+    day(2026, 12, 16)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    ad = ok(_add(api, op, org, "AD", qty=3))["items"]  # AD-ENT-SM-51-26-1～3
+    _one(_add(api, op, org, "81"))  # 81-ENT-SM-51-26-1
+
+    def seq(loc):
+        return sql.count("SELECT last_no FROM rpt_rn_seq WHERE location = %s", loc)
+
+    def parts_of(item, **kv):
+        return _with(ok(_edit_info(api, op, item["id"]))["parts"], **kv)
+
+    # AD 的 3 号改到 81：81 这一组还没有 3 号，保留；81 的计数取大的
+    p3 = parts_of(ad[2], location="81")
+    want = {"name": "81-ENT-SM-51-26-3", "serial_no": 3, "last_no": 1, "changed": True}
+    assert ok(_edit_preview(api, op, ad[2]["id"], p3)).body == want
+    assert ok(_edit(api, op, ad[2]["id"], p3))["item"]["report_name"] == "81-ENT-SM-51-26-3"
+    assert (seq("AD"), seq("81")) == (2, 3)  # 3 号是 AD 最后的号：AD 退回到 2
+    assert _one(_add(api, op, org, "81"))["serial_no"] == 4
+    # AD 的 1 号改到 81：81 的 1 号已有，预览、保存都报用过
+    p1 = parts_of(ad[0], location="81")
+    for res in (_edit_preview(api, op, ad[0]["id"], p1), _edit(api, op, ad[0]["id"], p1)):
+        assert (res.status, res.code, res["params"]) == (
+            409,
+            "REPORT_RN_SERIAL_USED",
+            {"no": 1, "name": "81-ENT-SM-51-26-1"},
+        )
+    # 不填流水号：接着 81 这一组排
+    auto = _with(p1, serial=None)
+    assert ok(_edit_preview(api, op, ad[0]["id"], auto)).body == {
+        "name": "81-ENT-SM-51-26-5",
+        "serial_no": 5,
+        "last_no": 4,
+        "changed": True,
+    }
+    got = ok(_edit(api, op, ad[0]["id"], auto))["item"]
+    assert (got["report_name"], got["serial_no"]) == ("81-ENT-SM-51-26-5", 5)
+    assert (seq("AD"), seq("81")) == (2, 5)  # 1 号不是 AD 最后的号：AD 不变
+    # AD 退回的 3 号：下一个接着排 3（名称同原来）；空出来的 1 号手动填可以再用（原名称不再占用）
+    assert _one(_add(api, op, org, "AD"))["report_name"] == "AD-ENT-SM-51-26-3"
+    manual = [{"k": k, "v": v} for k, v in (("location", "AD"), ("file_type", "ENT"), ("mode_type", "SM"))]
+    manual += [{"k": "week"}, {"k": "year"}, {"k": "serial", "v": 1}]
+    assert _one(_add_parts(api, op, org, manual))["report_name"] == "AD-ENT-SM-51-26-1"
+    assert (seq("AD"), seq("81")) == (3, 5)
+    assert _edits(sql) == [
+        "修改报告名称 AD-ENT-SM-51-26-3 → 81-ENT-SM-51-26-3（工厂位置 AD → 81；周流水号 3 不变）；"
+        "原来那一组（AD 第 51 周 / 2026 年）：流水号 3 → 2 退回，下次从 3 开始排",
+        "修改报告名称 AD-ENT-SM-51-26-1 → 81-ENT-SM-51-26-5（工厂位置 AD → 81；周流水号 1 → 5）",
+    ]
+
+
+def test_rn_edit_layout(w, api, sql, day):
+    """改各段的勾选、顺序、自定义：名称随之重新组成，库里记下新的顺序，名称里没有的段存空；
+    加减年、月、周、日即换到另一组，计数规则同生成。"""
+    day(2026, 12, 16)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    rid = _one(_add(api, op, org, "AD"))["id"]  # AD-ENT-SM-51-26-1
+
+    def edit(*items):
+        old = ok(_edit_info(api, op, rid))["report_name"]
+        return ok(_edit(api, op, rid, _p(*items), expect=old))["item"]
+
+    # 不写产品文件类型，加一段自定义放最前
+    got = edit("extra=V2", "location=AD", "mode_type=SM", "week=51", "year=26", "serial=1")
+    assert (got["report_name"], got["file_type"], got["extra"], got["serial_no"]) == ("V2-AD-SM-51-26-1", "", "V2", 1)
+    row = sql.one("SELECT * FROM rpt_rn_report WHERE id = %s", rid)
+    assert json.loads(row["parts"]) == [
+        {"k": "extra", "v": "V2"},
+        {"k": "location"},
+        {"k": "mode_type"},
+        {"k": "week"},
+        {"k": "year"},
+        {"k": "serial"},
+    ]
+    # 只换顺序（流水号放中间）
+    got = edit("location=AD", "serial=1", "extra=V2", "mode_type=SM", "year=26", "week=51")
+    assert got["report_name"] == "AD-1-V2-SM-26-51"
+    assert ok(_edit_info(api, op, rid))["parts"] == [
+        {"k": "location", "v": "AD"},
+        {"k": "serial", "v": 1},
+        {"k": "extra", "v": "V2"},
+        {"k": "mode_type", "v": "SM"},
+        {"k": "year", "v": 2026},
+        {"k": "week", "v": 51},
+    ]
+    # 加月、日，不写年、周：换到「AD + 12 月 + 16 日」这一组；原来那一组一条不剩，计数器退回到 0
+    got = edit("location=AD", "month=12", "day=16", "serial=1")
+    assert got["report_name"] == "AD-12-16-1"
+    assert (got["year_full"], got["month"], got["week"], got["day"], got["mode_type"], got["extra"]) == (
+        0,
+        12,
+        0,
+        16,
+        "",
+        "",
+    )
+    assert sql.count("SELECT last_no FROM rpt_rn_seq WHERE location = 'AD' AND month_no = 12 AND day_no = 16") == 1
+    assert sql.count("SELECT last_no FROM rpt_rn_seq WHERE location = 'AD' AND week_no = 51") == 0
+    # 生成同一格式：接着这一组排
+    assert _one(_add_parts(api, op, org, _p("location=AD", "month=12", "day=16", "serial")))["serial_no"] == 2
+    assert _edits(sql) == [
+        "修改报告名称 AD-ENT-SM-51-26-1 → V2-AD-SM-51-26-1（产品文件类型 ENT → 无；自定义 无 → V2；周流水号 1 不变）",
+        "修改报告名称 V2-AD-SM-51-26-1 → AD-1-V2-SM-26-51（换了各段顺序；周流水号 1 不变）",
+        "修改报告名称 AD-1-V2-SM-26-51 → AD-12-16-1（模式类型 SM → 无；年 26 → 无；月 无 → 12；周 51 → 无；"
+        "日 无 → 16；自定义 V2 → 无；周流水号 1 不变）；原来那一组（AD 第 51 周 / 2026 年）：流水号 1 → 0 退回，"
+        "下次从 1 开始排",
+    ]
+
+
+def test_rn_edit_rejected(w, api, sql, day):
+    """拒绝：流水号被别的记录用过、期间别人改过、已删除、各段不合格（同生成）、名称超长；被拒绝的不写库、
+    不动计数器，记失败痕迹。没有改动时不写库、不记痕迹。"""
+    day(2026, 12, 16)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    a, b, c = ok(_add(api, op, org, "AD", qty=3))["items"]
+    ok(api.post(f"{BASE}/batch-delete", m(ids=[b["id"]]), op))
+    parts = ok(_edit_info(api, op, a["id"]))["parts"]
+
+    def snap():
+        return sql.all("SELECT * FROM rpt_rn_report ORDER BY id"), sql.all("SELECT * FROM rpt_rn_seq")
+
+    before = snap()
+    posts = 0
+
+    def rejected(res, status, code):
+        assert (res.status, res.code) == (status, code), str(res)
+
+    # 别的记录用着的 3 号
+    rejected(_edit_preview(api, op, a["id"], _with(parts, serial=c["serial_no"])), 409, "REPORT_RN_SERIAL_USED")
+    rejected(_edit(api, op, a["id"], _with(parts, serial=c["serial_no"])), 409, "REPORT_RN_SERIAL_USED")
+    posts += 1
+    # 已删除的、不存在的：读、预览、保存都提示不存在
+    for rid in (b["id"], 999999999):
+        rejected(_edit_info(api, op, rid), 404, "REPORT_RN_NOT_FOUND")
+        rejected(_edit_preview(api, op, rid, parts), 404, "REPORT_RN_NOT_FOUND")
+        rejected(_edit(api, op, rid, parts), 404, "REPORT_RN_NOT_FOUND")
+        posts += 1
+    # 期间别人改过：页面上看到的名称对不上
+    res = _edit(api, op, a["id"], _with(parts, mode_type="MM"), expect="AD-ENT-SM-51-26-9")
+    assert (res.status, res.code, res["params"]) == (409, "REPORT_RN_CHANGED", {"name": "AD-ENT-SM-51-26-1"})
+    posts += 1
+    # 各段不合格：同生成
+    long = [*parts[:-1], {"k": "extra", "v": "长" * 32}, {"k": "extra", "v": "长" * 32}, parts[-1]]
+    for bad, status, code in (
+        ([], 422, "VALIDATION"),
+        ([{"k": "serial"}], 400, "REPORT_RN_PARTS"),
+        ([*parts, {"k": "serial"}], 422, "VALIDATION"),
+        ([{"k": "bad"}, *parts], 422, "VALIDATION"),
+        ([*parts, {"k": "week", "v": 50}], 422, "VALIDATION"),
+        (_with(parts, serial=0), 400, "REPORT_RN_SERIAL"),
+        (_with(parts, serial="abc"), 400, "REPORT_RN_SERIAL"),
+        (_with(parts, week=60), 400, "REPORT_RN_WEEK"),
+        (_with(parts, year=1999), 400, "REPORT_RN_YEAR"),
+        (_with(parts, mode_type="A\nB"), 400, "REPORT_RN_OPTION_CODE"),
+        (_with(parts, mode_type=""), 400, "REPORT_RN_OPTION_CODE"),
+        (long, 400, "REPORT_RN_NAME_LONG"),
+    ):
+        rejected(_edit_preview(api, op, a["id"], bad), status, code)
+        rejected(_edit(api, op, a["id"], bad), status, code)
+        posts += 1
+    rejected(_edit(api, op, a["id"], None), 422, "VALIDATION")
+    rejected(api.post(f"{BASE}/{a['id']}", {}, op), 422, "VALIDATION")
+    posts += 2
+    rejected(api.get(f"{BASE}/{a['id']}/preview", op), 422, "VALIDATION")
+    rejected(_edit_preview(api, op, a["id"], {"k": "serial"}), 422, "VALIDATION")
+    # 没有改动：不写库、不记痕迹
+    assert ok(_edit_preview(api, op, a["id"], parts))["changed"] is False
+    same = ok(_edit(api, op, a["id"], parts, expect=a["report_name"]))
+    assert same["changed"] is False and same["item"]["report_name"] == a["report_name"]
+    assert snap() == before
+    assert _edits(sql) == []
+    fails = sql.all("SELECT detail FROM sn_audit WHERE action = 'REPORT_RN_UPDATE' AND result = 'FAIL'")
+    assert len(fails) == posts and all(r["detail"].startswith(f"POST {BASE}/") for r in fails)
+    assert audit.action_for("POST", f"{BASE}/{a['id']}") == "REPORT_RN_UPDATE"
+    assert audit.action_for("POST", f"{BASE}/batch-delete") == "REPORT_RN_DELETE"
+    assert audit.action_for("POST", BASE) == "REPORT_RN_CREATE"
+
+
+def test_rn_edit_options(w, api, sql, day):
+    """选项：这条原来的值停用了也可保留；换成停用的报错；换成没有的自动加进下拉（痕迹注明修改时输入）。"""
+    day(2026, 12, 16)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    rid = _one(_add(api, op, org, "AD"))["id"]
+    parts = ok(_edit_info(api, op, rid))["parts"]
+    for kind, code in (("location", "AD"), ("mode", "SM"), ("mode", "MM")):
+        ok(api.post(f"{BASE}/options/state", m(kind=kind, code=code, enabled=False), op))
+    # 原来的 AD、SM 停用了：照用，只改周
+    keep = _with(parts, week=50)
+    assert ok(_edit_preview(api, op, rid, keep))["name"] == "AD-ENT-SM-50-26-1"
+    assert ok(_edit(api, op, rid, keep))["item"]["report_name"] == "AD-ENT-SM-50-26-1"
+    # 换成停用的 MM：报错
+    off = _with(keep, mode_type="MM")
+    for res in (_edit_preview(api, op, rid, off), _edit(api, op, rid, off)):
+        assert (res.status, res.code) == (400, "REPORT_RN_OPTION")
+    # 换成没有的：自动加进下拉
+    assert ok(_edit_preview(api, op, rid, _with(keep, mode_type="QC")))["name"] == "AD-ENT-QC-50-26-1"
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_option WHERE code = 'QC'") == 0  # 预览不加
+    assert ok(_edit(api, op, rid, _with(keep, mode_type="QC")))["item"]["report_name"] == "AD-ENT-QC-50-26-1"
+    assert sql.count("SELECT enabled FROM rpt_rn_option WHERE kind = 'mode' AND code = 'QC'") == 1
+    note = sql.one("SELECT detail FROM sn_audit WHERE action = 'REPORT_RN_OPTION' AND detail LIKE '%%QC%%'")
+    assert note["detail"] == "报告命名排号：新增模式类型 QC（修改时输入）"
+    # 改掉之后，停用的 SM 就不能再换回来
+    for res in (_edit_preview(api, op, rid, keep), _edit(api, op, rid, keep)):
+        assert (res.status, res.code) == (400, "REPORT_RN_OPTION")
+
+
+def test_rn_edit_old_and_imported(w, api, sql, day):
+    """没记各段顺序的记录（2026-12-23 之前生成的、导入的）按默认顺序取有内容的段，自定义在流水号前；
+    导入时原样登记、与各段对不上的，修改后按各段重新组成；导入时流水号与别的名称相同（占位）的，须换一个号或不填。"""
+    day(2026, 12, 23)  # 第 52 周
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    old = _one(_add(api, op, org, "AD"))  # AD-ENT-SM-52-26-1
+    sql.exec("UPDATE rpt_rn_report SET parts = NULL WHERE id = %s", old["id"])
+    info = ok(_edit_info(api, op, old["id"]))
+    assert info["composed"] is True and [p["k"] for p in info["parts"]] == list(rn.DEFAULT_PARTS)
+    # 没有改动：不写库（parts 仍为空）
+    assert ok(_edit(api, op, old["id"], info["parts"]))["changed"] is False
+    assert sql.one("SELECT parts FROM rpt_rn_report WHERE id = %s", old["id"])["parts"] is None
+
+    book = _xlsx(
+        _line("AD", "SM", 52, 8, "AD-ENT-SM-52-26-08"),
+        _line("AD", "MM", 52, 1, "AD-ENT-MM-52-26-1", no=2),
+        _line("AD", "SM", 52, 9, "RoHS-AD-9", extra="RoHS", no=3),
+    )
+    assert _import(api, op, org, book)[1]["imported"] == 3
+    rows = {r["report_name"]: r for r in sql.all("SELECT * FROM rpt_rn_report")}
+    padded, dup, extra = (rows[n]["id"] for n in ("AD-ENT-SM-52-26-08", "AD-ENT-MM-52-26-1", "RoHS-AD-9"))
+    assert rows["AD-ENT-MM-52-26-1"]["serial_no"] < 0
+    # 与各段对不上的：按各段重新组成
+    info = ok(_edit_info(api, op, padded))
+    assert (info["composed"], info["parts"][-1]) == (False, {"k": "serial", "v": 8})
+    pv = ok(_edit_preview(api, op, padded, info["parts"]))
+    assert (pv["name"], pv["changed"]) == ("AD-ENT-SM-52-26-8", True)
+    assert ok(_edit(api, op, padded, info["parts"]))["item"]["report_name"] == "AD-ENT-SM-52-26-8"
+    info = ok(_edit_info(api, op, extra))
+    assert info["composed"] is False
+    assert [p["k"] for p in info["parts"]] == ["location", "file_type", "mode_type", "week", "year", "extra", "serial"]
+    # 占位的：文件里的 1 号在这一组已有，须换一个或不填
+    info = ok(_edit_info(api, op, dup))
+    assert (info["composed"], info["parts"][-1]) == (True, {"k": "serial", "v": 1})
+    res = _edit_preview(api, op, dup, info["parts"])
+    assert (res.code, res["params"]) == ("REPORT_RN_SERIAL_USED", {"no": 1, "name": "AD-ENT-SM-52-26-1"})
+    got = ok(_edit(api, op, dup, _with(info["parts"], serial=None)))["item"]
+    assert (got["report_name"], got["serial_no"]) == ("AD-ENT-MM-52-26-10", 10)
+    row = sql.one("SELECT serial_no, parts FROM rpt_rn_report WHERE id = %s", dup)
+    assert row["serial_no"] == 10 and ok(_edit_info(api, op, dup))["composed"] is True
+    assert sql.count("SELECT last_no FROM rpt_rn_seq") == 10
+
+
+def test_rn_edit_concurrent(app_client, w, api, sql, day):
+    """修改与生成同时进行：换到正在生成的一组（不填流水号）不撞号、不跳号；同一条同时改两次，只有一次成功，
+    另一次提示已被改过。"""
+    day(2026, 12, 16)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    a, b = ok(_add(api, op, org, "81", qty=2))["items"]
+    move = _with(ok(_edit_info(api, op, a["id"]))["parts"], location="AD", serial=None)
+    pb = ok(_edit_info(api, op, b["id"]))["parts"]
+    out, gate = [], threading.Barrier(8)
+
+    def run(kind):
+        gate.wait()
+        if kind == "gen":
+            res = _add(api, op, org, "AD")
+        elif kind == "move":
+            res = _edit(api, op, a["id"], move, expect=a["report_name"])
+        else:
+            res = _edit(api, op, b["id"], _with(pb, **{kind: "MM" if kind == "mode_type" else 50}), b["report_name"])
+        out.append((kind, res.status, res.code))
+
+    ts = [threading.Thread(target=run, args=(k,)) for k in ["gen"] * 5 + ["move", "mode_type", "week"]]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert [x[1] for x in out if x[0] in ("gen", "move")] == [200] * 6
+    assert sorted((x[1], x[2]) for x in out if x[0] in ("mode_type", "week")) == [
+        (200, None),
+        (409, "REPORT_RN_CHANGED"),
+    ]
+    nos = sorted(r["serial_no"] for r in sql.all("SELECT serial_no FROM rpt_rn_report WHERE location = 'AD'"))
+    assert nos == [1, 2, 3, 4, 5, 6]
+    assert sql.count("SELECT last_no FROM rpt_rn_seq WHERE location = 'AD'") == 6
+    assert len(_edits(sql)) == 2
+
+
+# ------------------------------------------------ 删多少退回多少（2026-12-28）
+
+
+def _del(api, tok, ids):
+    return api.post(f"{BASE}/batch-delete", m(ids=ids), tok)
+
+
+def _deletes(sql) -> list[str]:
+    """删除成功的操作痕迹（按先后）。"""
+    rows = sql.all("SELECT detail FROM sn_audit WHERE action = 'REPORT_RN_DELETE' AND result = 'OK' ORDER BY id")
+    return [r["detail"] for r in rows]
+
+
+def _rows(sql, loc) -> list[tuple[str, int]]:
+    """库里这一位置的记录（含之前删除、留在库里的）：(名称, 状态)，按流水号。"""
+    rows = sql.all("SELECT report_name, status FROM rpt_rn_report WHERE location = %s ORDER BY serial_no", loc)
+    return [(r["report_name"], r["status"]) for r in rows]
+
+
+def _seq(sql, loc) -> int:
+    return sql.count("SELECT last_no FROM rpt_rn_seq WHERE location = %s", loc)
+
+
+def _legacy(sql, *names) -> None:
+    """2026-12-28 之前的删除：只打删除标记（status = 0），记录留在库里。"""
+    marks = ",".join(["%s"] * len(names))
+    sql.exec(
+        "UPDATE rpt_rn_report SET status = 0, voided_by = 'u', voided_name = '张三', voided_at = '2026-12-20 08:00:00' "
+        f"WHERE report_name IN ({marks})",
+        *names,
+    )
+
+
+def test_rn_delete_rolls_back(w, api, sql, day):
+    """删多少退回多少：记录从库里清除，计数器退回到这一组剩下的最大流水号，下次接着从退回的号排（名称同原来）；
+    删中间的，后面的号还在用，计数器不变；之后删到它后面时相连的空号一起退回；删光从 1 开始。一次删几组各自退回。"""
+    day(2026, 12, 16)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    ad = ok(_add(api, op, org, "AD", qty=5))["items"]  # AD-ENT-SM-51-26-1～5
+    _e1, e2 = ok(_add(api, op, org, "81", qty=2))["items"]  # 81-ENT-SM-51-26-1～2
+
+    # 删最后的 4、5 号：从库里清除，退回 2 个，下次接着从 4 排，名称同原来
+    got = ok(_del(api, op, [ad[3]["id"], ad[4]["id"]])).body
+    assert got == {
+        "deleted": 2,
+        "skipped": 0,
+        "names": ["AD-ENT-SM-51-26-4", "AD-ENT-SM-51-26-5"],
+        "back": [{"from": 5, "to": 3}],
+    }
+    assert [x for x, _ in _rows(sql, "AD")] == ["AD-ENT-SM-51-26-1", "AD-ENT-SM-51-26-2", "AD-ENT-SM-51-26-3"]
+    assert _seq(sql, "AD") == 3
+    fixed = _p("location=AD", "file_type=ENT", "mode_type=SM", "week", "year", "serial")
+    assert ok(_preview(api, op, org, fixed))["first"] == "AD-ENT-SM-51-26-4"
+    ad4 = _one(_add(api, op, org, "AD"))
+    assert ad4["report_name"] == "AD-ENT-SM-51-26-4"
+
+    # 删中间的 2 号：后面的 3、4 号还在用，计数器不变（空出的号可手动填，见 test_rn_manual_serial）
+    assert ok(_del(api, op, [ad[1]["id"]]))["back"] == [] and _seq(sql, "AD") == 4
+    # 再删到它后面的 3、4 号（连同 81 的 2 号）：相连的空号一起退回，AD 退回到 1；81 退回到 1
+    got = ok(_del(api, op, [ad[2]["id"], ad4["id"], e2["id"]])).body
+    assert got["back"] == [{"from": 2, "to": 1}, {"from": 4, "to": 1}]
+    assert (_seq(sql, "AD"), _seq(sql, "81")) == (1, 1)
+    assert _one(_add(api, op, org, "AD"))["report_name"] == "AD-ENT-SM-51-26-2"
+
+    # 删光：归零，下次从 1 开始
+    rest = [x["id"] for x in ok(api.get(BASE, op))["items"] if x["location"] == "AD"]
+    assert ok(_del(api, op, rest))["back"] == [{"from": 2, "to": 0}]
+    assert (_rows(sql, "AD"), _seq(sql, "AD")) == ([], 0)
+    assert _one(_add(api, op, org, "AD"))["report_name"] == "AD-ENT-SM-51-26-1"
+    assert _deletes(sql) == [
+        "删除报告名称 AD-ENT-SM-51-26-4（从库里清除）",
+        "删除报告名称 AD-ENT-SM-51-26-5（从库里清除）",
+        "这一组（AD 第 51 周 / 2026 年）：流水号 5 → 3 退回，下次从 4 开始排",
+        "删除报告名称 AD-ENT-SM-51-26-2（从库里清除）",
+        "删除报告名称 AD-ENT-SM-51-26-3（从库里清除）",
+        "删除报告名称 81-ENT-SM-51-26-2（从库里清除）",
+        "删除报告名称 AD-ENT-SM-51-26-4（从库里清除）",
+        "这一组（81 第 51 周 / 2026 年）：流水号 2 → 1 退回，下次从 2 开始排",
+        "这一组（AD 第 51 周 / 2026 年）：流水号 4 → 1 退回，下次从 2 开始排",
+        "删除报告名称 AD-ENT-SM-51-26-1（从库里清除）",
+        "删除报告名称 AD-ENT-SM-51-26-2（从库里清除）",
+        "这一组（AD 第 51 周 / 2026 年）：流水号 2 → 0 退回，下次从 1 开始排",
+    ]
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report WHERE status = 0") == 0
+
+
+def test_rn_delete_rollback_by_parts_and_orgs(w, api, sql, day):
+    """按名称里有的位置、年、月、周、日分组退回：名称里有日的按天一组，都没有的一直累计为一组；同一组里别的组织的
+    记录也算，退回到整组剩下的最大号（不按组织）。"""
+    day(2026, 12, 16)
+    org, org2 = w.org(uid("O")[:10]), w.org(uid("O")[:10])
+    op, op2 = w.user(_emp(), "operator", org), w.user(_emp(), "operator", org2)
+    d16 = ok(_add_parts(api, op, org, _p("location=82", "month", "day", "serial"), 2))["items"]
+    d17 = _one(_add_parts(api, op, org, _p("location=82", "month", "day=17", "serial")))
+    assert [x["report_name"] for x in [*d16, d17]] == ["82-12-16-1", "82-12-16-2", "82-12-17-1"]
+    # 删 16 日的 2 号：只退回 16 日那一组
+    assert ok(_del(api, op, [d16[1]["id"]]))["back"] == [{"from": 2, "to": 1}]
+    assert _one(_add_parts(api, op, org, _p("location=82", "month", "day", "serial")))["report_name"] == "82-12-16-2"
+    assert _one(_add_parts(api, op, org, _p("location=82", "month", "day=17", "serial")))["serial_no"] == 2
+
+    # 名称里没有位置和年月周日：一直累计为一组
+    mm = ok(_add_parts(api, op, org, _p("mode_type=MM", "serial"), 3))["items"]
+    assert ok(_del(api, op, [mm[2]["id"]]))["back"] == [{"from": 3, "to": 2}]
+    assert _one(_add_parts(api, op, org, _p("mode_type=MM", "serial")))["report_name"] == "MM-3"
+
+    # 别的组织的 3 号还在：删本组织的 1、2 号计数器不变；别的组织再删掉 3 号，退回到 0
+    mine = ok(_add(api, op, org, "AD", qty=2))["items"]
+    other = _one(_add(api, op2, org2, "AD"))
+    assert ok(_del(api, op, [x["id"] for x in mine]))["back"] == []
+    assert _rows(sql, "AD") == [("AD-ENT-SM-51-26-3", 1)] and _seq(sql, "AD") == 3
+    assert ok(_del(api, op2, [other["id"]]))["back"] == [{"from": 3, "to": 0}]
+    assert (_rows(sql, "AD"), _seq(sql, "AD")) == ([], 0)
+    assert [x for x in _deletes(sql) if x.startswith("这一组")] == [
+        "这一组（82 12 月 / 16 日）：流水号 2 → 1 退回，下次从 2 开始排",
+        "这一组（一直累计）：流水号 3 → 2 退回，下次从 3 开始排",
+        "这一组（AD 第 51 周 / 2026 年）：流水号 3 → 0 退回，下次从 1 开始排",
+    ]
+    # 别的组织删的，痕迹记在别的组织下；整组的那一条不记名称、数量
+    who = sql.one("SELECT factory_code, start_sn, end_sn, qty FROM sn_audit WHERE detail LIKE '这一组（AD%%'")
+    assert who == {"factory_code": org2, "start_sn": None, "end_sn": None, "qty": None}
+
+
+def test_rn_delete_purges_legacy(w, api, sql, day):
+    """2026-12-28 之前删除、留在库里的记录（status = 0）：所在组再有删除时一并清除，计数器越过它们退回、空出的号可再填；
+    没再删的组不动（仍算用过，接着以前排到的号排）。"""
+    day(2026, 12, 16)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    ad = ok(_add(api, op, org, "AD", qty=6))["items"]  # AD-ENT-SM-51-26-1～6
+    ok(_add(api, op, org, "81", qty=3))  # 81-ENT-SM-51-26-1～3
+    _legacy(sql, "AD-ENT-SM-51-26-2", "AD-ENT-SM-51-26-5", "AD-ENT-SM-51-26-6", "81-ENT-SM-51-26-3")
+
+    def manual(loc, no):
+        return _p(f"location={loc}", "file_type=ENT", "mode_type=SM", "week", "year", f"serial={no}")
+
+    # 没再删的组不动：81 的 3 号仍算用过（手动填报错），接着以前排到的 3 往下排 4
+    res = _add_parts(api, op, org, manual("81", 3))
+    assert (res.status, res.code) == (409, "REPORT_RN_SERIAL_USED")
+    assert res["params"] == {"no": 3, "name": "81-ENT-SM-51-26-3"}
+    assert _one(_add(api, op, org, "81"))["serial_no"] == 4
+
+    # AD 删最后的有效记录 4 号：之前删除的 2、5、6 号一并清除，计数器越过 5、6 退回到 3
+    got = ok(_del(api, op, [ad[3]["id"]])).body
+    assert got["back"] == [{"from": 6, "to": 3}]
+    assert _rows(sql, "AD") == [("AD-ENT-SM-51-26-1", 1), ("AD-ENT-SM-51-26-3", 1)]
+    assert _deletes(sql)[-1] == (
+        "这一组（AD 第 51 周 / 2026 年）：流水号 6 → 3 退回，下次从 4 开始排；库里之前删除的 3 条一并清除："
+        "AD-ENT-SM-51-26-2、AD-ENT-SM-51-26-5、AD-ENT-SM-51-26-6"
+    )
+    # 名称、流水号可再用：自动接着排 4，手动填 2
+    assert _one(_add(api, op, org, "AD"))["report_name"] == "AD-ENT-SM-51-26-4"
+    assert _one(_add_parts(api, op, org, manual("AD", 2)))["report_name"] == "AD-ENT-SM-51-26-2"
+
+    # 81 删中间的 1 号：计数器不退回（4 号还在），之前删除的 3 号一并清除、可再填
+    first = next(x for x in ok(api.get(BASE, op))["items"] if x["report_name"] == "81-ENT-SM-51-26-1")
+    assert ok(_del(api, op, [first["id"]]))["back"] == [] and _seq(sql, "81") == 4
+    assert _deletes(sql)[-1] == "这一组（81 第 51 周 / 2026 年）：库里之前删除的 1 条一并清除：81-ENT-SM-51-26-3"
+    assert _one(_add_parts(api, op, org, manual("81", 3)))["report_name"] == "81-ENT-SM-51-26-3"
+    assert sql.count("SELECT COUNT(*) FROM rpt_rn_report WHERE status = 0") == 0
+
+
+def test_rn_edit_rolls_back(w, api, sql, day):
+    """修改改出原来的位置（换组或换流水号）：原来的号同删除一样退回——是原来那一组最后的号时计数器退回到剩下的最大号，
+    不是最后的不变；之前删除、留在库里的一并清除。只改了别的段（没改出原来的位置）不动。"""
+    day(2026, 12, 16)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    a, b, c = ok(_add(api, op, org, "AD", qty=3))["items"]  # AD-ENT-SM-51-26-1～3
+    d = _one(_add(api, op, org, "82"))  # 82-ENT-SM-51-26-1
+
+    def edit(row, **kv):
+        return ok(_edit(api, op, row["id"], _with(ok(_edit_info(api, op, row["id"]))["parts"], **kv))).body
+
+    # AD 最后的 3 号改到 81（保留 3 号）：AD 退回到 2
+    got = edit(c, location="81")
+    assert (got["item"]["report_name"], got["back"]) == ("81-ENT-SM-51-26-3", [{"from": 3, "to": 2}]) and got["changed"]
+    assert (_seq(sql, "AD"), _seq(sql, "81")) == (2, 3)
+    # AD 的 1 号（不是最后的）改到 81、不填流水号：AD 不变，81 接着排 4
+    got = edit(a, location="81", serial=None)
+    assert (got["item"]["report_name"], got["back"]) == ("81-ENT-SM-51-26-4", []) and _seq(sql, "AD") == 2
+    # 同一组里把最后的号改小（81 的 4 号改成 1 号）：81 退回到 3
+    got = edit(a, serial=1)
+    assert (got["item"]["report_name"], got["back"]) == ("81-ENT-SM-51-26-1", [{"from": 4, "to": 3}])
+    # 只改模式类型：不动
+    got = edit(b, mode_type="MM")
+    assert (got["item"]["report_name"], got["back"]) == ("AD-ENT-MM-51-26-2", [])
+    # 82 唯一的 1 号改到 AD、不填流水号：82 退回到 0，下次从 1 开始；AD 接着排 3
+    got = edit(d, location="AD", serial=None)
+    assert (got["item"]["report_name"], got["back"]) == ("AD-ENT-SM-51-26-3", [{"from": 1, "to": 0}])
+    assert _one(_add(api, op, org, "82"))["serial_no"] == 1
+    # 之前删除、留在库里的 81 的 4 号：81 的 1 号改到 AD 时一并清除，81 越过它退回到 3
+    _legacy(sql, _one(_add(api, op, org, "81"))["report_name"])
+    got = edit(a, location="AD", serial=None)
+    assert (got["item"]["report_name"], got["back"]) == ("AD-ENT-SM-51-26-4", [{"from": 4, "to": 3}])
+    assert _rows(sql, "81") == [("81-ENT-SM-51-26-3", 1)]
+    assert _edits(sql) == [
+        "修改报告名称 AD-ENT-SM-51-26-3 → 81-ENT-SM-51-26-3（工厂位置 AD → 81；周流水号 3 不变）；"
+        "原来那一组（AD 第 51 周 / 2026 年）：流水号 3 → 2 退回，下次从 3 开始排",
+        "修改报告名称 AD-ENT-SM-51-26-1 → 81-ENT-SM-51-26-4（工厂位置 AD → 81；周流水号 1 → 4）",
+        "修改报告名称 81-ENT-SM-51-26-4 → 81-ENT-SM-51-26-1（周流水号 4 → 1）；"
+        "这一组（81 第 51 周 / 2026 年）：流水号 4 → 3 退回，下次从 4 开始排",
+        "修改报告名称 AD-ENT-SM-51-26-2 → AD-ENT-MM-51-26-2（模式类型 SM → MM；周流水号 2 不变）",
+        "修改报告名称 82-ENT-SM-51-26-1 → AD-ENT-SM-51-26-3（工厂位置 82 → AD；周流水号 1 → 3）；"
+        "原来那一组（82 第 51 周 / 2026 年）：流水号 1 → 0 退回，下次从 1 开始排",
+        "修改报告名称 81-ENT-SM-51-26-1 → AD-ENT-SM-51-26-4（工厂位置 81 → AD；周流水号 1 → 4）；"
+        "原来那一组（81 第 51 周 / 2026 年）：流水号 4 → 3 退回，下次从 4 开始排；"
+        "库里之前删除的 1 条一并清除：81-ENT-SM-51-26-4",
+    ]
+
+
+def _race(*fns):
+    """几个请求一起起跑（各一个线程），按传入顺序返回结果。"""
+    gate = threading.Barrier(len(fns))
+    out: list = [None] * len(fns)
+
+    def run(i, fn):
+        gate.wait()
+        out[i] = fn()
+
+    ts = [threading.Thread(target=run, args=(i, fn)) for i, fn in enumerate(fns)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    return out
+
+
+def test_rn_delete_rollback_concurrent(app_client, w, api, sql, day):
+    """删这一组最后的号与往这一组生成、导入、修改改进来同时进行：计数器行锁串行，流水号不重复。删除先拿到锁的，同时
+    生成、导入、改进来的接着退回后的号排（退回的号用上、不留空）；后拿到锁的，要删的已不是最后的号，计数器不变。
+    每轮结束时计数器正好是这一组最大的流水号（之后接着排不会撞号）。"""
+    day(2026, 12, 16)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    ok(_add(api, op, org, "AD", qty=3))
+    for rnd in range(8):
+        rows = sql.all("SELECT id FROM rpt_rn_report WHERE location = 'AD' ORDER BY serial_no")
+        keep, tail = {r["id"] for r in rows[:-2]}, [r["id"] for r in rows[-2:]]
+        mover = _one(_add(api, op, org, "81"))
+        move = _with(ok(_edit_info(api, op, mover["id"]))["parts"], location="AD", serial=None)
+        gen = partial(_add, api, op, org, "AD")
+        imp = partial(_import, api, op, org, _xlsx(_line("AD", "SM", 51)), auto=True)  # 系统排号的一行
+        got = _race(partial(_del, api, op, tail), partial(_edit, api, op, mover["id"], move), gen, gen, gen, imp)
+        assert all(r.status == 200 for r in got[:-1]), [str(r) for r in got]
+        assert got[-1] == (200, {"imported": 1, "skipped": 0, "duplicate": False}), got[-1]
+        assert (got[0]["deleted"], got[0]["skipped"]) == (2, 0)
+        made = {r["items"][0]["id"] for r in got[2:-1]} | {mover["id"]}
+        now = sql.all("SELECT id, serial_no, status FROM rpt_rn_report WHERE location = 'AD'")
+        ids = {r["id"] for r in now}
+        assert keep | made < ids and len(ids - keep - made) == 1 and all(r["status"] == 1 for r in now), rnd
+        nos = [r["serial_no"] for r in now]
+        assert len(set(nos)) == len(nos) and _seq(sql, "AD") == max(nos), (rnd, sorted(nos))
+        for b in got[0]["back"]:
+            assert sorted(n for n in nos if n > b["to"]) == list(range(b["to"] + 1, b["to"] + 6)), (rnd, sorted(nos))
+    assert sql.count("SELECT COUNT(*) FROM sn_audit WHERE action = 'REPORT_RN_DELETE' AND result = 'FAIL'") == 0
+
+
+LEGACY = Path(__file__).resolve().parents[1] / "ops" / "upgrade" / "20261228_report_name_legacy_deleted.sql"
+
+
+@pytest.mark.skipif(shutil.which("mysql") is None, reason="需要 mysql 命令行客户端")
+def test_rn_legacy_deleted_listing(w, api, sql, day):
+    """上线前删除、留在库里的记录与计数器比剩下的最大号大的组：只读查询列出清单（现在的计数器、退回后的计数器、
+    留在库里的已删除记录），不改任何数据；上线后删除的（已从库里清除、已退回）、没有删除的组不列。"""
+    day(2026, 12, 16)
+    org = w.org(uid("O")[:10])
+    op = w.user(_emp(), "operator", org)
+    ok(_add(api, op, org, "AD", qty=2))
+    ok(_add(api, op, org, "81", qty=2))
+    ok(_add(api, op, org, "83", qty=3))
+    ok(_add(api, op, org, "84", qty=2))
+    later = _one(_add(api, op, org, "82"))
+    # 上线前的删除只打标记：AD 全删，81 删中间的 1 号，83 删最后的 3 号；MM 这一组没有记录、计数器没归零
+    _legacy(sql, "AD-ENT-SM-51-26-1", "AD-ENT-SM-51-26-2", "81-ENT-SM-51-26-1", "83-ENT-SM-51-26-3")
+    sql.exec("INSERT INTO rpt_rn_seq VALUES ('MM', 2026, 0, 50, 0, 4, '2026-12-20 08:00:00')")
+    ok(_del(api, op, [later["id"]]))
+
+    def snap():
+        return sql.all("SELECT * FROM rpt_rn_report ORDER BY id"), sql.all("SELECT * FROM rpt_rn_seq ORDER BY location")
+
+    before = snap()
+    h, p = _host_port()
+    with LEGACY.open("rb") as f:
+        res = subprocess.run(
+            ["mysql", "-h", h, "-P", str(p), "-u", USER, DB],
+            env={**os.environ, "MYSQL_PWD": PASSWORD},
+            stdin=f,
+            capture_output=True,
+            text=True,
+        )
+    assert res.returncode == 0, res.stderr
+    head, *rows = [line.split("\t") for line in res.stdout.splitlines()]
+    assert head == [
+        "location",
+        "year_no",
+        "month_no",
+        "week_no",
+        "day_no",
+        "last_no",
+        "valid_max",
+        "deleted_count",
+        "last_deleted_at",
+        "names",
+    ]
+    assert rows == [
+        ["MM", "2026", "0", "50", "0", "4", "0", "0", "NULL", ""],
+        ["81", "2026", "0", "51", "0", "2", "2", "1", "2026-12-20 08:00:00", "81-ENT-SM-51-26-1"],
+        ["83", "2026", "0", "51", "0", "3", "2", "1", "2026-12-20 08:00:00", "83-ENT-SM-51-26-3"],
+        ["AD", "2026", "0", "51", "0", "2", "0", "2", "2026-12-20 08:00:00", "AD-ENT-SM-51-26-1 AD-ENT-SM-51-26-2"],
+    ]
+    assert snap() == before

@@ -145,8 +145,9 @@
           <el-table-column :label="t('rn.createdAt')" width="168" class-name="nowrap">
             <template #default="{ row }"><span class="num">{{ fmt(row.created_at) }}</span></template>
           </el-table-column>
-          <el-table-column :label="t('common.actions')" width="64" align="center" fixed="right">
+          <el-table-column :label="t('common.actions')" width="104" align="center" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" size="small" :disabled="!!busy" @click="editDlg?.open(row)">{{ t("rn.edit") }}</el-button>
               <el-button link type="danger" size="small" :disabled="!!busy" @click="removeRows([row])">{{ t("rn.delete") }}</el-button>
             </template>
           </el-table-column>
@@ -159,6 +160,7 @@
     </div>
 
     <RnImportDialog ref="importDlg" :factories="opts.factories" :factory="form.factory_code" :new-key="newKey" @done="reload" @options="openOptions" />
+    <RnEditDialog ref="editDlg" :opts="opts" @done="onEdited" />
 
     <!-- 下拉选项设置（所有账户） -->
     <el-dialog v-model="optDlg" :title="t('rn.optionsTitle')" width="720px" append-to-body>
@@ -197,6 +199,7 @@
  * - 每次「生成名称」带幂等键：网络重试、连点不会多排号（成功后才换新键）；
  * - 列表按组织、工厂位置、产品文件类型、模式类型、年、周筛选（需求表黄色列），可导出；
  *   可勾选批量删除（或单行删除）：删除后列表、查询、导出都不再显示，名称与流水号不回收；
+ * - 修改（2026-12-28）：排错了点行里的「修改」直接改这一条，周流水号默认保留原来的，见 RnEditDialog.vue；
  * - 导入（2026-12-24）：见 RnImportDialog.vue；
  * - 下拉选项（工厂位置、产品文件类型、模式类型）所有账户都可在「选项设置」里维护（只增不删，可停用）。
  * 所有页面账户都可用，与号池、MES 接口无关。
@@ -205,13 +208,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox, type TableInstance } from "element-plus";
 import { api, urls } from "@/api";
-import type { RnItem, RnOption, RnOptions, RnPart } from "@/types/api";
+import type { RnBack, RnItem, RnOption, RnOptions, RnPart } from "@/types/api";
 import { useTime } from "@/composables/useTime";
 import { usePageRefresh } from "@/composables/usePageRefresh";
 import { copyText } from "@/utils/clipboard";
 import { downloadWithToken } from "@/utils/download";
 import PageHead from "@/components/PageHead.vue";
 import RnImportDialog from "./RnImportDialog.vue";
+import RnEditDialog from "./RnEditDialog.vue";
 
 const { t } = useI18n();
 const { fmt } = useTime();
@@ -228,6 +232,7 @@ const opts = ref<RnOptions>({
 const loading = ref(false);
 const exporting = ref(false);
 const importDlg = ref<InstanceType<typeof RnImportDialog>>();
+const editDlg = ref<InstanceType<typeof RnEditDialog>>();
 const busy = ref("");
 
 /** 选项值（可填任意字符，原样保留）：去首尾空格后 1～16 个字符，不能有换行、制表符等控制字符（与后端一致） */
@@ -588,7 +593,16 @@ async function reload() {
   await loadPreview();
 }
 
-/** 删除（单行或勾选的多行）：打删除标记，列表、查询、导出不再显示；名称与流水号不回收 */
+/** 删除成功提示的后半句：一组退回时说退回几个、下次从几排；几组时说共退回几个；都没退回（删的是中间的号）时说流水号不变 */
+function backTail(back: RnBack[]): string {
+  const n = back.reduce((s, b) => s + b.from - b.to, 0);
+  if (back.length === 1) return t("rn.backOne", { n, next: back[0].to + 1 });
+  if (back.length > 1) return t("rn.backMany", { g: back.length, n });
+  return t("rn.backNone");
+}
+
+/** 删除（单行或勾选的多行）：从库里清除，列表、查询、导出不再显示；删多少退回多少（2026-12-28）：
+ *  删的是一组最后的几个时流水号退回，删中间的不变 */
 async function removeRows(rows: RnItem[]) {
   if (!rows.length || busy.value) return;
   const msg = rows.length === 1 ? t("rn.deleteConfirm", { name: rows[0].report_name }) : t("rn.deleteConfirmMany", { n: rows.length });
@@ -604,7 +618,8 @@ async function removeRows(rows: RnItem[]) {
   busy.value = "del";
   try {
     const r = await api.rnDelete(rows.map((x) => x.id));
-    ElMessage.success(r.skipped ? t("rn.deletedSkipped", { n: r.deleted, skipped: r.skipped }) : t("rn.deleted", { n: r.deleted }));
+    const msg = r.skipped ? t("rn.deletedSkipped", { n: r.deleted, skipped: r.skipped }) : t("rn.deleted", { n: r.deleted });
+    ElMessage.success(msg + backTail(r.back));
     const gone = new Set(rows.map((x) => x.id));
     lastItems.value = lastItems.value.filter((x) => !gone.has(x.id));
     tableRef.value?.clearSelection();
@@ -612,6 +627,13 @@ async function removeRows(rows: RnItem[]) {
   } finally {
     busy.value = "";
   }
+}
+
+/** 修改后：「刚生成」里的这一条换成改好的；刷新列表、选项（可能新加了选项值）与预览（计数可能变了）。
+ *  没有 item 时这一条已被别人改过或删了，只刷新 */
+async function onEdited(item?: RnItem) {
+  if (item) lastItems.value = lastItems.value.map((x) => (x.id === item.id ? item : x));
+  await reload();
 }
 
 async function exportXlsx() {

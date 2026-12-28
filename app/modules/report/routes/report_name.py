@@ -1,6 +1,7 @@
 """登记管理 · 报告命名排号（2026-12-18）：给电子档测试报告排名称（位置-文件类型-模式-周-年-周流水号；
 各段可开关、换顺序，可加月、日、自定义）。
-所有页面账户都可查看、生成（可批量；组织限授权组织）、删除（可批量）、维护下拉选项。每步留操作痕迹。
+所有页面账户都可查看、生成（可批量；组织限授权组织）、修改（2026-12-28，排错了直接改、保留周流水号）、删除（可批量）、
+维护下拉选项。每步留操作痕迹。
 只在 /api/report/report-name 下，与号池、MES 接口无关。"""
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app.api.deps import UserDep, download, run_sync
 from app.core.errors import ErrorCode, biz
-from app.modules.report.schemas import RnCreateIn, RnDeleteIn, RnOptionIn, RnOptionStateIn
+from app.modules.report.schemas import RnCreateIn, RnDeleteIn, RnOptionIn, RnOptionStateIn, RnUpdateIn
 from app.modules.report.services import register, report_name, report_name_import
 from app.schemas.common import OptInt
 
@@ -123,3 +124,33 @@ async def rn_import(
     if check:
         return await run_sync(report_name_import.check, cu, factory_code, body)
     return await run_sync(report_name_import.import_rows, cu, factory_code, body, file_name, idem_key, auto)
+
+
+# 修改（2026-12-28）：路径带记录 id，放在最后注册，上面的 /options、/export、/import 等照旧先匹配
+
+
+@router.get(
+    "/{rid}",
+    summary="修改前读一条：名称各段（按顺序，带内容）、名称是否按这些段组成（导入时按文件原样登记的可能对不上）",
+)
+def rn_edit_info(rid: int, cu: UserDep) -> dict:
+    return report_name.edit_info(rid)
+
+
+@router.get(
+    "/{rid}/preview",
+    summary="修改预览（不占号）：parts 为 JSON 数组 [{k, v}]，含义同生成；返回修改后的名称、流水号、有没有改动、"
+    "这一组已排到的流水号；这条自己的名称与流水号不算用过",
+)
+def rn_edit_preview(rid: int, cu: UserDep, parts: str | None = None) -> dict:
+    return report_name.edit_preview(rid, parts)
+
+
+@router.post(
+    "/{rid}",
+    summary="修改一条（所有页面账户）：按各段重新组成名称，规则同生成；流水号填了的须在这一组没被别的记录用过"
+    "（含已删除），不填则接着这一组排；expect 为页面上看到的名称，期间别人改过就拒绝（REPORT_RN_CHANGED）；"
+    "组织、创建人、创建时间不变；没有改动时不保存",
+)
+def rn_update(rid: int, body: RnUpdateIn, cu: UserDep) -> dict:
+    return report_name.update(cu, rid, body.model_dump())

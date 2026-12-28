@@ -114,6 +114,8 @@ REPORT_RN_CREATE = "REPORT_RN_CREATE"
 REPORT_RN_DELETE = "REPORT_RN_DELETE"
 REPORT_RN_IMPORT = "REPORT_RN_IMPORT"
 REPORT_RN_OPTION = "REPORT_RN_OPTION"
+#: 2026-12-28：修改一条（排错了直接改，保留周流水号）
+REPORT_RN_UPDATE = "REPORT_RN_UPDATE"
 OTHER = "OTHER"
 
 
@@ -328,6 +330,7 @@ _PATH_ACTIONS = (
     (r"/api/report/report-name/batch-delete", REPORT_RN_DELETE),
     (r"/api/report/report-name/import", REPORT_RN_IMPORT),
     (r"/api/report/report-name/options(/.*)?", REPORT_RN_OPTION),
+    (r"/api/report/report-name/\d+", REPORT_RN_UPDATE),
     (r"/api/report/report-name", REPORT_RN_CREATE),
     (r"/api/mes/v1/batches/next", SN_PULL),
     (r"/api/mes/v1/receipts", SN_RECEIPT),

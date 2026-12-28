@@ -157,6 +157,14 @@ class RnDeleteIn(In):
     ids: list[int] | None = None
 
 
+class RnUpdateIn(In):
+    """修改一条（2026-12-28）：页面上看到的名称（expect，期间别人改过就拒绝）、名称各段（同生成的 parts，年月周日带上
+    内容；流水号不传为自动，即接着这一组排，页面默认带原来的号）。"""
+
+    expect: str | None = None
+    parts: list[RnPartIn] | None = None
+
+
 class RnOptionIn(In):
     """下拉选项：kind = location（工厂位置）/ file（产品文件类型）/ mode（模式类型）；code 为 1～8 位大写字母或数字。"""
 

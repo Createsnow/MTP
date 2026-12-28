@@ -306,6 +306,7 @@
     "REPORT_RN_DELETE": "Đặt tên báo cáo: xóa",
     "REPORT_RN_VOID": "Đặt tên báo cáo: hủy",
     "REPORT_RN_OPTION": "Đặt tên báo cáo: tùy chọn",
+    "REPORT_RN_UPDATE": "Đặt tên báo cáo: sửa",
     "OTHER": "Khác"
   },
   "login": {
@@ -1848,7 +1849,7 @@
   },
   "rn": {
     "title": "Đặt tên báo cáo",
-    "desc": "Đặt tên báo cáo thử nghiệm điện tử, mặc định là vị trí nhà máy-loại tệp-chế độ-tuần-năm-số thứ tự (ví dụ AD-ENT-SM-51-26-1). Chỉ thành phần được đánh dấu mới ghi vào tên; kéo để đổi thứ tự, có thể thêm tháng, ngày và tối đa 5 mục tùy chỉnh; lựa chọn được lưu trên trình duyệt này. Chọn vị trí, loại tệp và chế độ trong danh sách hoặc nhập trực tiếp; năm, tháng, tuần, ngày mặc định theo ngày hiện tại ở múi giờ của tổ chức. Số thứ tự do hệ thống cấp: bắt đầu lại từ 1 khi vị trí, năm, tháng, tuần hoặc ngày trong tên thay đổi, và bỏ qua tên đã có; cũng có thể tự nhập số chưa dùng. Có thể tạo nhiều tên một lần (số liên tiếp); tên không bao giờ trùng, kể cả sau khi xóa. Mỗi bước đều được ghi vết.",
+    "desc": "Đặt tên báo cáo thử nghiệm điện tử, mặc định là vị trí nhà máy-loại tệp-chế độ-tuần-năm-số thứ tự (ví dụ AD-ENT-SM-51-26-1). Chỉ thành phần được đánh dấu mới ghi vào tên; kéo để đổi thứ tự, có thể thêm tháng, ngày và tối đa 5 mục tùy chỉnh; lựa chọn được lưu trên trình duyệt này. Chọn vị trí, loại tệp và chế độ trong danh sách hoặc nhập trực tiếp; năm, tháng, tuần, ngày mặc định theo ngày hiện tại ở múi giờ của tổ chức. Số thứ tự do hệ thống cấp: bắt đầu lại từ 1 khi vị trí, năm, tháng, tuần hoặc ngày trong tên thay đổi, và bỏ qua tên đã có; cũng có thể tự nhập số chưa dùng. Có thể tạo nhiều tên một lần (số liên tiếp); tên không trùng. Khi xóa, tên bị xóa hẳn và số thứ tự được trả lại: nếu là các số cuối của nhóm (cùng vị trí, năm, tháng, tuần, ngày) thì lần sau đánh tiếp từ số được trả lại; xóa số ở giữa thì số thứ tự không đổi, số trống có thể tự nhập lại. Nếu cấp sai, hãy bấm Sửa để sửa trực tiếp và giữ số thứ tự tuần. Mỗi bước đều được ghi vết.",
     "seq": "STT",
     "serial": "Số thứ tự tuần",
     "name": "Tên báo cáo thử nghiệm điện tử",
@@ -1867,7 +1868,7 @@
     "extraPh": "Nội dung bất kỳ",
     "extraRemove": "Bỏ mục này",
     "auto": "Tự động",
-    "serialTip": "Để trống để tự động. Nếu nhập, bắt đầu từ số này (liên tiếp khi tạo nhiều); số phải chưa dùng, kể cả tên đã xóa. Nếu lớn hơn số hiện tại, các số tự động sẽ tiếp tục sau số đó",
+    "serialTip": "Để trống để tự động. Nếu nhập, bắt đầu từ số này (liên tiếp khi tạo nhiều); số phải chưa dùng (số của tên đã xóa được trả lại, có thể nhập lại). Nếu lớn hơn số hiện tại, các số tự động sẽ tiếp tục sau số đó",
     "segTip": "Chỉ mục được đánh dấu mới ghi vào tên. ",
     "move": "Di chuyển {x}",
     "moveTip": "Kéo để đổi vị trí, hoặc nhấn ← →",
@@ -1904,9 +1905,12 @@
     "delete": "Xóa",
     "batchDelete": "Xóa đã chọn ({n})",
     "deleteTitle": "Xóa tên báo cáo",
-    "deleteConfirm": "Xóa {name}? Tên sẽ không còn hiển thị trong danh sách, tìm kiếm hay xuất tệp; tên và số thứ tự này không được dùng lại (tên không bao giờ trùng), tên tiếp theo vẫn đánh tiếp như thường.",
-    "deleteConfirmMany": "Xóa {n} tên báo cáo đã chọn? Chúng sẽ không còn hiển thị trong danh sách, tìm kiếm hay xuất tệp; tên và số thứ tự không được dùng lại (tên không bao giờ trùng).",
+    "deleteConfirm": "Xóa {name}? Tên sẽ bị xóa hẳn, không còn hiển thị trong danh sách, tìm kiếm hay xuất tệp. Nếu là số cuối của nhóm (cùng vị trí, năm, tháng, tuần, ngày), số thứ tự được trả lại và lần sau đánh tiếp từ số này; nếu ở giữa thì số thứ tự không đổi, số trống có thể tự nhập lại. Nếu chỉ cấp sai, hãy dùng Sửa để giữ số thứ tự.",
+    "deleteConfirmMany": "Xóa {n} tên báo cáo đã chọn? Chúng sẽ bị xóa hẳn, không còn hiển thị trong danh sách, tìm kiếm hay xuất tệp. Số thứ tự được trả lại: nhóm nào (cùng vị trí, năm, tháng, tuần, ngày) bị xóa các số cuối thì lần sau đánh tiếp từ số được trả lại; xóa số ở giữa thì số thứ tự không đổi, số trống có thể tự nhập lại.",
     "deleted": "Đã xóa {n}",
+    "backOne": "; đã trả lại {n} số thứ tự, lần sau đánh tiếp từ {next}",
+    "backMany": "; {g} nhóm đã trả lại tổng cộng {n} số thứ tự",
+    "backNone": "; không phải các số cuối nên số thứ tự không đổi",
     "deletedSkipped": "Đã xóa {n}; {skipped} mục đã bị người khác xóa trước",
     "empty": "Chưa có tên báo cáo: chọn các thành phần ở trên rồi bấm Tạo tên",
     "emptyFilter": "Không có tên báo cáo phù hợp",
@@ -1920,7 +1924,24 @@
     "optionOff": "Ngừng dùng",
     "optionOffHint": " (ngừng dùng)",
     "pickTip": "Chọn trong danh sách hoặc nhập bất kỳ ký tự nào (tối đa 16 ký tự, phân biệt hoa thường); giá trị mới được thêm vào danh sách khi tạo tên",
-    "dateTip": "Mặc định là hôm nay (múi giờ của tổ chức, tuần ISO); có thể đổi sang ngày khác (ví dụ nhập bù tuần trước), số thứ tự tiếp tục theo ngày đã chọn"
+    "dateTip": "Mặc định là hôm nay (múi giờ của tổ chức, tuần ISO); có thể đổi sang ngày khác (ví dụ nhập bù tuần trước), số thứ tự tiếp tục theo ngày đã chọn",
+    "edit": "Sửa"
+  },
+  "rnEdit": {
+    "title": "Sửa tên báo cáo",
+    "before": "Tên hiện tại",
+    "after": "Tên mới",
+    "unchanged": " (không thay đổi)",
+    "notComposed": "Tên này không khớp với các thành phần (được nhập nguyên văn từ tệp); khi lưu, tên sẽ được ghép lại từ các thành phần bên dưới.",
+    "serialTip": "Mặc định là số hiện tại. Số đã nhập không được trùng với tên khác trong nhóm này; xóa trống để đánh tiếp theo nhóm",
+    "group": "Nhóm {group} đã cấp đến {n}; xóa trống số thứ tự tuần để đánh tiếp {next}",
+    "groupAuto": "Nhóm {group} đã cấp đến {n}",
+    "help": "Sửa nội dung, đánh dấu hoặc thứ tự các thành phần, tên sẽ được ghép lại (quy tắc như khi tạo). Số thứ tự tuần giữ nguyên; nếu đổi vị trí nhà máy hoặc năm, tháng, tuần, ngày (sang nhóm khác) thì số phải chưa dùng trong nhóm mới, hoặc xóa trống để đánh tiếp theo nhóm đó. Tổ chức, người tạo, thời gian tạo không đổi; số thứ tự cũ được trả lại như khi xóa (nếu là số cuối của nhóm cũ thì lần sau nhóm đó đánh tiếp từ số này); tên cũ được giải phóng, thay đổi được lưu trong nhật ký thao tác.",
+    "save": "Lưu",
+    "saved": "Đã đổi thành {name} và sao chép vào bộ nhớ tạm",
+    "savedNoCopy": "Đã đổi thành {name}",
+    "backTail": "; số thứ tự cũ đã được trả lại, lần sau đánh tiếp từ {next}",
+    "noChange": "Không có thay đổi nên chưa lưu"
   },
   "rnImp": {
     "open": "Nhập",
