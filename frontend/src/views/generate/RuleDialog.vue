@@ -42,6 +42,8 @@
             <!-- 字符表不是该进制默认字符表：标「自定义字符表」，悬停显示完整字符表（进制列太窄，放在标签列） -->
             <el-tag v-if="o.custom?.charset" size="small" type="warning" class="sn-mono" :title="o.custom.charset">{{ t("generate.rule.charsetTag") }}</el-tag>
             <el-tag v-if="o.recommended" size="small" type="success">{{ t("generate.rule.recommended") }}</el-tag>
+            <!-- 最近一次生成的用途与本次选的不同（另一用途、现在没有号，仍可选；排在本用途的规则之后） -->
+            <el-tag v-if="o.role && o.role !== (slot === 2 ? 2 : 1)" size="small" type="info" :title="t('generate.rule.roleTip')">{{ t(o.role === 2 ? "generate.rule.roleSecond" : "generate.rule.roleFirst") }}</el-tag>
             <el-tag v-if="o.plan" size="small" type="info">{{ t(`generate.plan.${o.plan}`) }}</el-tag>
             <!-- 识别码：本 PI 将用的号段前缀（只预显示）；取不到值时（已用完须改前缀等）标红 -->
             <el-tag v-if="o.inc_error" size="small" type="danger">{{ incErrorText(o.inc_error) }}</el-tag>

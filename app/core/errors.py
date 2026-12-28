@@ -162,8 +162,15 @@ class ErrorCode(Enum):
     DUAL_LOCKED = (409, "PI {pi} 下有 {count} 枚号，双 SN 开关不能修改；须全部删号后才能修改")
     DUAL_PI_NOT_FOUND = (404, "PI {pi} 不在订单快照中")
     DUAL_NOT_ENABLED = (409, "PI {pi} 没有开启双 SN，不能选第二 SN 规则")
-    RULE_PREFIX_ROLE_SECOND = (409, "前缀 {prefix} 已用于第二 SN，不能用作第一 SN，请更换")
-    RULE_PREFIX_ROLE_FIRST = (409, "前缀 {prefix} 已用于第一 SN，不能用作第二 SN，请更换")
+    # 前缀用途只看号（2026-12-28）：前缀下有另一用途的号时不能用；pis 为有号的 PI（最多 3 张）
+    RULE_PREFIX_ROLE_SECOND = (
+        409,
+        "前缀 {prefix} 正被第二 SN 使用（{pis} 下有号），不能用作第一 SN，请重新选规则",
+    )
+    RULE_PREFIX_ROLE_FIRST = (
+        409,
+        "前缀 {prefix} 正被第一 SN 使用（{pis} 下有号），不能用作第二 SN，请重新选规则",
+    )
     RULE2_SAME_PREFIX = (
         409,
         "第二 SN 前缀 {prefix} 与本 PI 的第一 SN 前缀 {first} 相同或一个是另一个的开头，请更换",

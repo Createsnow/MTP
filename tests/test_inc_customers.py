@@ -100,7 +100,8 @@ def test_generate_page_edit_takes_effect_after_generation(w, sql):
 
 def test_library_remove_customer_keeps_releases_and_unbinds(w, api, sql):
     """规则库页面删除客户 B（保存即生效）：B 下号段上还有号的 PI 不动、可继续生成；号已全删掉的号段释放、
-    不能再用这个前缀（生成页不再显示这个号段）；还没生成的 PI 解除登记。查看影响接口先列出这些 PI。"""
+    不能再用这个前缀（生成页不再显示这个号段；登记删号时已自动解除，2026-12-28）；还没生成的 PI 解除登记。
+    查看影响接口先列出这些 PI。"""
     org = w.org(uid("O")[:10])
     a, b = C(), C()
     head = H()
@@ -115,10 +116,11 @@ def test_library_remove_customer_keeps_releases_and_unbinds(w, api, sql):
         ok(w.select(p, [(bill, 1)], rule_id=rid))
         w.generate(p)
     ok(w.delete(gone, bills=[bg]))
+    assert sql.count("SELECT COUNT(*) FROM sn_pi_rule WHERE pi_no = %s", gone) == 0, "号删光：登记自动解除"
     ok(w.select(wait, [(bw, 1)], rule_id=rid))
     imp = ok(api.post(f"/api/rules/{rid}/inc-customers/impact", m(customers=[a]), w.admin))
     acts = {x["pi_no"]: x["actions"] for x in imp["impact"]}
-    assert acts == {keep: ["KEEP"], gone: ["RELEASE", "UNBIND"], wait: ["UNBIND"]}, acts
+    assert acts == {keep: ["KEEP"], gone: ["RELEASE"], wait: ["UNBIND"]}, acts
     ok(api.put(f"/api/rules/{rid}/inc-customers", m(customers=[a]), w.admin))
     assert custs(sql, head) == [a]
     assert sql.scalar("SELECT MAX(inc_released) FROM sn_rule_version WHERE claimed_pi = %s", gone) == 1

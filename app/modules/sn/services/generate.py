@@ -1106,14 +1106,19 @@ def _rule_issue(
     taken: dict,
     locked: str | None = None,
     locked_fmt: tuple | None = None,
+    s: int = rules.SLOT1,
 ) -> str | None:
     """规则这一项的生成条件：NO_RULE 没选规则 / RULE_PREFIX 前缀不能用 / RULE_PI_PREFIX 与登记的前缀不同 /
     RULE_BILL_LOCKED 单据已用别的前缀或别的流水格式出号（如单据在金蝶改了 PI 后沿用的新 PI 默认规则是别的前缀，
-    或同一前缀的别的流水格式、附件项次段，2026-12-16 变更（五）、（六）），须选与它相同的规则。"""
+    或同一前缀的别的流水格式、附件项次段，2026-12-16 变更（五）、（六）），须选与它相同的规则 /
+    RULE_ROLE 前缀正被另一用途使用（选规则后别的 PI 先按另一用途生成了，2026-12-28），须重新选规则。
+    s：规则的用途（第一 / 第二 SN）。"""
     if res is None:
         return "NO_RULE"
     if not res.ready:
         return "RULE_PREFIX"
+    if rules.role_taken(res, s, taken):
+        return "RULE_ROLE"
     if res.plan in (rules.PLAN_NEW, rules.PLAN_CLAIM, rules.PLAN_SHARE, rules.PLAN_INC) and not _prefix_ok(
         line, taken, res
     ):
@@ -1140,12 +1145,13 @@ ISSUE2 = {
     "RULE_PREFIX": "RULE2_PREFIX",
     "RULE_PI_PREFIX": "RULE2_PI_PREFIX",
     "RULE_BILL_LOCKED": "RULE2_BILL_LOCKED",
+    "RULE_ROLE": "RULE2_ROLE",
 }
 
 
 def _check(line: Line, reg: dict | None, taken: dict, reg2: dict | None = None) -> None:
     """生成条件（只对还有额度的物料行）。reg：本 PI 的规则登记；taken：前缀能否用的判断结果（同一次判断里共用）。
-    双 SN 的 PI 另按第二 SN 的规则登记 reg2 判断（NO_RULE2 / RULE2_PREFIX / RULE2_PI_PREFIX）。"""
+    双 SN 的 PI 另按第二 SN 的规则登记 reg2 判断（NO_RULE2 / RULE2_PREFIX / RULE2_PI_PREFIX / RULE2_ROLE 等）。"""
     if line.quota <= 0:
         return
     if line.block:
@@ -1156,7 +1162,7 @@ def _check(line: Line, reg: dict | None, taken: dict, reg2: dict | None = None) 
     spec = line.res.spec() if line.res is not None and line.res.ready else None
     specs = [spec]
     if line.dual:
-        code = _rule_issue(line, line.res2, reg2, taken, line.locked2, line.locked_fmt2)
+        code = _rule_issue(line, line.res2, reg2, taken, line.locked2, line.locked_fmt2, rules.SLOT2)
         if code is not None:
             line.issues.append(ISSUE2[code])
         specs.append(line.res2.spec() if line.res2 is not None and line.res2.ready else None)
@@ -1637,6 +1643,8 @@ def _rule_fields(res: rules.Resolved, spec: codec.Spec, versions: dict[int, list
     return {
         "rule_key": res.key(),
         "rule_plan": res.plan,
+        # 规则前缀（带识别码的为前缀层文本）：生成时按它另拿前缀锁，同一前缀按第一、第二 SN 的生成排队（前缀用途）
+        "role_key": rules.role_key(res),
         "rule_id": None if res.rule is None else res.rule["id"],
         "version_id": res.version["id"],
         "custom": res.custom,
@@ -1772,15 +1780,52 @@ def _same_plan(a: dict, b: dict) -> bool:
     if "seq_starts" in a and a["seq_starts"] != b.get("seq_starts"):
         return False
     for x, y in zip(a["items"], b["items"], strict=True):
-        if any(x.get(k) != y.get(k) for k in _KEY_FIELDS) or _fixed_segs(a, x) != _fixed_segs(b, y):
+        if (
+            any(x.get(k) != y.get(k) for k in _KEY_FIELDS)
+            or _fixed_segs(a, x) != _fixed_segs(b, y)
+            or _role_key_changed(x, y)
+        ):
             return False
         # 双 SN：第二 SN 的规则相同（第二 SN 只从最大号之后接着编，号段可以顺延）
         p, q = x.get("sub"), y.get("sub")
         if (p is None) != (q is None) or (
-            p is not None and any(p.get(k) != q.get(k) for k in ("rule_key", "rule_plan", "prefix"))
+            p is not None
+            and (any(p.get(k) != q.get(k) for k in ("rule_key", "rule_plan", "prefix")) or _role_key_changed(p, q))
         ):
             return False
     return True
+
+
+def _raise_role_issue(pi: str, issues: list[dict]) -> None:
+    """生成条件里有前缀正被另一用途使用（RULE_ROLE / RULE2_ROLE）的物料行时，按它报具体原因（rules.check_role：
+    带有号的 PI），须重新选规则；号已删光（不再拦）时不报，由调用方按预演已失效处理。"""
+    for i in issues:
+        codes = i.get("issues") or []
+        if i.get("bill_no") is None or ("RULE_ROLE" not in codes and "RULE2_ROLE" not in codes):
+            continue
+        ln = _load_lines(pi, [(i["bill_no"], i["seq"])])
+        if not ln:
+            continue
+        if "RULE_ROLE" in codes and ln[0].res is not None:
+            rules.check_role(rules.role_key(ln[0].res))
+        if "RULE2_ROLE" in codes and ln[0].res2 is not None:
+            with rules.second():
+                rules.check_role(rules.role_key(ln[0].res2))
+
+
+def _role_key_changed(x: dict, y: dict) -> bool:
+    """规则前缀（前缀用途按它判断、生成时按它拿锁）变了；上线前存的预演没有这一项，不比。"""
+    return x.get("role_key") is not None and x.get("role_key") != y.get("role_key")
+
+
+def _role_keys(plan: dict) -> set[str]:
+    """计划里各规则的规则前缀（带识别码的为前缀层文本），第一、第二 SN 都算。"""
+    out = set()
+    for x in plan["items"]:
+        for r in (x, x.get("sub") or {}):
+            if r.get("role_key"):
+                out.add(r["role_key"])
+    return out
 
 
 def _shifted(a: dict, b: dict) -> bool:
@@ -1831,6 +1876,8 @@ def generate(cu: CurrentUser, token: str | None, skip_dups: bool = False) -> dic
                     rules.check_line_prefix(
                         ln[0].res2 if ln else None, i.get("prefix2"), pi, ln[0].reg_prefix2 if ln else None
                     )
+        # 前缀正被另一用途使用（预演后别的 PI 先按另一用途生成了）：报具体原因（带有号的 PI），须重新选规则
+        _raise_role_issue(pi, fresh["issues"])
         if fresh["issues"] or not _same_plan(stored, fresh):
             raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
         batch = util.next_id("G") + util.token_hex()[:4]
@@ -1999,8 +2046,10 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
     # 双 SN：第二 SN 的前缀（与第一前缀一起拿锁、一起计数）
     prefix2 = (plan.get("sub") or {}).get("prefix")
     # 先拿前缀锁（锁到事务结束）：同一前缀各 PI 的生成串行，后到的等前一笔提交后按最新的前缀最大号重算；
-    # 不同前缀互不影响。拿锁之后才第一次读库，本事务看到的是前一笔已提交的数据
-    locks.hold_prefixes({prefix} | ({prefix2} if prefix2 else set()))
+    # 不同前缀互不影响。拿锁之后才第一次读库，本事务看到的是前一笔已提交的数据。
+    # 规则前缀（带识别码的为前缀层文本，与号段前缀不同）也拿：同一前缀按第一、第二 SN 两种用途的生成排队，
+    # 后到的在规则落库时看到先生成的号，报前缀正被另一用途使用（rules.check_role，谁先生成谁先用）
+    locks.hold_prefixes({prefix} | ({prefix2} if prefix2 else set()) | _role_keys(plan))
     for p in [prefix] + ([prefix2] if prefix2 else []):
         _lock_row(
             "sn_prefix_counter",
@@ -2011,6 +2060,7 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
             (p, cu.emp_no, now, now),
         )
     fresh = _plan(pi, plan["scope"], [tuple(k) for k in plan["keys"]], plan.get("seq"), plan.get("skip"), search=False)
+    _raise_role_issue(pi, fresh["issues"])
     if (
         fresh["issues"]
         or fresh["prefix"] != prefix

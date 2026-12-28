@@ -142,8 +142,10 @@ INC_MAX = 999
 # （自定义、规则库、起始号、上限自动突破、识别码、项次拦截），登记在 sn_pi_rule2，号在 sn_item_sub。
 # 本模块的 PI 级函数（登记、前缀锁定、选规则、生成落库）按当前上下文 slot() 作用于第一或第二 SN：
 # 默认第一 SN；`with rules.second():` 内为第二 SN。规则库、版本、前缀计数（sn_rule / sn_rule_version /
-# sn_prefix_counter）两者共用；前缀用途分开（sn_prefix_role）：一个前缀只能当第一 SN 或第二 SN 中的一种，
-# 两边的前缀又不能一个是另一个的开头，第一 SN 与第二 SN 不会编出相同的号。
+# sn_prefix_counter）两者共用。前缀用途按号（2026-12-28，check_role）：前缀下现在有第一 SN 的号时不能用作第二 SN，
+# 有第二 SN 的号时不能用作第一 SN，都没有号时两边都能选（选了还没生成的不算，谁先生成谁先用）；sn_prefix_role
+# 记最近一次生成的用途，只用于显示与默认值。本 PI 第一、第二 SN 的前缀不能相同或互为开头（check_pair）；
+# 两种 SN 万一编出相同的号，由逐号查重与全公司 SN 登记拦下。
 
 SLOT1 = 1
 SLOT2 = 2
@@ -196,13 +198,15 @@ def slot_text(s: int | None = None) -> str:
 
 
 def second_prefixes() -> set[str]:
-    """登记为第二 SN 用的前缀（规则前缀，带识别码的为前缀层文本）。"""
+    """最近一次按第二 SN 生成的前缀（前缀用途登记 sn_prefix_role；规则前缀，带识别码的为前缀层文本）。
+    2026-12-28 起只用于显示与默认值（规则库「第一 SN / 第二 SN」、选项排序、新 PI 带出的识别码前缀），不再拦截。"""
     return set(db.column("SELECT prefix FROM sn_prefix_role WHERE role = %s", SLOT2))
 
 
 def second_prefixes_of(sns) -> set[str]:
-    """第二 SN 用的完整前缀（前缀计数里登记的，带识别码的为号段前缀）中，是 sns 里某个号开头的。"""
-    heads = second_prefixes()
+    """第二 SN 用的完整前缀（前缀计数里登记的，带识别码的为号段前缀）中，是 sns 里某个号开头的（SN 导入与第二 SN
+    的生成按这些前缀排队）。第二 SN 用的：最近一次按第二 SN 生成的，以及现在登记为第二 SN 规则的（含还没生成的）。"""
+    heads = second_prefixes() | set(db.column(f"SELECT DISTINCT prefix FROM {reg_any(SLOT2)} b"))
     if not heads:
         return set()
     full = [p for p in db.column("SELECT prefix FROM sn_prefix_counter") if any(p.startswith(h) for h in heads)]
@@ -210,43 +214,94 @@ def second_prefixes_of(sns) -> set[str]:
     return {p for p in full if any(x.startswith(p) for x in xs)}
 
 
-def _used_as_first(key: str, inc: bool) -> bool:
-    """前缀（规则前缀 key）已被第一 SN 用过：有 PI 登记过、前缀已登记计数，或规则下有已归属 PI 的版本。
-    带识别码（inc）时按前缀层文本：号段前缀为 key + 识别码 + 固定字符。"""
-    like = util.like_prefix(key)
-    cond = "prefix = %s" + (" OR prefix LIKE %s" if inc else "")
-    args = (key, like) if inc else (key,)
-    return (
-        db.exists(f"SELECT EXISTS(SELECT 1 FROM {reg_any(SLOT1)} b WHERE {cond})", *args)
-        or db.exists(f"SELECT EXISTS(SELECT 1 FROM sn_prefix_counter WHERE {cond})", *args)
-        or db.exists(
-            "SELECT EXISTS(SELECT 1 FROM sn_rule r JOIN sn_rule_version v ON v.rule_id = r.id "
-            "WHERE r.prefix = %s AND v.claimed_pi IS NOT NULL)",
-            key,
+def _role_heads(key: str) -> list[str]:
+    """规则前缀 key 下的各完整前缀：key 本身、规则前缀为 key 的规则各版本的前缀、前缀层为 key 的识别码号段。"""
+    return sorted(
+        {key}
+        | set(
+            db.column(
+                "SELECT DISTINCT v.prefix FROM sn_rule r JOIN sn_rule_version v ON v.rule_id = r.id "
+                "WHERE r.prefix = %s UNION SELECT DISTINCT prefix FROM sn_rule_version WHERE inc_head = %s",
+                key,
+                key,
+            )
         )
     )
 
 
-def prefix_role(key: str | None, inc: bool = False) -> int | None:
-    """前缀用途：SLOT2 第二 SN / SLOT1 已被第一 SN 用过 / None 还没用过（两边都能选）。"""
-    if not key:
-        return None
-    if db.exists("SELECT EXISTS(SELECT 1 FROM sn_prefix_role WHERE prefix = %s AND role = %s)", key, SLOT2):
-        return SLOT2
-    return SLOT1 if _used_as_first(key, inc) else None
+def _live_pis_now(key: str, s: int, limit: int) -> list[str]:
+    out: list[str] = []
+    for p in _role_heads(key):
+        for order in ("", " DESC"):
+            if s == SLOT2:
+                pi = db.scalar(
+                    "SELECT i.pi_no FROM sn_item_sub x JOIN sn_item i ON i.id = x.item_id "
+                    f"WHERE x.seq_prefix = %s ORDER BY x.seq_dec{order} LIMIT 1",
+                    p,
+                )
+            else:
+                pi = db.scalar(f"SELECT pi_no FROM sn_item WHERE seq_prefix = %s ORDER BY seq_dec{order} LIMIT 1", p)
+            if pi is None:
+                break
+            if pi not in out:
+                out.append(pi)
+            if len(out) >= limit:
+                return out
+    return out
 
 
-def check_role(key: str | None, inc: bool = False) -> None:
-    """当前上下文（第一 / 第二 SN）能否用这个前缀：第一 SN 不能用第二 SN 的前缀，第二 SN 不能用第一 SN 用过的前缀。"""
+def live_pis(key: str | None, s: int, limit: int = 3) -> list[str]:
+    """规则前缀 key（带识别码的为前缀层文本）下现在有号的 PI（号现在挂的 PI，最多 limit 张）：s 为 SLOT1 看号池的
+    第一 SN，SLOT2 看第二 SN；不论状态，号转到别的 PI 也算。没有号时为空，即前缀现在没有被这一用途使用。
+    只取各完整前缀上流水最小、最大的号所在的 PI（走前缀流水索引，不扫前缀下的全部号）。在事务里时另开短事务读
+    最新已提交的号（本事务的一致性快照可能早于另一用途先生成的那一笔的提交）。"""
+    if not key:
+        return []
+    if db.in_tx():
+        with db.new_tx():
+            return _live_pis_now(key, s, limit)
+    return _live_pis_now(key, s, limit)
+
+
+def _live_prefixes(s: int) -> set[str]:
+    """现在有号的完整前缀（前缀计数里登记的）：s 为 SLOT1 看号池的第一 SN，SLOT2 看第二 SN。"""
+    t = "sn_item_sub" if s == SLOT2 else "sn_item"
+    return set(
+        db.column(
+            f"SELECT c.prefix FROM sn_prefix_counter c WHERE EXISTS (SELECT 1 FROM {t} x WHERE x.seq_prefix = c.prefix)"
+        )
+    )
+
+
+def check_role(key: str | None) -> None:
+    """当前上下文（第一 / 第二 SN）能否用这个前缀（2026-12-28 起只看现在有没有号）：前缀下有第二 SN 的号不能用作
+    第一 SN（RULE_PREFIX_ROLE_SECOND），有第一 SN 的号不能用作第二 SN（RULE_PREFIX_ROLE_FIRST），报错带有号的 PI。
+    选了还没生成的、选过又改掉的、生成过但号已删光的都不算：两边都能选，谁先生成谁先用。"""
     if not key:
         return
-    second_ = db.exists("SELECT EXISTS(SELECT 1 FROM sn_prefix_role WHERE prefix = %s AND role = %s)", key, SLOT2)
-    if slot() == SLOT1:
-        if second_:
-            raise biz(ErrorCode.RULE_PREFIX_ROLE_SECOND, prefix=key)
-        return
-    if not second_ and _used_as_first(key, inc):
-        raise biz(ErrorCode.RULE_PREFIX_ROLE_FIRST, prefix=key)
+    other = SLOT1 if slot() == SLOT2 else SLOT2
+    pis = live_pis(key, other)
+    if pis:
+        code = ErrorCode.RULE_PREFIX_ROLE_FIRST if other == SLOT1 else ErrorCode.RULE_PREFIX_ROLE_SECOND
+        raise biz(code, prefix=key, pis="、".join(pis))
+
+
+def role_taken(res: Resolved | None, s: int, memo: dict | None = None) -> bool:
+    """生成条件（生成页物料行、预演）：用途 s（第一 / 第二 SN）的规则 res 的前缀正被另一用途使用（同 check_role），
+    须重新选规则。memo：同一次判断里共用。"""
+    if res is None or not res.ready:
+        return False
+    key = role_key(res)
+    if not key:
+        return False
+    other = SLOT1 if s == SLOT2 else SLOT2
+    k = ("role", key, other)
+    if memo is not None and k in memo:
+        return bool(memo[k])
+    hit = bool(live_pis(key, other, 1))
+    if memo is not None:
+        memo[k] = hit
+    return hit
 
 
 def is_dual(pi: str | None) -> bool:
@@ -271,35 +326,43 @@ def role_key(res: Resolved) -> str:
 
 
 def check_slot_use(pi: str, res: Resolved) -> None:
-    """选规则 / 生成落库时：前缀用途与当前上下文相符；第二 SN 须 PI 已开启双 SN，前缀与第一前缀不相同、不互为开头。"""
+    """选规则 / 生成落库时：第二 SN 须 PI 已开启双 SN；本 PI 第一、第二 SN 的前缀不相同、不互为开头（按本 PI 的登记，
+    RULE2_SAME_PREFIX）；前缀没有正被另一用途使用（按号，check_role）。"""
     if slot() == SLOT2 and not is_dual(pi):
         raise biz(ErrorCode.DUAL_NOT_ENABLED, pi=pi)
     key = role_key(res)
-    check_role(key, res.inc is not None)
     if res.version is not None:
         check_pair(pi, key, res.version["prefix"])
+    check_role(key)
 
 
-def mark_second(cu: CurrentUser, key: str) -> None:
-    """前缀登记为第二 SN 用（第一次被选作第二 SN 时；之后不变）。"""
-    db.exec(
-        "INSERT IGNORE INTO sn_prefix_role(prefix, role, created_by, created_at) VALUES (%s,%s,%s,%s)",
-        key,
-        SLOT2,
-        cu.emp_no,
-        util.now(),
-    )
+def mark_role(cu: CurrentUser, key: str) -> None:
+    """生成落库时记下前缀最近一次生成的用途（2026-12-28 起；选规则时不再登记）：按第二 SN 生成登记为第二 SN，
+    按第一 SN 生成去掉登记。只用于显示与默认值，不拦截（见 check_role）。"""
+    if not key:
+        return
+    if slot() == SLOT2:
+        db.exec(
+            "INSERT IGNORE INTO sn_prefix_role(prefix, role, created_by, created_at) VALUES (%s,%s,%s,%s)",
+            key,
+            SLOT2,
+            cu.emp_no,
+            util.now(),
+        )
+    elif db.exists("SELECT EXISTS(SELECT 1 FROM sn_prefix_role WHERE prefix = %s)", key):
+        # 先不加锁地看有没有：删不存在的行会在主键上加间隙锁，挡住别的前缀生成时登记第二 SN 用途
+        db.exec("DELETE FROM sn_prefix_role WHERE prefix = %s", key)
 
 
 def _overlap(a: str, b: str) -> bool:
     return bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
 
 
-def check_pair(pi: str, key: str, prefix: str) -> None:
-    """双 SN 的 PI：本 PI 第一、第二 SN 的前缀（规则前缀 key、完整前缀 prefix）不能相同或一个是另一个的开头
-    （与另一个 SN 已登记的前缀比）。"""
+def _pair_heads(pi: str) -> list[tuple[str, str]]:
+    """本 PI 另一个 SN（当前上下文之外的那个）已登记的前缀：[(登记的前缀, 比较用的前缀)]。按单据选规则：
+    PI 默认规则与各单据规则都算（本 PI 的单据，含登记时属于本 PI 的）；比较用的前缀为登记的前缀与规则前缀
+    （自定义规则为填的前缀）。"""
     other = SLOT1 if slot() == SLOT2 else SLOT2
-    # 按单据选规则：本 PI 另一个 SN 的 PI 默认规则与各单据规则都要比（本 PI 的单据，含登记时属于本 PI 的）
     rows = db.all(
         f"SELECT prefix, rule_id, custom_json FROM {reg_table(other)} WHERE pi_no = %s "
         f"UNION ALL SELECT prefix, rule_id, custom_json FROM {bill_table(other)} WHERE pi_no = %s "
@@ -308,6 +371,7 @@ def check_pair(pi: str, key: str, prefix: str) -> None:
         pi,
         pi,
     )
+    out: list[tuple[str, str]] = []
     for first in rows:
         heads = {first["prefix"]}
         if first["rule_id"] is not None:
@@ -318,11 +382,19 @@ def check_pair(pi: str, key: str, prefix: str) -> None:
             c = json.loads(first["custom_json"] or "{}")
             if util.trim(c.get("prefix")):
                 heads.add(util.trim(c.get("prefix")))
-        for h in sorted(heads):
-            if _overlap(h, key) or _overlap(h, prefix):
-                if other == SLOT1:
-                    raise biz(ErrorCode.RULE2_SAME_PREFIX, prefix=key, first=first["prefix"])
-                raise biz(ErrorCode.RULE2_SAME_PREFIX, prefix=first["prefix"], first=key)
+        out += [(first["prefix"], h) for h in sorted(heads)]
+    return out
+
+
+def check_pair(pi: str, key: str, prefix: str) -> None:
+    """双 SN 的 PI：本 PI 第一、第二 SN 的前缀（规则前缀 key、完整前缀 prefix）不能相同或一个是另一个的开头
+    （与另一个 SN 已登记的前缀比，选了还没生成的也算：同一张 PI 的两种 SN 一起生成）。"""
+    other = SLOT1 if slot() == SLOT2 else SLOT2
+    for reg_prefix, h in _pair_heads(pi):
+        if _overlap(h, key) or _overlap(h, prefix):
+            if other == SLOT1:
+                raise biz(ErrorCode.RULE2_SAME_PREFIX, prefix=key, first=reg_prefix)
+            raise biz(ErrorCode.RULE2_SAME_PREFIX, prefix=reg_prefix, first=key)
 
 
 @dataclass(frozen=True)
@@ -3898,9 +3970,8 @@ def _register(
       先固化为单据规则（仍是旧规则）。
     - BILL：其余情况——所选单据各写单据规则（起始号记在单据规则上）。"""
     prefix = res.version["prefix"]
+    # 前缀用途只看号（选了还没生成的不算，谁先生成谁先用），选规则时不登记前缀用途（生成时记，见 mark_role）
     check_slot_use(pi, res)
-    if slot() == SLOT2:
-        mark_second(cu, role_key(res))
     table, btable = reg_table(), bill_table()
     prev = db.one(f"SELECT * FROM {table} WHERE pi_no = %s FOR UPDATE", pi)
     ensure_prefix(cu, prefix, grow)
@@ -4228,10 +4299,111 @@ def unbind_pi(cu: CurrentUser, pi_in: str | None) -> dict:
     return {"pi_no": pi}
 
 
-def _is_inc_rule(r: dict, versions: dict[int, list[dict]]) -> bool:
-    """当前版本带识别码（前缀层腾空后改回普通规则的，旧的识别码版本只留作记录，不算）。"""
-    t = _current_of(r, versions.get(r["id"], []))
-    return t is not None and t.get("inc_head") is not None
+def own_counts(bills, s: int) -> dict[str, int]:
+    """单据自己生成、还没删的号（含已转出的）的枚数：单据编号 → 枚数（没有号的不在结果里）。s 为 SLOT2 时数带
+    生成的第二 SN 的号（同 bills_used_prefixes 的口径）。"""
+    xs = sorted({b for b in bills if b})
+    if not xs:
+        return {}
+    if s == SLOT2:
+        rows = db.all(
+            "SELECT i.gen_bill_no b, COUNT(*) n FROM sn_item i JOIN sn_item_sub x ON x.item_id = i.id "
+            f"WHERE i.gen_bill_no IN ({marks(len(xs))}) AND i.origin = 'GEN' AND x.seq_prefix <> '' "
+            "GROUP BY i.gen_bill_no",
+            *xs,
+        )
+    else:
+        rows = db.all(
+            f"SELECT gen_bill_no b, COUNT(*) n FROM sn_item WHERE gen_bill_no IN ({marks(len(xs))}) "
+            "AND origin = 'GEN' GROUP BY gen_bill_no",
+            *xs,
+        )
+    return {r["b"]: int(r["n"]) for r in rows}
+
+
+def unbind_on_delete(deleting: dict[int, dict[str, int]], pis) -> list[dict]:
+    """删号后号已删光、自动解除的登记（2026-12-28；相当于删号时执行一次「解除 PI 绑定」，规则与版本留在规则库）。
+    deleting：用途（SLOT1 / SLOT2）→ 生成单据 → 这次要删的、单据自己生成的号的枚数（第二 SN 随号一起删）；
+    pis：这次删号拿了 PI 操作锁的 PI，只解除登记在这些 PI 下的。按删号之前的号与登记算（删号确认框、删号事务里
+    删号之前各算一次），第一、第二 SN 各按自己的号与登记：
+    - 单据规则：单据自己生成的号（含已转出的）这次全部删掉；
+    - PI 默认规则：这次删到沿用它的单据，且沿用它的单据的号都删光（同 unbind_pi 的条件）；沿用它、还没生成的
+      单据一起失去规则，须重新选规则。
+    返回 [{slot, pi_no, bill_no（PI 默认规则为 None）, prefix, rule_id, bills：须号已删光的单据}]。"""
+    held = {p for p in pis if p}
+    out: list[dict] = []
+    for s in (SLOT1, SLOT2):
+        counts = {b: int(n) for b, n in (deleting.get(s) or {}).items() if b and n}
+        if not counts:
+            continue
+        with use_slot(s):
+            left = own_counts(counts, s)
+            gone = {b for b, n in counts.items() if left.get(b, 0) <= n}
+            for b, r in sorted(bill_rules(gone).items()):
+                if r["pi_no"] in held:
+                    out.append(
+                        {
+                            "slot": s,
+                            "pi_no": r["pi_no"],
+                            "bill_no": b,
+                            "prefix": r["prefix"],
+                            "rule_id": r["rule_id"],
+                            "bills": [b],
+                        }
+                    )
+            for p in sorted(held):
+                d = db.one(f"SELECT * FROM {reg_table()} WHERE pi_no = %s", p)
+                if d is None:
+                    continue
+                xs = pi_bills(p)
+                own = valid_bill_rules(p, xs)
+                followers = [x for x in xs if x not in own]
+                hit = [x for x in followers if x in counts]
+                if not hit or any(x not in gone for x in hit):
+                    continue
+                if bills_used_prefixes([x for x in followers if x not in counts]):
+                    continue
+                out.append(
+                    {
+                        "slot": s,
+                        "pi_no": p,
+                        "bill_no": None,
+                        "prefix": d["prefix"],
+                        "rule_id": d["rule_id"],
+                        "bills": followers,
+                    }
+                )
+    return out
+
+
+def apply_unbind_on_delete(cu: CurrentUser, plan: list[dict], del_no: str) -> list[dict]:
+    """删号事务内、号删掉之后：执行 unbind_on_delete 算出的解除（再确认一次这些单据的号已删光），按「解除 PI 绑定」
+    留痕（备注删除单号）。返回实际解除的登记（不带 bills）。"""
+    done: list[dict] = []
+    for x in plan:
+        with use_slot(x["slot"]):
+            if bills_used_prefixes(x["bills"]):
+                continue
+            if x["bill_no"] is None:
+                n = db.exec(f"DELETE FROM {reg_table()} WHERE pi_no = %s", x["pi_no"])
+            else:
+                n = db.exec(f"DELETE FROM {bill_table()} WHERE bill_no = %s AND pi_no = %s", x["bill_no"], x["pi_no"])
+            if not n:
+                continue
+            what = "PI 默认规则" if x["bill_no"] is None else "单据规则"
+            audit.record(
+                cu,
+                audit.entry(audit.RULE_PI_UNBIND)
+                .pi(x["pi_no"])
+                .bill(x["bill_no"])
+                .batch(del_no)
+                .info(
+                    f"{slot_text()}{x['prefix']} rule_id={x['rule_id'] or '-'} "
+                    f"（删号 {del_no} 后号已删光，自动解除{what}）"
+                ),
+            )
+            done.append({k: v for k, v in x.items() if k != "bills"})
+    return done
 
 
 def options(pi: str | None, customer: str | None, facs: tuple[str, ...] | None = None) -> list[dict]:
@@ -4242,30 +4414,16 @@ def options(pi: str | None, customer: str | None, facs: tuple[str, ...] | None =
     out = []
     versions = _versions_by_rule()
     vsql, vargs = _visible_sql(facs)
-    # 前缀用途：第一 SN 不列第二 SN 用的前缀；第二 SN 只列第二 SN 用的和还没用过的前缀
+    # 前缀用途只看号（2026-12-28，同 check_role）：不列前缀正被另一用途使用的规则（规则前缀、各版本前缀、识别码号段
+    # 上有另一用途的号）；本 PI 另一个 SN 已选的前缀也不列（选了会被 RULE2_SAME_PREFIX 拦下）。另一用途、现在没有号的
+    # 照常列出，标出最近一次生成的用途（role），排在本用途的规则之后
     seconds = second_prefixes()
-    firsts: set[str] = set()
-    if slot() == SLOT2:
-        firsts = set(db.column("SELECT prefix FROM sn_prefix_counter")) | set(
-            db.column(f"SELECT prefix FROM {reg_any(SLOT1)} b")
-        )
-        firsts |= set(
-            db.column(
-                "SELECT DISTINCT r.prefix FROM sn_rule r JOIN sn_rule_version v ON v.rule_id = r.id "
-                "WHERE v.claimed_pi IS NOT NULL"
-            )
-        )
-        firsts |= set(db.column(f"SELECT DISTINCT r.prefix FROM sn_rule r JOIN {reg_any(SLOT1)} b ON b.rule_id = r.id"))
+    busy = _live_prefixes(SLOT1 if slot() == SLOT2 else SLOT2)
+    pair = [h for _, h in _pair_heads(pi)] if pi else []
     for r in db.all("SELECT * FROM sn_rule WHERE 1=1" + vsql + " ORDER BY rule_code", *vargs):
-        if slot() == SLOT1 and r["prefix"] in seconds:
-            continue
-        if (
-            slot() == SLOT2
-            and r["prefix"] not in seconds
-            and (r["prefix"] in firsts or any(f.startswith(r["prefix"]) for f in firsts if _is_inc_rule(r, versions)))
-        ):
-            continue
         vs = versions.get(r["id"], [])
+        if ({r["prefix"]} | {v["prefix"] for v in vs}) & busy or any(_overlap(h, r["prefix"]) for h in pair):
+            continue
         res = _resolve_in(r, vs, pi, SRC_LINE, fmt=library_fmt(r, vs)) if pi else None
         # 推荐：本 PI 已用过的规则（有版本归属本 PI），以及早先分类为本 PI / 本 PI 客户的规则
         recommended = (
@@ -4278,10 +4436,15 @@ def options(pi: str | None, customer: str | None, facs: tuple[str, ...] | None =
         customers = cust_list(r["inc_customers"])
         recommended = recommended or bool(customer and customer in customers)
         use = res.version if res is not None and res.version is not None else t
+        if use is not None and any(_overlap(h, use["prefix"]) for h in pair):
+            continue
         item = {
             "rule_id": r["id"],
             "rule_code": r["rule_code"],
             "rule_name": r["rule_name"],
+            # 最近一次生成的用途：2 第二 SN / 1 第一 SN / None 还没生成过。与本用途不同的（另一用途、现在没有号的）
+            # 排在后面，页面标出用途
+            "role": SLOT2 if r["prefix"] in seconds else (SLOT1 if any(v["claimed_pi"] for v in vs) else None),
             "category_scope": r["category_scope"],
             "category_value": r["category_value"],
             "factory_code": r["factory_code"],
@@ -4313,7 +4476,7 @@ def options(pi: str | None, customer: str | None, facs: tuple[str, ...] | None =
         }
         out.append(item)
     _fill_sn_range(out)
-    out.sort(key=lambda x: (not x["recommended"], x["rule_code"]))
+    out.sort(key=lambda x: (x["role"] not in (None, slot()), not x["recommended"], x["rule_code"]))
     return out
 
 
@@ -4436,12 +4599,13 @@ def _realize(cu: CurrentUser, pi: str, res: Resolved, lines: list[tuple[str, int
     自定义规则（PLAN_NEW）这时才落库（生成失败或取消不留）：前缀已有规则时归到那条规则下（_attach），前缀是新的才
     新建规则；PI 登记改记为这条规则。
     与预演时的判断不一致（期间被别的 PI 先用、前缀被占用）时报预演已失效。
-    带识别码的规则：这时才占用本 PI 的自增值（见 _realize_inc）。"""
+    带识别码的规则：这时才占用本 PI 的自增值（见 _realize_inc）。
+    前缀用途：前缀正被另一用途使用（另一用途先生成了）时报错，须重新选规则；通过后记下这次生成的用途（mark_role）。
+    同一前缀两种用途的生成串行：生成事务开头已拿规则前缀（带识别码的为前缀层文本）的前缀锁，见 generate。"""
     if res.fail is not None:
         raise res.fail
     check_slot_use(pi, res)
-    if slot() == SLOT2:
-        mark_second(cu, role_key(res))
+    mark_role(cu, role_key(res))
     if res.inc is not None and res.plan in (PLAN_NEW, PLAN_INC):
         return _realize_inc(cu, pi, res, lines)
     if res.plan == PLAN_NEW:
@@ -4800,36 +4964,28 @@ def _inc_onto_plain(
 # ================================================================== 识别码适用客户
 
 
-def _role_of_key(key: str) -> int:
-    """规则前缀的用途（没登记为第二 SN 的按第一 SN）。"""
-    return SLOT2 if prefix_role(key) == SLOT2 else SLOT1
-
-
-def _reg_of_key(key: str) -> str:
-    """登记了这个规则前缀的登记表（按前缀用途）。"""
-    return reg_table(_role_of_key(key))
-
-
 def _inc_regs(rule: dict) -> list[dict]:
     """登记在这个识别码前缀上的登记（规则库规则登记为这条规则，或自定义规则的前缀层是它）：PI 默认规则与单据规则，
-    单据规则带 bill_no（PI 默认规则的 bill_no 为空）。"""
+    单据规则带 bill_no（PI 默认规则的 bill_no 为空）；slot 为登记的用途。前缀用途只看号（2026-12-28），同一前缀可以
+    同时有第一 SN 与第二 SN 的登记（选了还没生成），两边都列。"""
     head = rule["prefix"]
-    s = _role_of_key(head)
     out = []
-    for r in db.all(
-        f"SELECT '' bill_no, {REG_COLS} FROM {reg_table(s)} WHERE prefix LIKE %s "
-        f"UNION ALL SELECT bill_no, {REG_COLS} FROM {bill_table(s)} WHERE prefix LIKE %s",
-        util.like_prefix(head),
-        util.like_prefix(head),
-    ):
-        if r["rule_id"] is not None:
-            # 登记的前缀正是前缀层文本的是同名的普通规则（2026-12-16，同名的普通与识别码挂在同一条规则下），不算
-            if int(r["rule_id"]) == int(rule["id"]) and r["prefix"] != head:
+    for s in (SLOT1, SLOT2):
+        for r in db.all(
+            f"SELECT '' bill_no, {REG_COLS} FROM {reg_table(s)} WHERE prefix LIKE %s "
+            f"UNION ALL SELECT bill_no, {REG_COLS} FROM {bill_table(s)} WHERE prefix LIKE %s",
+            util.like_prefix(head),
+            util.like_prefix(head),
+        ):
+            r["slot"] = s
+            if r["rule_id"] is not None:
+                # 登记的前缀正是前缀层文本的是同名的普通规则（2026-12-16，同名的普通与识别码挂在同一条规则下），不算
+                if int(r["rule_id"]) == int(rule["id"]) and r["prefix"] != head:
+                    out.append(r)
+                continue
+            c = json.loads(r["custom_json"] or "{}")
+            if c.get("inc_end") is not None and util.trim(c.get("prefix")) == head:
                 out.append(r)
-            continue
-        c = json.loads(r["custom_json"] or "{}")
-        if c.get("inc_end") is not None and util.trim(c.get("prefix")) == head:
-            out.append(r)
     return out
 
 
@@ -4863,7 +5019,7 @@ def _customer_impact(rule: dict, before: list[str], after: list[str], by_pi: str
         if p == by_pi:
             continue
         cust = _customer(p) or ""
-        with use_slot(_role_of_key(head)):
+        with use_slot(reg["slot"]):
             free = pi_used_prefix(p) is None
         if cust in removed and free:
             x = out.setdefault(p, {"pi_no": p, "customer": cust, "prefix": reg["prefix"], "actions": []})
@@ -4889,15 +5045,14 @@ def _apply_customers(
             )
             released.append(f"{x['pi_no']}({x['prefix']})")
         if "UNBIND" in x["actions"]:
-            # 解除本 PI 登记在这个识别码前缀上的 PI 默认规则与单据规则（登记在别的前缀上的单据不动）
-            s = _role_of_key(head)
+            # 解除本 PI 登记在这个识别码前缀上的 PI 默认规则与单据规则（按登记的用途；登记在别的前缀上的单据不动）
             for reg in _inc_regs(rule):
                 if reg["pi_no"] != x["pi_no"]:
                     continue
                 if reg["bill_no"]:
-                    db.exec(f"DELETE FROM {bill_table(s)} WHERE bill_no = %s", reg["bill_no"])
+                    db.exec(f"DELETE FROM {bill_table(reg['slot'])} WHERE bill_no = %s", reg["bill_no"])
                 else:
-                    db.exec(f"DELETE FROM {reg_table(s)} WHERE pi_no = %s", reg["pi_no"])
+                    db.exec(f"DELETE FROM {reg_table(reg['slot'])} WHERE pi_no = %s", reg["pi_no"])
             unbound.append(x["pi_no"])
             audit.record(
                 cu,

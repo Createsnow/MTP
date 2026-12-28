@@ -186,6 +186,8 @@ def test_confirm_shifts_when_other_pi_generated_first(w, sql):
     ok(w.delete(pb, lines=[(b, 1)], reason="t"))
     c = bill(w, pa, ("M2", 1, "1"))
     d = bill(w, pb, ("M2", 1, "1"))
+    # PI-B 的号删光、规则登记自动解除（2026-12-28）：重新选规则
+    ok(w.select(pb, [(b, 1), (d, 1)], custom=C(pre)))
     pv = ok(w.preview(pa, bills=[c], seq=(1, 1)))
     assert pv["items"][0]["segs"] == [[1, 1]]
     w.generate(pb, bills=[d], seq=(1, 1))

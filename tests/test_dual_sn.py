@@ -103,15 +103,19 @@ def test_second_rule_required_and_dual_required(w, api, sql):
 
 
 def test_switch_locked_when_pi_has_numbers(w, api, sql):
-    """有号时开、关都不行；全部删号后可以关闭，关闭时清除第二 SN 规则登记，重新生成为单 SN。"""
+    """有号时开、关都不行；全部删号后可以关闭，关闭时清除第二 SN 规则登记，重新生成为单 SN。
+    号全部删掉时第一、第二 SN 的规则登记自动解除（2026-12-28），重新生成前须重新选规则。"""
     org, pi, bill, a, b = dual_pi(w, ("M1", 2))
     w.generate(pi)
     assert set_dual(w, pi, False).code == "DUAL_LOCKED"
     ok(w.delete(pi, bills=[bill]))
     assert sql.count("SELECT COUNT(*) FROM sn_item_sub WHERE seq_prefix = %s", b) == 0
     assert sql.count("SELECT COUNT(*) FROM sn_item_sub_deleted WHERE seq_prefix = %s", b) == 2
+    assert sql.count("SELECT COUNT(*) FROM sn_pi_rule WHERE pi_no = %s", pi) == 0
+    assert sql.count("SELECT COUNT(*) FROM sn_pi_rule2 WHERE pi_no = %s", pi) == 0
     v = ok(set_dual(w, pi, False))
     assert v["dual"] is False and sql.count("SELECT COUNT(*) FROM sn_pi_rule2 WHERE pi_no = %s", pi) == 0
+    ok(w.select(pi, [(bill, 1)], custom=custom(a)))
     w.generate(pi)
     assert [x[1] for x in pairs(sql, pi)] == [None, None]
     # 单 SN 有号时也不能开启

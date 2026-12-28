@@ -185,7 +185,7 @@ def test_grow_delivery_serial_and_export(w, api, sql):
 
 def test_locked_prefix_format_after_all_sns_deleted(w, api, sql):
     """号全部删掉、前缀只归本 PI（没有别的 PI 用过或登记过，前缀已腾空）：进制和流水位数不再锁定，生成页上下文
-    prefix_locked 不列出它（rule_prefix 仍为登记的前缀与格式）；按 4 位保存可以，再生成从 1 起、按新位数。
+    prefix_locked 不列出它（登记已随号删光自动解除，2026-12-28）；按 4 位保存可以，再生成从 1 起、按新位数。
     别的 PI 用过或登记过时仍锁定，见 test_prefix_rule.test_prefix_not_released_when_other_pi_used_or_registered。"""
     org, pi, bill = mk(w, ("M1", 3))
     p = bill[-7:]
@@ -194,7 +194,7 @@ def test_locked_prefix_format_after_all_sns_deleted(w, api, sql):
     assert ok(api.get(f"/api/generate/context?pi={pi}", w.admin))["prefix_locked"][p]["seq_len"] == 5, "有号时锁定"
     ok(w.delete(pi, bills=[bill], reason="t"))
     ctx = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))
-    assert (ctx["rule_prefix"]["prefix"], ctx["rule_prefix"]["custom"]["seq_len"]) == (p, 5)
+    assert (ctx["rule_prefix"]["registered"], ctx["rule_prefix"]["custom"]) == (False, None), "登记自动解除"
     assert p not in ctx["prefix_locked"], "前缀已腾空：不锁定"
     ok(w.select(pi, [(bill, 1)], custom=m(prefix=p, base=10, seq_len=4, with_length=False, seq_grow=True)))
     w.generate(pi)

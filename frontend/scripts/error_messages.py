@@ -111,8 +111,8 @@ E = {
 "DUAL_LOCKED": ("PI {pi} has {count} SNs, so its dual-SN switch cannot be changed; delete all SNs first", "PI {pi} có {count} SN nên không thể đổi công tắc SN kép; hãy xóa hết SN trước"),
 "DUAL_PI_NOT_FOUND": ("PI {pi} is not in the order snapshot", "PI {pi} không có trong ảnh chụp đơn hàng"),
 "DUAL_NOT_ENABLED": ("PI {pi} has not enabled dual SN, so a second-SN rule cannot be selected", "PI {pi} chưa bật SN kép, không thể chọn quy tắc SN thứ hai"),
-"RULE_PREFIX_ROLE_SECOND": ("Prefix {prefix} is used for second SNs and cannot be used for first SNs; please change it", "Tiền tố {prefix} đã dùng cho SN thứ hai, không thể dùng cho SN thứ nhất; vui lòng đổi"),
-"RULE_PREFIX_ROLE_FIRST": ("Prefix {prefix} is used for first SNs and cannot be used for second SNs; please change it", "Tiền tố {prefix} đã dùng cho SN thứ nhất, không thể dùng cho SN thứ hai; vui lòng đổi"),
+"RULE_PREFIX_ROLE_SECOND": ("Prefix {prefix} is in use for second SNs (numbers exist under {pis}) and cannot be used for first SNs; please select another rule", "Tiền tố {prefix} đang được dùng cho SN thứ hai ({pis} đang có số), không thể dùng cho SN thứ nhất; vui lòng chọn lại quy tắc"),
+"RULE_PREFIX_ROLE_FIRST": ("Prefix {prefix} is in use for first SNs (numbers exist under {pis}) and cannot be used for second SNs; please select another rule", "Tiền tố {prefix} đang được dùng cho SN thứ nhất ({pis} đang có số), không thể dùng cho SN thứ hai; vui lòng chọn lại quy tắc"),
 "RULE2_SAME_PREFIX": ("Second-SN prefix {prefix} equals or overlaps (one starts with the other) the PI's first-SN prefix {first}; please change it", "Tiền tố SN thứ hai {prefix} trùng hoặc là phần đầu của tiền tố SN thứ nhất {first} của PI (hoặc ngược lại); vui lòng đổi"),
 # ---------- 识别码 ----------
 "RULE_INC_RANGE_INVALID": ("ID code accepts digits only: start and end are 0–999, and start cannot exceed end", "Mã nhận dạng chỉ nhận chữ số: giá trị đầu, cuối từ 0–999 và giá trị đầu không lớn hơn giá trị cuối"),

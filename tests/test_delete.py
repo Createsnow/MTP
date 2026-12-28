@@ -418,10 +418,13 @@ def test_imported_sn_rev_continues_after_deleted_rev(w, api, sql):
 
 
 def prefix_last(sql, pi: str) -> int:
+    """PI 生成用的前缀的最大号。前缀取 PI 生成的号（现存或删号存档里的）：号删光后 PI 登记自动解除，不按登记取。"""
     return int(
         sql.scalar(
-            "SELECT c.last_seq_dec FROM sn_prefix_counter c JOIN sn_pi_rule r ON r.prefix = c.prefix "
-            "WHERE r.pi_no = %s",
+            "SELECT c.last_seq_dec FROM sn_prefix_counter c WHERE c.prefix = ("
+            "SELECT seq_prefix FROM sn_item WHERE seq_pi_no = %s AND origin = 'GEN' "
+            "UNION SELECT seq_prefix FROM sn_item_deleted WHERE seq_pi_no = %s AND seq_prefix <> '' LIMIT 1)",
+            pi,
             pi,
         )
     )
@@ -430,9 +433,11 @@ def prefix_last(sql, pi: str) -> int:
 def test_delete_tail_rolls_back_max_middle_and_front_leave_gaps(w, api, sql):
     """前缀上 1～9（三行 3/4/2）：删最后一段 8～9 → 不留空号段、最大号退回 7（确认框提示退回到 7、下次从 8 起），
     再生成同名 SN 接回 8～9；删中间 4～7 → 空号段 4～7、最大号不变；删前面 1～3 → 空号段 1～7；
-    再删最后一段 8～9：相连的空号段一起成了尾部，最大号退回 0、不再列出，下次从 1 起。"""
+    再删最后一段 8～9：相连的空号段一起成了尾部，最大号退回 0、不再列出，下次从 1 起（号删光、PI 默认规则自动解除，
+    重新选规则后生成）。"""
     org, pi, bill = mk(w, ("M1", 3), ("M2", 4), ("M3", 2))
-    ok(w.bind_pi(pi, w.rule(P(), with_length=False)))
+    rid = w.rule(P(), with_length=False)
+    ok(w.bind_pi(pi, rid))
     w.generate(pi)
     pre = sql.scalar("SELECT prefix FROM sn_pi_rule WHERE pi_no = %s", pi)
     old = [s for _, _, s in sns(sql, pi)]
@@ -463,6 +468,8 @@ def test_delete_tail_rolls_back_max_middle_and_front_leave_gaps(w, api, sql):
     ok(w.delete(pi, lines=[(bill, 3)]))
     assert (gaps(w, pi), prefix_last(sql, pi)) == ([], 0)
     assert sql.scalar("SELECT last_seq_dec FROM sn_pi_counter WHERE pi_no = %s", pi) == 0
+    assert sql.count("SELECT COUNT(*) FROM sn_pi_rule WHERE pi_no = %s", pi) == 0, "号删光：PI 默认规则自动解除"
+    ok(w.bind_pi(pi, rid))
     j = w.generate(pi)
     assert (j["start_seq_dec"], j["end_seq_dec"]) == (1, 9), "全删光后下次从 1 起"
 
@@ -498,7 +505,10 @@ def test_delete_tail_judged_by_prefix_not_pi(w, api, sql):
     pv = ok(w.delete(p1, bills=[b1], preview=True))
     assert pv["prefix_rollback"] == []
     ok(w.delete(p1, bills=[b1]))
-    assert (gaps(w, p1), gaps(w, p2), prefix_last(sql, p1)) == ([(1, 3)], [(1, 3)], 5)
+    # PI-1 号删光、登记自动解除（2026-12-28）：生成页不按前缀列空号段，重新选规则后照常列出
+    assert (gaps(w, p1), gaps(w, p2), prefix_last(sql, p1)) == ([], [(1, 3)], 5)
+    ok(w.bind_pi(p1, rid))
+    assert gaps(w, p1) == [(1, 3)]
     assert sql.scalar("SELECT last_seq_dec FROM sn_pi_counter WHERE pi_no = %s", p1) == 0
     ok(w.delete(p2, bills=[b2]))
     assert (gaps(w, p1), gaps(w, p2), prefix_last(sql, p2)) == ([], [], 0)

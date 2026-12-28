@@ -554,7 +554,7 @@ def test_pi_prefix_hand_typed_prefix_is_reused(w, api, sql):
 
 
 def test_pi_prefix_kept_until_all_sns_deleted(w, api):
-    """已生成的号没有全部删掉：前缀锁定、继续沿用；全部删掉后登记仍在（默认仍是它），但可以改选别的前缀。"""
+    """已生成的号没有全部删掉：前缀锁定、继续沿用；全部删掉后登记自动解除（2026-12-28），可以改选别的前缀。"""
     stem = uid("").replace("-", "")
     org, pi, a = mk(w, ("M1", 3), bill="MO" + stem + "1")
     hand = P()
@@ -568,7 +568,7 @@ def test_pi_prefix_kept_until_all_sns_deleted(w, api):
     ), "按单据锁定前缀（2026-11-27 按单据选规则）"
     ok(w.delete(pi, lines=[(a, 1)], reason="t"))
     rp = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))["rule_prefix"]
-    assert (rp["prefix"], rp["registered"]) == (hand, True)
+    assert (rp["registered"], rp["custom"]) == (False, None), "号全删掉：登记自动解除"
     ok(w.select(pi, [(a, 1)], custom=m(prefix=P(), base=10, seq_len=4, with_length=False)))
 
 
@@ -772,7 +772,8 @@ def test_preview_lists_reasons(w, api):
 def test_attach_and_length_locked_once_line_has_sns(w, api, sql):
     org, pi, bill = mk(w, ("M1", 4, "", ""), ("M2", 2, "", ""))
     p = P()
-    ok(w.bind_pi(pi, w.rule(p)))
+    rid = w.rule(p)
+    ok(w.bind_pi(pi, rid))
     for seq in (1, 2):
         ok(api.put("/api/orders/attach", m(bill_no=bill, seq=seq, value="1"), w.admin))
         ok(api.put("/api/orders/length", m(bill_no=bill, seq=seq, value="000"), w.admin))
@@ -801,6 +802,8 @@ def test_attach_and_length_locked_once_line_has_sns(w, api, sql):
     ok(w.delete(pi, lines=[(bill, 1)], reason="改米数"))
     r = ok(api.put("/api/orders/length", m(bill_no=bill, seq=1, value="5"), w.admin))
     assert (r["length"], r["edit_lock"]) == ("5", None)
+    # 该行是本单据仅有的号：删光后 PI 默认规则自动解除（2026-12-28），重新选规则
+    ok(w.bind_pi(pi, rid))
     w.generate(pi, lines=[(bill, 1)])
     assert sql.scalar("SELECT sn FROM sn_item WHERE bill_seq = 1 AND pi_no = %s ORDER BY seq_dec LIMIT 1", pi) == (
         f"{p}0000015"

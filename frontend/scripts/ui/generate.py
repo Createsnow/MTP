@@ -35,6 +35,10 @@ M = {
 "generate.rule.library": ("规则库", "Library", "Thư viện"),
 "generate.rule.custom": ("自定义", "Custom", "Tùy chỉnh"),
 "generate.rule.recommended": ("推荐", "Recommended", "Đề xuất"),
+# 规则库选项：最近一次生成的用途与本次选的不同（另一用途、现在没有号，仍可选）
+"generate.rule.roleFirst": ("曾用于第一 SN", "Last used for first SNs", "Lần trước dùng cho SN thứ nhất"),
+"generate.rule.roleSecond": ("曾用于第二 SN", "Last used for second SNs", "Lần trước dùng cho SN thứ hai"),
+"generate.rule.roleTip": ("这个前缀现在没有号，可以改作本用途；生成后规则库按本次的用途显示", "This prefix has no SNs now and can be switched to this use; after generation the rule library shows it under this use", "Tiền tố này hiện không có SN, có thể đổi sang mục đích này; sau khi tạo, thư viện quy tắc hiển thị theo mục đích lần này"),
 "generate.rule.fromRule": ("来自规则 {code}", "From rule {code}", "Từ quy tắc {code}"),
 "generate.rule.incCustomers": ("适用客户", "Customers", "Khách hàng áp dụng"),
 "generate.rule.incAfterGen": ("本 PI 生成成功后生效", "Takes effect after this PI generates", "Có hiệu lực sau khi PI này tạo số"),
@@ -213,6 +217,9 @@ M = {
 "generate.issue.RULE_BILL_LOCKED": ("单据已用别的前缀或流水格式出号，请选与它相同的规则", "The bill already has SNs with another prefix or serial format; pick a rule with the same one", "Phiếu đã tạo số với tiền tố hoặc định dạng dãy số khác, vui lòng chọn quy tắc giống như vậy"),
 "generate.issue.RULE2_BILL_LOCKED": ("单据已用别的第二前缀或流水格式出号，请选与它相同的第二 SN 规则", "The bill already has second SNs with another prefix or serial format; pick a second-SN rule with the same one", "Phiếu đã tạo SN thứ hai với tiền tố hoặc định dạng dãy số khác, vui lòng chọn quy tắc SN thứ hai giống như vậy"),
 "generate.issue.RULE2_PI_PREFIX": ("与单据登记的第二前缀不同，请重新选第二 SN 规则", "Differs from the bill's registered second prefix; pick the second-SN rule again", "Khác tiền tố SN thứ hai đã đăng ký của phiếu, vui lòng chọn lại quy tắc SN thứ hai"),
+# 前缀用途只看号（2026-12-28）：选规则后别的 PI 先按另一用途生成了，须重新选规则
+"generate.issue.RULE_ROLE": ("前缀正被第二 SN 使用，请重新选规则", "The prefix is in use for second SNs; pick the rule again", "Tiền tố đang được dùng cho SN thứ hai, vui lòng chọn lại quy tắc"),
+"generate.issue.RULE2_ROLE": ("第二前缀正被第一 SN 使用，请重新选第二 SN 规则", "The second prefix is in use for first SNs; pick the second-SN rule again", "Tiền tố SN thứ hai đang được dùng cho SN thứ nhất, vui lòng chọn lại quy tắc SN thứ hai"),
 "generate.dual.label": ("双 SN", "Dual SN", "SN kép"),
 "generate.dual.lockedTip": ("本 PI 已有号，须全部删号后才能修改", "This PI has SNs; delete all of them before changing", "PI này đã có SN; hãy xóa hết SN trước khi sửa"),
 "generate.dual.confirmOn": ("开启后本 PI 每件生成两个 SN；有号后不能关闭", "Once enabled, each piece of this PI gets two SNs; it cannot be turned off after SNs exist", "Sau khi bật, mỗi sản phẩm của PI này có hai SN; khi đã có SN thì không thể tắt"),
@@ -275,6 +282,11 @@ M = {
 "generate.deleteBtn": ("删除 {n} 枚", "Delete {n}", "Xóa {n} SN"),
 "generate.deletePrefixBack": ("删除后前缀 {prefix} 的最大号从 {from} 退回到 {to}，下次从 {next} 开始生成", "After deletion, the max serial of prefix {prefix} goes back from {from} to {to}; the next generation starts from {next}", "Sau khi xóa, số lớn nhất của tiền tố {prefix} lùi từ {from} về {to}; lần tạo tiếp theo bắt đầu từ {next}"),
 "generate.deletedN": ("已删除 {n} 枚（删除单号 {no}）", "{n} SNs deleted (deletion No. {no})", "Đã xóa {n} SN (số phiếu xóa {no})"),
+# 删后号已删光的规则登记自动解除（2026-12-28）
+"generate.deleteUnbind": ("删后号已删光，将自动解除规则登记：{list}。规则仍保留在规则库", "No SNs will remain, so these rule bindings will be removed automatically: {list}. The rules stay in the rule library", "Sau khi xóa không còn SN, sẽ tự động gỡ liên kết quy tắc: {list}. Quy tắc vẫn giữ trong thư viện quy tắc"),
+"generate.unbindPi": ("{slot}PI 默认规则（前缀 {prefix}）", "{slot}PI default rule (prefix {prefix})", "{slot}quy tắc mặc định của PI (tiền tố {prefix})"),
+"generate.unbindBill": ("{slot}单据 {bill} 的规则（前缀 {prefix}）", "{slot}rule of bill {bill} (prefix {prefix})", "{slot}quy tắc của phiếu {bill} (tiền tố {prefix})"),
+"generate.unbindSecond": ("第二 SN ", "second-SN ", "SN thứ hai: "),
 "generate.seqStart": ("起始流水", "Start serial", "Tuần tự đầu"),
 "generate.seqEnd": ("结束流水", "End serial", "Tuần tự cuối"),
 "generate.gapsLink": ("空号段 {n} 段 / {qty} 枚", "Gaps: {n} / {qty} serials", "Khoảng trống: {n} / {qty} số"),

@@ -121,7 +121,7 @@ def test_new_bill_and_new_line_follow_rules(w, api, sql):
 
 
 def test_bill_prefix_lock_delete_and_use_default(w, api, sql):
-    """单据有号时前缀锁定（只能选同前缀的规则）；删号不动单据规则、号删光后可改选；可改用 PI 默认规则。"""
+    """单据有号时前缀锁定（只能选同前缀的规则）；号删光后单据规则自动解除（2026-12-28）、可改选；可改用 PI 默认规则。"""
     org, pi, a = mk(w, ("M1", 1))
     _, _, b = mk(w, ("M1", 2), pi=pi, org=org)
     x, y, z = P(), P(), P()
@@ -138,7 +138,9 @@ def test_bill_prefix_lock_delete_and_use_default(w, api, sql):
     # 勾选的单据里有锁定的：换别的前缀不行（A 没号，B 锁在 Y）
     assert w.select(pi, [(a, 1), (b, 1)], custom=C(z)).code == "RULE_BILL_PREFIX_LOCKED"
     ok(w.delete(pi, bills=[b], reason="t"))
-    assert bill_reg(sql, b)["prefix"] == y, "删号不动单据规则"
+    assert bill_reg(sql, b) is None, "号删光：单据规则自动解除"
+    ok(w.select(pi, [(b, 1)], custom=C(z)))
+    assert bill_reg(sql, b)["prefix"] == z, "号删光后可改选"
     r = ok(api.post("/api/rules/line-select", use_default, w.admin))
     assert (r["layer"], bill_reg(sql, b)) == ("DEFAULT", None), "改用 PI 默认规则：清掉单据规则"
     assert view(api, w, pi, b)["layer"] == "PI"

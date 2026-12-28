@@ -418,14 +418,18 @@ const FILL_ISSUES = ["ATTACH_EMPTY", "LENGTH_EMPTY", "UNIT_EMPTY", "ATTACH_NOT_N
 const RULE_ISSUES = ["NO_RULE", "RULE_PREFIX", "RULE_PI_PREFIX", "RULE_BILL_LOCKED"];
 /** 双 SN：第二 SN 的规则要重新选（没选、须换前缀、与单据登记的第二前缀不同、单据已用别的第二前缀出号）：状态「需先选第二 SN 规则」（NO_RULE2） */
 const RULE2_ISSUES = ["NO_RULE2", "RULE2_PREFIX", "RULE2_PI_PREFIX", "RULE2_BILL_LOCKED"];
-/** 状态列的不能生成原因（只显示一个，按先后取第一个）：待填写 → 需先选规则 → 其他拦截原因（PI 变更冻结、
- *  失去对应等，按后端给的先后）；没有额度或没有原因时为 null（按 lineState 显示可生成 / 已生成 / 已分配 / 无额度 / 失效）。 */
+/** 状态列的不能生成原因（只显示一个，按先后取第一个）：待填写 → 需先选规则 → 前缀正被第二 SN 使用 → 需先选第二 SN 规则 →
+ *  第二前缀正被第一 SN 使用 → 其他拦截原因（PI 变更冻结、失去对应等，按后端给的先后）；没有额度或没有原因时为 null
+ *  （按 lineState 显示可生成 / 已生成 / 已分配 / 无额度 / 失效）。
+ *  前缀正被另一用途使用（RULE_ROLE / RULE2_ROLE，2026-12-28）：选规则后别的 PI 先按另一用途生成了，须重新选规则。 */
 function stateIssue(l: OrderLine): string | null {
   const is = l.quota && !l.void ? l.issues || [] : [];
   if (!is.length) return null;
   if (is.some((i) => FILL_ISSUES.includes(i))) return "FILL";
   if (is.some((i) => RULE_ISSUES.includes(i))) return "NO_RULE";
+  if (is.includes("RULE_ROLE")) return "RULE_ROLE";
   if (is.some((i) => RULE2_ISSUES.includes(i))) return "NO_RULE2";
+  if (is.includes("RULE2_ROLE")) return "RULE2_ROLE";
   return is[0];
 }
 const busy = ref("");

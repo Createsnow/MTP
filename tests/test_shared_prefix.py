@@ -155,6 +155,7 @@ def test_shared_prefix_rebuild_after_delete_skips_other_pi(w, sql):
     assert seqs(sql, p1)[-10:] == list(range(16, 26))
     ok(w.delete(p2, bills=[b2], reason="t"))
     _, _, b2b = mk(w, ("M1", 5), pi=p2, org=org)
+    ok(w.bind_pi(p2, rid))  # 号删光、PI 默认规则自动解除（2026-12-28）：重新选规则
     w.generate(p2)
     assert seqs(sql, p2) == list(range(26, 36)), "11～20 会占到 PI-1 的 16～20：改从 26 起"
     no_duplicate_sn(sql, pre)

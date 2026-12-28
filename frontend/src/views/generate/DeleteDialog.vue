@@ -24,6 +24,8 @@
         show-icon
         :title="t('generate.deletePrefixBack', { prefix: x.prefix, from: num(x.last_seq), to: num(x.new_last), next: num(x.next_seq) })"
       />
+      <!-- 删后号已删光的单据规则、PI 默认规则自动解除（沿用 PI 默认规则、还没生成的单据一起失去规则） -->
+      <el-alert v-if="info.unbind?.length" type="info" :closable="false" show-icon :title="t('generate.deleteUnbind', { list: unbindText(info.unbind) })" />
       <el-input v-model="reason" maxlength="500" show-word-limit :placeholder="t('generate.deleteReason')" />
     </div>
     <template #footer>
@@ -40,6 +42,7 @@
  *  单枚删，起止号里有导入的号时后端拒绝）。先取确认框数据（枚数、生产组织、其中导入的枚数）再确认，
  *  弹窗只列生产组织与原因，枚数显示在删除按钮上；原因选填（不填后端记默认原因）。号的状态不限；删的是前缀最后一段时
  *  前缀最大号退回（不留空号段，确认框提示退回到几、下次从几生成），删中间或前面的号留下空号段。
+ *  删后号已删光的规则登记自动解除，确认框列出（unbind）。
  *  父组件用 ref 调 open({ lines }) 或 open({ sn: true })，完成后收到 done（带删后的空号段）。 */
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
@@ -73,6 +76,20 @@ function body() {
 
 function reset() {
   info.value = null;
+}
+
+type Unbind = { slot: number; pi_no: string; bill_no: string | null; prefix: string };
+
+/** 删后自动解除的登记：PI 默认规则 / 单据规则（第二 SN 另标出） */
+function unbindText(xs: Unbind[]) {
+  return xs
+    .map((x) => {
+      const slot = x.slot === 2 ? t("generate.unbindSecond") : "";
+      return x.bill_no
+        ? t("generate.unbindBill", { slot, bill: x.bill_no, prefix: x.prefix })
+        : t("generate.unbindPi", { slot, prefix: x.prefix });
+    })
+    .join("；");
 }
 
 async function load() {

@@ -34,6 +34,7 @@ def test_registry_follows_generate_and_delete(w, api, sql):
     assert reg(sql, got) == {got[0]: 1, got[2]: 1}, "删掉的号移除登记"
     ok(w.delete(pi, bills=[b]))
     assert reg(sql, got) == {}
+    ok(w.select(pi, [(b, 1)], custom=custom(pre)))  # 号删光、登记自动解除（2026-12-28）：重新选规则
     w.generate(pi)
     assert sns(sql, pi) == got and reg(sql, got) == {x: 1 for x in got}, "删光后重新生成同样的号"
 

@@ -29,6 +29,10 @@
   物料行（见 generate.import_own）。删掉的号照常可以重新导入（重新占额度）。锁另加导入记录的 PI（额度所在）。
 - 导入页整单删除（delete_import）共用这里的删除：范围是导入单里还在原单上的号（号池现在的单据 = 导入时的单据，
   同单据换行、转组织的也算；转到别的单据的号不删、不检查，归目标单据管，在其所在 PI 的生成页删）。
+- 号删光自动解除登记（2026-12-28，rules.unbind_on_delete）：单据自己生成的号（含已转出的）全部删掉时解除它的单据
+  规则；删到沿用 PI 默认规则的单据、且沿用它的单据的号都删光时解除 PI 默认规则（沿用它、还没生成的单据一起失去
+  规则）。第一、第二 SN 各按自己的号与登记；只解除登记在本次拿了 PI 操作锁的 PI 下的；规则与版本留在规则库，
+  按「解除 PI 绑定」留痕（备注删除单号）。导入的号不挂规则，不参与判断。确认框列出删后将解除的登记（unbind）。
 """
 
 from __future__ import annotations
@@ -208,6 +212,27 @@ def _prefixes(where: str, args: list) -> list[str]:
     )
 
 
+def _deleting(where: str, args: list) -> dict[int, dict[str, int]]:
+    """范围内生成的号按生成单据的枚数（第一 SN；第二 SN 另数带生成的第二 SN 的号）：删号后号删光自动解除登记用。"""
+    one = {
+        r["b"]: int(r["n"])
+        for r in db.all(
+            f"SELECT i.gen_bill_no b, COUNT(*) n FROM sn_item i WHERE {where} AND i.origin = 'GEN' "
+            "GROUP BY i.gen_bill_no",
+            *args,
+        )
+    }
+    two = {
+        r["b"]: int(r["n"])
+        for r in db.all(
+            "SELECT i.gen_bill_no b, COUNT(*) n FROM sn_item i JOIN sn_item_sub x ON x.item_id = i.id "
+            f"WHERE {where} AND i.origin = 'GEN' AND x.seq_prefix <> '' GROUP BY i.gen_bill_no",
+            *args,
+        )
+    }
+    return {rules.SLOT1: one, rules.SLOT2: two}
+
+
 def _summary(where: str, args: list) -> dict:
     """范围内的号：枚数、各状态枚数、导入的枚数、涉及的生产组织、物料行、要作废的批次、转入号（流水属别的 PI）枚数。"""
     by_status = {
@@ -269,6 +294,14 @@ def _summary(where: str, args: list) -> dict:
     }
 
 
+def _unbind_plan(where: str, args: list, s: dict, pis=()) -> list[dict]:
+    """删后号已删光、自动解除的登记（2026-12-28，见 rules.unbind_on_delete）：单据规则、PI 默认规则，第一、第二 SN
+    各按自己的号。只解除登记在拿了 PI 操作锁的 PI 下的：调用方的 PI（pis）与号涉及的 PI（s 为 _summary，同 _execute）。
+    删号确认框提示「删后将解除」；删号事务里删号之前在锁内再算一次。"""
+    held = {p for p in (*pis, *s["seq_pis"], *s["import_pis"], *s["pis"]) if p}
+    return rules.unbind_on_delete(_deleting(where, args), held)
+
+
 def preview(
     cu: CurrentUser,
     pi_in: str | None,
@@ -286,7 +319,13 @@ def preview(
     s = _summary(where, args)
     if s["orgs"]:
         cu.check_write(*s["orgs"])
-    return {"pi_no": pi, "scope_text": desc, **s, "gaps": generate.gaps_of(pi)}
+    unbind = _unbind_view(_unbind_plan(where, args, s, {pi}))
+    return {"pi_no": pi, "scope_text": desc, **s, "unbind": unbind, "gaps": generate.gaps_of(pi)}
+
+
+def _unbind_view(xs: list[dict]) -> list[dict]:
+    """确认框里的自动解除（不带判断用的单据清单）。"""
+    return [{k: v for k, v in x.items() if k != "bills"} for x in xs]
 
 
 def delete(
@@ -316,7 +355,7 @@ def preview_import(cu: CurrentUser, import_no: str, bills: list[str]) -> dict:
     s = _summary(where, args)
     if s["orgs"]:
         cu.check_write(*s["orgs"])
-    return s
+    return {**s, "unbind": _unbind_view(_unbind_plan(where, args, s))}
 
 
 def delete_import(cu: CurrentUser, import_no: str, bills: list[str], reason_in: str | None = None) -> dict:
@@ -386,6 +425,8 @@ def _execute(
             raise biz(ErrorCode.CONFLICT_RETRY)
         if s["orgs"]:
             cu.check_write(*s["orgs"])
+        # 号删光后自动解除的登记：删号之前在锁内算好（号删掉之后再确认一次，见 rules.apply_unbind_on_delete）
+        unbind = _unbind_plan(where, args, s, held)
         # 先锁批次再锁号（与回执确认的加锁顺序一致）。加锁后再看一次结果：上面读出之后、加锁之前这一批可能刚收到
         # MES 回执确认（号已是已推送、MES 已持有），已确认的批次不作废
         batches = [
@@ -518,6 +559,8 @@ def _execute(
         rollback = ";".join(
             f"{x['prefix']}:{x['last_seq']}->{x['new_last']}" for x in s["prefix_rollback"] + s["prefix_rollback2"]
         )
+        # 号已删光的单据规则、PI 默认规则自动解除（规则与版本留在规则库）
+        unbound = rules.apply_unbind_on_delete(cu, unbind, del_no)
         bills_hit = {r["bill_no"] for r in per_line}
         changes.refresh_items(bills_hit)
         why = f"删除 SN（{del_no}）：{reason}"
@@ -559,6 +602,8 @@ def _execute(
         "rebuilt": rebuilt,
         "prefix_rollback": s["prefix_rollback"],
         "prefix_rollback2": s["prefix_rollback2"],
+        # 号已删光、自动解除的登记：[{slot, pi_no, bill_no（PI 默认规则为空）, prefix, rule_id}]
+        "unbound": unbound,
     }
 
 
