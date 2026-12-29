@@ -123,7 +123,8 @@ def test_switch_locked_when_pi_has_numbers(w, api, sql):
 
 
 def test_prefix_roles_are_separate(w, api, sql):
-    """第二 SN 用过的前缀不能当第一 SN；第一 SN 用过的前缀不能当第二 SN；第二前缀不能与本 PI 第一前缀互为开头。"""
+    """第二 SN 用过的前缀不能当第一 SN；第一 SN 用过的前缀不能当第二 SN；第二前缀不能与本 PI 第一前缀互为开头
+    （2026-12-29 起按号：第一前缀只选了还没生成时选第二 SN 规则不拦，一起生成时拦）。"""
     org, pi, bill, a, b = dual_pi(w, ("M1", 1))
     w.generate(pi)
     _, p2, b2 = mk(w, ("M1", 1), org=org)
@@ -132,7 +133,8 @@ def test_prefix_roles_are_separate(w, api, sql):
     assert select2(w, p2, [(b2, 1)], custom=custom(a)).code == "RULE_PREFIX_ROLE_FIRST"
     c = P()
     ok(w.select(p2, [(b2, 1)], custom=custom(c)))
-    assert select2(w, p2, [(b2, 1)], custom=custom(c + "X")).code == "RULE2_SAME_PREFIX"
+    ok(select2(w, p2, [(b2, 1)], custom=custom(c + "X")))
+    assert w.preview(p2).code == "RULE2_SAME_PREFIX"
     # 第二前缀可以给多张 PI 共用：第二 SN 独立编号时接着共同的最大号编（默认跟随第一 SN 见 test_follow_*）
     ok(select2(w, p2, [(b2, 1)], custom=custom(b)))
     w.generate(p2, seq2=m(seq2_mode="MAX"))
@@ -145,6 +147,40 @@ def test_prefix_roles_are_separate(w, api, sql):
     )
     opts1 = ok(api.get(f"/api/rules/options?pi={p2}", w.admin)).body
     assert b not in {x["prefix"] for x in opts1}
+
+
+def test_pair_prefix_by_numbers(w, api, sql):
+    """2026-12-29：本 PI 第一、第二前缀相同或互为开头按号判断。另一个 SN 只选了还没生成的不拦，一起生成时拦；
+    另一个 SN 有号后选规则就拦（谁先生成谁先用），规则库选项也不列；号删光后又能选。"""
+    org, pi, bill = mk(w, ("M1", 1))
+    bill2 = uid("MO")
+    w.order(bill2, org, "C1", pi, ("M1", 1))
+    ok(set_dual(w, pi))
+    a, c, base = P(), P(), P()
+    b = base + "Z"
+    ok(w.select(pi, [(bill, 1)], custom=custom(a)))
+    ok(w.select(pi, [(bill2, 1)], custom=custom(b)))
+    # 单据 2 的第一 SN 只选了 b、还没生成：第二 SN 选 b 不拦（原来按登记拦）
+    ok(select2(w, pi, [(bill, 1)], custom=custom(b)))
+    # 单据 2 一起生成第一 b、第二 b 时拦
+    assert w.preview(pi, bills=[bill2]).code == "RULE2_SAME_PREFIX"
+    # 单据 1 先生成（第一 a、第二 b）：b 有了第二 SN 的号，单据 2 的第一 SN 不能再用 b
+    w.generate(pi, bills=[bill])
+    p = ok(w.preview(pi, bills=[bill2]))
+    assert not p["generatable"] and "RULE_ROLE" in p["issues"][0]["issues"]
+    # 本 PI 第二 SN 有号的前缀 b：第一 SN 选与它互为开头的前缀就拦
+    assert w.select(pi, [(bill2, 1)], custom=custom(b + "X")).code == "RULE2_SAME_PREFIX"
+    assert w.select(pi, [(bill2, 1)], custom=custom(base)).code == "RULE2_SAME_PREFIX"
+    # 本 PI 第一 SN 有号的前缀 a：第二 SN 选与它互为开头的前缀就拦
+    assert select2(w, pi, [(bill2, 1)], custom=custom(a + "X")).code == "RULE2_SAME_PREFIX"
+    ok(w.select(pi, [(bill2, 1)], custom=custom(c)))
+    w.generate(pi, bills=[bill2], seq2=m(seq2_mode="MAX"))
+    assert set(pairs(sql, pi)) == {(f"{a}0001", f"{b}0001"), (f"{c}0001", f"{b}0002")}
+    opts = {x["prefix"] for x in ok(api.get(f"/api/rules/options?pi={pi}&slot=2", w.admin)).body}
+    assert b in opts and a not in opts and c not in opts
+    # 单据 2 的号删光：c 不再算本 PI 第一 SN 在用的前缀，第二 SN 选 c + X 不拦
+    ok(w.delete(pi, bills=[bill2]))
+    ok(select2(w, pi, [(bill2, 1)], custom=custom(c + "X")))
 
 
 def test_push_pull_and_query_carry_sn2(w, api, sql):

@@ -1515,6 +1515,40 @@ def _one_prefix(todo: list[Line], second: bool) -> str | None:
     raise biz(ErrorCode.GEN_MULTI_PREFIX, detail=("第二SN " if second else "") + "；".join(parts))
 
 
+def _check_pair(pi: str, todo: list[Line]) -> None:
+    """双 SN（2026-12-29 起按号）：第一、第二 SN 的前缀不能相同或一个是另一个的开头（RULE2_SAME_PREFIX）。
+    选规则时只与本 PI 另一个 SN 现在有号的前缀比（rules.check_pair），这里另比本次一起生成的两个前缀（两边都还没号，
+    同一事务写入）；预演与生成事务里都查。比较用的前缀：登记的前缀、规则的完整前缀与规则前缀（带识别码的为前缀层文本）。"""
+    heads: dict[int, dict[str, str]] = {rules.SLOT1: {}, rules.SLOT2: {}}
+    for x in todo:
+        for s, res, reg in ((rules.SLOT1, x.res, x.reg_prefix), (rules.SLOT2, x.res2, x.reg_prefix2)):
+            if res is None or not res.ready:
+                continue
+            shown = res.spec().prefix
+            for h in (reg, shown, rules.role_key(res)):
+                if h:
+                    heads[s].setdefault(h, shown)
+    for h1, p1 in sorted(heads[rules.SLOT1].items()):
+        for h2, p2 in sorted(heads[rules.SLOT2].items()):
+            if rules._overlap(h1, h2):
+                raise biz(ErrorCode.RULE2_SAME_PREFIX, prefix=p2, first=p1)
+    # 与本 PI 另一个 SN 现在有号的前缀比（同选规则时；另一个 SN 的号各取一次）
+    for s, other in ((rules.SLOT1, rules.SLOT2), (rules.SLOT2, rules.SLOT1)):
+        if not heads[s]:
+            continue
+        live = rules.pair_heads(pi, other)
+        if not live:
+            continue
+        mine = {
+            (rules.role_key(r), r.spec().prefix)
+            for r in ((x.res if s == rules.SLOT1 else x.res2) for x in todo)
+            if r is not None and r.ready
+        }
+        with rules.use_slot(s):
+            for key, prefix in sorted(mine):
+                rules.check_pair(pi, key, prefix, live)
+
+
 def _seq_start_of(todo: list[Line], second: bool) -> int | None:
     """本次生成各行所在单据登记的起始号里最大的（没有为 None）。second：第二 SN 的起始号。"""
     xs = [int(r.seq_start) for r in ((x.res2 if second else x.res) for x in todo) if r is not None and r.seq_start]
@@ -1617,6 +1651,7 @@ def _plan(
         with rules.second():
             prefix2 = _one_prefix(todo, True)
             base2 = rules.prefix_last(prefix2)
+        _check_pair(pi, todo)
         out["dual"] = True
         out["seq2"] = seq2
     # 起始号只能有一个（按单据选规则后，同前缀的几张单据可能各登记了不同的起始号）：不同时不能一起生成；

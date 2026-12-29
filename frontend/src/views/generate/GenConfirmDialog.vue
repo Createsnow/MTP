@@ -6,8 +6,10 @@
       <!-- 第二 SN 跟随第一 SN 时第二前缀下已有号的流水（dup.taken2_qty，2026-12-28）与重号一起列出、一起跳过 -->
       <el-alert v-if="dup.qty" type="error" :closable="false" show-icon class="usage"
         :title="t(dup.taken2_qty === dup.qty ? 'dupSn.titleTaken2' : 'dupSn.title', { n: num(dup.qty), percent: dup.percent })">
-        <div>{{ t("dupSn.hint") }}</div>
-        <div v-if="dup.taken2_qty">{{ t("dupSn.taken2Hint", { n: num(dup.taken2_qty) }) }}</div>
+        <!-- 建议（2026-12-29 简洁提示）：全是第二前缀已有号时只给跟随的建议；混有重号时带上第二前缀已有号的枚数 -->
+        <div v-if="!dup.taken2_qty">{{ t("dupSn.hint") }}</div>
+        <div v-else-if="dup.taken2_qty === dup.qty">{{ t("dupSn.taken2Advice") }}</div>
+        <div v-else>{{ t("dupSn.taken2Hint", { n: num(dup.taken2_qty) }) }}</div>
         <div v-if="dup.warn" class="dup-warn">{{ t("dupSn.warn", { percent: dup.percent, limit: dup.warn_percent }) }}</div>
         <div class="dup-list">
           <div v-for="(g, i) in dup.segments" :key="i" class="sn-mono">{{ segText(g, t) }}</div>

@@ -62,12 +62,12 @@ def test_selected_not_generated_does_not_block(w, api, sql):
     _, p4, b4 = mk(w, ("M1", 1), org=org)
     ok(w.select(p4, [(b4, 1)], custom=custom(y)))
     assert sql.count("SELECT COUNT(*) FROM sn_prefix_role WHERE prefix IN (%s, %s)", x, y) == 0
-    # 本 PI 第一、第二前缀相同或互为开头仍按登记拦
+    # 本 PI 第一、第二前缀相同或互为开头（2026-12-29 起按号）：第一前缀只选了还没生成时选第二 SN 规则不拦，
+    # 一起生成时拦（另一个 SN 有号后选规则就拦，见 test_dual_sn.test_pair_prefix_by_numbers）
     assert select2(w, p4, [(b4, 1)], custom=custom(y + "Z")).code == "DUAL_NOT_ENABLED"
     ok(set_dual(w, p4))
-    assert select2(w, p4, [(b4, 1)], custom=custom(y + "Z")).code == "RULE2_SAME_PREFIX"
-    # 本 PI 另一种 SN 已选的前缀不列在选项里
-    assert y not in {o["prefix"] for o in options(api, w, p4, 2)}
+    ok(select2(w, p4, [(b4, 1)], custom=custom(y + "Z")))
+    assert w.preview(p4).code == "RULE2_SAME_PREFIX"
 
 
 def test_first_to_generate_wins(w, api, sql):

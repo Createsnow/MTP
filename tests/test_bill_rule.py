@@ -230,10 +230,14 @@ def test_dual_sn_second_rule_per_bill(w, api, sql):
     two_b = m(pi_no=pi, lines=[m(bill_no=b, seq=1)], custom=C(s2), slot=2)
     assert ok(api.post("/api/rules/line-select", two_b, w.admin))["layer"] == "BILL"
     assert bill_reg(sql, b, "sn_bill_rule2")["prefix"] == s2
-    # 第二前缀不能与本 PI 任何一个第一前缀互为开头
+    # 第二前缀不能与本 PI 任何一个第一前缀互为开头（2026-12-29 起按号）：第一前缀 x 只选了还没生成时不拦，
+    # 单据 a 生成后（x 有号）再选就拦
     bad = m(pi_no=pi, lines=[m(bill_no=b, seq=1)], custom=C(x + "9"), slot=2)
-    assert api.post("/api/rules/line-select", bad, w.admin).code in ("RULE2_SAME_PREFIX", "RULE_PREFIX_OVERLAP")
+    ok(api.post("/api/rules/line-select", bad, w.admin))
+    ok(api.post("/api/rules/line-select", two_b, w.admin))
+    assert bill_reg(sql, b, "sn_bill_rule2")["prefix"] == s2
     w.generate(pi, bills=[a])
+    assert api.post("/api/rules/line-select", bad, w.admin).code == "RULE2_SAME_PREFIX"
     w.generate(pi, bills=[b])
     got = sql.all(
         "SELECT i.sn, s.sn2 FROM sn_item i JOIN sn_item_sub s ON s.item_id = i.id WHERE i.pi_no = %s ORDER BY i.sn", pi

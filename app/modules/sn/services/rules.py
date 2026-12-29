@@ -20,7 +20,8 @@
   的号（_overlap_safe，如 20190916 + 十进制流水与 20190916-SOP-），号长对不上时也编不出，都不提示。
   2026-12-16 起普通前缀与识别码前缀层（及其号段）、识别码前缀层之间互为开头也按此处理（同名的普通规则与识别码
   规则挂在同一条规则下，见下面「识别码」）；号段的完整前缀与别的前缀完全相同时按同一前缀处理：格式相同共用一套流水，
-  格式不同拦下（RULE_PREFIX_FORMAT_LOCKED）。双 SN 本 PI 第一与第二前缀之间仍按原规则拦下（RULE2_SAME_PREFIX）。
+  格式不同拦下（RULE_PREFIX_FORMAT_LOCKED）。双 SN 本 PI 第一与第二前缀之间仍按原规则拦下（RULE2_SAME_PREFIX；
+  2026-12-29 起按号：与另一个 SN 现在有号的前缀比，本次一起生成的两个前缀生成时比，见 check_pair）。
   万一拼出的完整 SN 相同，仍由号池唯一约束与全公司 SN 登记拦下、整次生成回滚。
 
 自定义规则（前缀、进制、位数、米数及其补 0 位数与前后分隔符、是否带单位、后缀、起始号）：只登记在 PI 上，
@@ -144,7 +145,7 @@ INC_MAX = 999
 # 默认第一 SN；`with rules.second():` 内为第二 SN。规则库、版本、前缀计数（sn_rule / sn_rule_version /
 # sn_prefix_counter）两者共用。前缀用途按号（2026-12-28，check_role）：前缀下现在有第一 SN 的号时不能用作第二 SN，
 # 有第二 SN 的号时不能用作第一 SN，都没有号时两边都能选（选了还没生成的不算，谁先生成谁先用）；sn_prefix_role
-# 记最近一次生成的用途，只用于显示与默认值。本 PI 第一、第二 SN 的前缀不能相同或互为开头（check_pair）；
+# 记最近一次生成的用途，只用于显示与默认值。本 PI 第一、第二 SN 的前缀不能相同或互为开头（check_pair，按号）；
 # 两种 SN 万一编出相同的号，由逐号查重与全公司 SN 登记拦下。
 
 SLOT1 = 1
@@ -326,8 +327,9 @@ def role_key(res: Resolved) -> str:
 
 
 def check_slot_use(pi: str, res: Resolved) -> None:
-    """选规则 / 生成落库时：第二 SN 须 PI 已开启双 SN；本 PI 第一、第二 SN 的前缀不相同、不互为开头（按本 PI 的登记，
-    RULE2_SAME_PREFIX）；前缀没有正被另一用途使用（按号，check_role）。"""
+    """选规则 / 生成落库时：第二 SN 须 PI 已开启双 SN；本 PI 第一、第二 SN 的前缀不相同、不互为开头（按号，
+    RULE2_SAME_PREFIX：与本 PI 另一个 SN 现在有号的前缀比，见 check_pair）；前缀没有正被另一用途使用
+    （按号，check_role）。"""
     if slot() == SLOT2 and not is_dual(pi):
         raise biz(ErrorCode.DUAL_NOT_ENABLED, pi=pi)
     key = role_key(res)
@@ -358,43 +360,59 @@ def _overlap(a: str, b: str) -> bool:
     return bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
 
 
-def _pair_heads(pi: str) -> list[tuple[str, str]]:
-    """本 PI 另一个 SN（当前上下文之外的那个）已登记的前缀：[(登记的前缀, 比较用的前缀)]。按单据选规则：
-    PI 默认规则与各单据规则都算（本 PI 的单据，含登记时属于本 PI 的）；比较用的前缀为登记的前缀与规则前缀
-    （自定义规则为填的前缀）。"""
-    other = SLOT1 if slot() == SLOT2 else SLOT2
-    rows = db.all(
-        f"SELECT prefix, rule_id, custom_json FROM {reg_table(other)} WHERE pi_no = %s "
-        f"UNION ALL SELECT prefix, rule_id, custom_json FROM {bill_table(other)} WHERE pi_no = %s "
-        f"OR bill_no IN (SELECT DISTINCT bill_no FROM sn_prd_mo WHERE pi = %s)",
-        pi,
-        pi,
-        pi,
-    )
-    out: list[tuple[str, str]] = []
-    for first in rows:
-        heads = {first["prefix"]}
-        if first["rule_id"] is not None:
-            r = db.one("SELECT prefix FROM sn_rule WHERE id = %s", first["rule_id"])
-            if r is not None:
-                heads.add(r["prefix"])
-        else:
-            c = json.loads(first["custom_json"] or "{}")
-            if util.trim(c.get("prefix")):
-                heads.add(util.trim(c.get("prefix")))
-        out += [(first["prefix"], h) for h in sorted(heads)]
+def bills_live_prefixes(bills) -> set[str]:
+    """单据自己生成、还没删的号（含已转出的；转入的、导入的不算）上的全部前缀（当前用途：第一 SN 为号池，
+    第二 SN 上下文为第二 SN）。"""
+    xs = sorted({b for b in bills if b})
+    if not xs:
+        return set()
+    if slot() == SLOT2:
+        sql = (
+            "SELECT DISTINCT s.seq_prefix FROM sn_item i JOIN sn_item_sub s ON s.item_id = i.id "
+            f"WHERE i.gen_bill_no IN ({marks(len(xs))}) AND i.origin = 'GEN'"
+        )
+    else:
+        sql = f"SELECT DISTINCT seq_prefix FROM sn_item WHERE gen_bill_no IN ({marks(len(xs))}) AND origin = 'GEN'"
+    return {p for p in db.column(sql, *xs) if p}
+
+
+def pair_heads(pi: str, s: int) -> list[tuple[str, str]]:
+    """双 SN 的 PI 里 SN s（第一 / 第二）现在有号的前缀（2026-12-29 起按号，不看登记）：[(号上的前缀, 比较用的前缀)]。
+    号为本 PI 的单据（pi_bills）自己生成、还没删的（含已转出的）；比较用的前缀为号上的前缀与它所属规则的规则前缀
+    （带识别码的为前缀层文本）。选了还没生成的不算；单 SN 的 PI 为空。"""
+    if not is_dual(pi):
+        return []
+    with use_slot(s):
+        live = sorted(bills_live_prefixes(pi_bills(pi)))
+    if not live:
+        return []
+    out = [(p, p) for p in live]
+    for r in db.all(
+        "SELECT DISTINCT v.prefix vp, r.prefix rp FROM sn_rule_version v JOIN sn_rule r ON r.id = v.rule_id "
+        f"WHERE v.prefix IN ({marks(len(live))}) ORDER BY v.prefix, r.prefix",
+        *live,
+    ):
+        if r["rp"] and r["rp"] != r["vp"]:
+            out.append((r["vp"], r["rp"]))
     return out
 
 
-def check_pair(pi: str, key: str, prefix: str) -> None:
+def _pair_heads(pi: str) -> list[tuple[str, str]]:
+    """本 PI 另一个 SN（当前上下文之外的那个）现在有号的前缀（见 pair_heads）。"""
+    return pair_heads(pi, SLOT1 if slot() == SLOT2 else SLOT2)
+
+
+def check_pair(pi: str, key: str, prefix: str, heads: list[tuple[str, str]] | None = None) -> None:
     """双 SN 的 PI：本 PI 第一、第二 SN 的前缀（规则前缀 key、完整前缀 prefix）不能相同或一个是另一个的开头
-    （与另一个 SN 已登记的前缀比，选了还没生成的也算：同一张 PI 的两种 SN 一起生成）。"""
+    （RULE2_SAME_PREFIX）。2026-12-29 起按号：只与本 PI 另一个 SN 现在有号的前缀比（pair_heads），选了还没生成的
+    不算；本次一起生成的第一、第二前缀在生成时另比（generate._check_pair）。
+    heads：另一个 SN 的 pair_heads（已取出时）。"""
     other = SLOT1 if slot() == SLOT2 else SLOT2
-    for reg_prefix, h in _pair_heads(pi):
+    for live, h in _pair_heads(pi) if heads is None else heads:
         if _overlap(h, key) or _overlap(h, prefix):
             if other == SLOT1:
-                raise biz(ErrorCode.RULE2_SAME_PREFIX, prefix=key, first=reg_prefix)
-            raise biz(ErrorCode.RULE2_SAME_PREFIX, prefix=reg_prefix, first=key)
+                raise biz(ErrorCode.RULE2_SAME_PREFIX, prefix=key, first=live)
+            raise biz(ErrorCode.RULE2_SAME_PREFIX, prefix=live, first=key)
 
 
 @dataclass(frozen=True)
@@ -4415,8 +4433,8 @@ def options(pi: str | None, customer: str | None, facs: tuple[str, ...] | None =
     versions = _versions_by_rule()
     vsql, vargs = _visible_sql(facs)
     # 前缀用途只看号（2026-12-28，同 check_role）：不列前缀正被另一用途使用的规则（规则前缀、各版本前缀、识别码号段
-    # 上有另一用途的号）；本 PI 另一个 SN 已选的前缀也不列（选了会被 RULE2_SAME_PREFIX 拦下）。另一用途、现在没有号的
-    # 照常列出，标出最近一次生成的用途（role），排在本用途的规则之后
+    # 上有另一用途的号）；本 PI 另一个 SN 现在有号的前缀也不列（选了会被 RULE2_SAME_PREFIX 拦下；2026-12-29 起按号，
+    # 只选了还没生成的照常列出）。另一用途、现在没有号的照常列出，标出最近一次生成的用途（role），排在本用途的规则之后
     seconds = second_prefixes()
     busy = _live_prefixes(SLOT1 if slot() == SLOT2 else SLOT2)
     pair = [h for _, h in _pair_heads(pi)] if pi else []

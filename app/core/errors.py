@@ -163,18 +163,10 @@ class ErrorCode(Enum):
     DUAL_PI_NOT_FOUND = (404, "PI {pi} 不在订单快照中")
     DUAL_NOT_ENABLED = (409, "PI {pi} 没有开启双 SN，不能选第二 SN 规则")
     # 前缀用途只看号（2026-12-28）：前缀下有另一用途的号时不能用；pis 为有号的 PI（最多 3 张）
-    RULE_PREFIX_ROLE_SECOND = (
-        409,
-        "前缀 {prefix} 正被第二 SN 使用（{pis} 下有号），不能用作第一 SN，请重新选规则",
-    )
-    RULE_PREFIX_ROLE_FIRST = (
-        409,
-        "前缀 {prefix} 正被第一 SN 使用（{pis} 下有号），不能用作第二 SN，请重新选规则",
-    )
-    RULE2_SAME_PREFIX = (
-        409,
-        "第二 SN 前缀 {prefix} 与本 PI 的第一 SN 前缀 {first} 相同或一个是另一个的开头，请更换",
-    )
+    RULE_PREFIX_ROLE_SECOND = (409, "前缀 {prefix} 已有第二 SN 号 ｜ PI：{pis} ｜ 建议：换规则")
+    RULE_PREFIX_ROLE_FIRST = (409, "前缀 {prefix} 已有第一 SN 号 ｜ PI：{pis} ｜ 建议：换规则")
+    # 本 PI 第一、第二前缀相同或互为开头（2026-12-29 起按号：与另一个 SN 现在有号的前缀比，本次一起生成的两个前缀也比）
+    RULE2_SAME_PREFIX = (409, "第二前缀 {prefix} 与第一前缀 {first} 冲突（相同或互为开头）｜ 建议：换前缀")
     # ---------- 识别码（前缀 + 自增值为一张 PI 独占的号段，见 rules.Inc） ----------
     RULE_INC_RANGE_INVALID = (400, "识别码只能填数字：起始值、结束值为 0–999，起始值不能大于结束值")
     RULE_INC_EXHAUSTED = (409, "前缀 {prefix} 的识别码（{start}~{end}）已用完，请更改前缀")
@@ -206,17 +198,16 @@ class ErrorCode(Enum):
     GEN_RULE_EXHAUSTED = (400, "规则位数已用尽：最大流水 {max}，本次需要排到 {end}")
     GEN_RULE2_FOLLOW_EXHAUSTED = (
         400,
-        "第二 SN 跟随第一 SN 的流水，第二 SN 规则最大流水 {max}，本次需要排到 {end}；"
-        "请给第二 SN 选位数更多的规则（或开启第二前缀的上限自动突破），或改为第二 SN 独立编号",
+        "第二 SN 流水不够 ｜ 上限 {max}，需 {end} ｜ 建议：加位数 / 开自动突破 / 独立编号",
     )
     GEN_PREVIEW_REQUIRED = (400, "没有完成本次预演，不能生成")
     GEN_PREVIEW_EXPIRED = (400, "预演已过期，请重新预演")
     GEN_PREVIEW_CHANGED = (409, "预演条件已改变，请重新预演")
     GEN_DUP_CONFIRM_REQUIRED = (
         409,
-        "本批有 {n} 个号与已有的号相同，请在确认框中选择「跳过这些号继续生成」，或取消后改规则、改前缀",
+        "重号 {n} 枚未确认 ｜ 建议：确认框点「跳过这些号继续生成」，或改规则 / 前缀",
     )
-    GEN_DUP_TOO_MANY = (409, "跳过重号后仍不断遇到相同的号（已跳过 {n} 个），请更换前缀")
+    GEN_DUP_TOO_MANY = (409, "重号过多（已跳过 {n}）｜ 建议：换前缀")
     GEN_PREVIEW_STALE = (409, "PI {pi} 的最大号已从 {expected} 变为 {actual}，预演失效，请重新预演")
     GEN_PREVIEW_USED = (409, "该预演已用于一次生成，请重新预演")
     GEN_BUSY = (409, "PI {pi} 正在生成，请稍后再试")
