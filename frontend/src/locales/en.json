@@ -771,7 +771,10 @@
     "more": "{n} segments in total; only the first {m} are listed, see the export for all",
     "export": "Export duplicates",
     "skipBtn": "Skip these SNs and continue ({n})",
-    "skipped": "{n} duplicate SNs skipped"
+    "skipped": "{n} duplicate SNs skipped",
+    "titleTaken2": "{n} serials in this batch already exist under the second prefix ({percent}% of the SNs drawn)",
+    "segTaken2": "{slot} {range} ({qty}, bill {bill} line {line}): PI {pi} already has these serials under the second prefix, so both SNs skip them",
+    "taken2Hint": "{n} of them are serials the second prefix already has while the second SN follows the first: once skipped, these first-SN serials become free ranges. To avoid this, switch the second-SN serial to independent numbering"
   },
   "export": {
     "qty": "SNs",
@@ -1047,7 +1050,8 @@
       "savedInc": "This PI will use prefix {prefix} (taken once generated)",
       "seqGrowLocked": "This PI's prefix is registered; change auto-extend in the rule library",
       "useDefault": "Use PI default rule",
-      "savedPi": "Saved: {n} lines use this rule"
+      "savedPi": "Saved: {n} lines use this rule",
+      "seqStart2Hint": "Not used while the second SN follows the first; applies only with independent numbering"
     },
     "filter": {
       "TODO": "To fix",
@@ -1241,7 +1245,30 @@
       "TAIL": "Appended"
     },
     "srcTail": "+{n} appended",
-    "srcGap": "{n} from free ranges"
+    "srcGap": "{n} from free ranges",
+    "seq2Title": "Second-SN serial",
+    "seq2Follow": "Follow the first SN (same serial as the first SN)",
+    "seq2FollowHint": "If the second prefix already has a serial, both SNs skip it (listed on confirmation; the first SN's skipped serials become free ranges)",
+    "seq2MaxFull": "Independent: continue after the second prefix's max ({n} on)",
+    "seq2RangeFull": "Independent: specify start / end",
+    "seq2BtnFollow": "Second SN: follow the first",
+    "seq2BtnMax": "Second SN: independent, after the max",
+    "seq2BtnRange": "Second SN: independent, {start}–{end}",
+    "seq2BtnUnset": "Second SN: range not set",
+    "seq2BtnRangeGaps": "Second SN: independent, {start}–{end} + {n} free ranges",
+    "seq2ModeFollow": "Follows the first SN",
+    "seq2ModeMax": "Independent · after the max",
+    "seq2ModeRange": "Independent · {start}–{end}",
+    "seq2ModeRangeGaps": "Independent · {start}–{end} + {n} free ranges",
+    "seq2Usage": "Second SN: used {used} free serials within {start}–{end} and {gap} in the chosen ranges; the remaining {over} continue from {next}",
+    "gaps2Link": "Second-SN gaps: {n} / {qty} serials",
+    "segTabFree2": "Second-SN free ranges ({n})",
+    "segStartSn2": "First second SN",
+    "segEndSn2": "Last second SN",
+    "gap2UseHint": "“Use” switches the second SN to independent numbering with this range",
+    "startSn2": "Second SN start",
+    "endSn2": "Second SN end",
+    "deleteSnDual": "Dual SN: enter first or second SNs (start and end of the same kind); both SNs of a piece are deleted together"
   },
   "k3": {
     "button": "Kingdee sync settings",
@@ -2263,9 +2290,10 @@
     "noBillInPi": "No bills of this PI in the snapshot",
     "startSn": "Start full SN",
     "endSn": "End full SN (optional)",
+    "snDualTip": "For dual SNs, enter first or second SNs (start and end of the same kind); both SNs of a piece move together",
     "targetOutOfScope": "The target org is outside your authorization: the transfer is allowed, but you cannot act on these SNs afterwards.",
     "locate": "Quick locate",
-    "locatePlaceholder": "Enter a full SN, bill No. or PI and press Enter to fill in the source",
+    "locatePlaceholder": "Enter a full SN (or a second SN for dual SNs), bill No. or PI and press Enter to fill in the source",
     "locateBtn": "Locate",
     "located": {
       "SN": "PI, bill, material code, attachment item, org and start SN filled in",

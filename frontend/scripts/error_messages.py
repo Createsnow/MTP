@@ -137,6 +137,7 @@ E = {
 "GEN_NOT_GENERATABLE": ("The selected scope cannot be generated: {detail}", "Phạm vi đã chọn không thể tạo: {detail}"),
 "GEN_PI_QUOTA_EMPTY": ("The selected scope has no quota left to generate", "Phạm vi đã chọn không còn hạn mức để tạo"),
 "GEN_RULE_EXHAUSTED": ("Rule digits exhausted: max serial {max}, this run needs up to {end}", "Hết chữ số của quy tắc: tuần tự tối đa {max}, lần này cần tới {end}"),
+"GEN_RULE2_FOLLOW_EXHAUSTED": ("The second SN follows the first SN's serial: the second SN rule's max serial is {max}, but this run needs up to {end}; choose a second SN rule with more digits (or turn on auto-extend for the second prefix), or number the second SN independently", "SN thứ hai theo số tuần tự của SN thứ nhất: tuần tự tối đa của quy tắc SN thứ hai là {max}, lần này cần tới {end}; hãy chọn quy tắc SN thứ hai có nhiều chữ số hơn (hoặc bật tự vượt giới hạn cho tiền tố thứ hai), hoặc đánh số SN thứ hai độc lập"),
 "GEN_PREVIEW_REQUIRED": ("Run the preview first before generating", "Phải chạy xem trước rồi mới tạo"),
 "GEN_PREVIEW_EXPIRED": ("Preview expired, please preview again", "Bản xem trước đã hết hạn, vui lòng xem trước lại"),
 "GEN_PREVIEW_CHANGED": ("Preview conditions changed, please preview again", "Điều kiện xem trước đã thay đổi, vui lòng xem trước lại"),

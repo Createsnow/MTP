@@ -378,10 +378,24 @@ def pis(
     }
 
 
-def _rule2_context(pi: str, customer: str, facs: tuple[str, ...] | None, prefix2: str | None, last2: int) -> dict:
+def _rule2_context(
+    pi: str,
+    customer: str,
+    facs: tuple[str, ...] | None,
+    prefix2: str | None,
+    last2: int,
+    views2: dict[str, dict] | None = None,
+) -> dict:
     """生成页第二 SN 的「选规则」：规则库选项（只列第二 SN 用的和还没用过的前缀）、默认前缀（第二 SN 没有默认值）、
-    本 PI 已占用的第二前缀及锁定的格式、第二前缀的最大号与下一个号。"""
+    本 PI 已占用的第二前缀及锁定的格式、第二前缀的最大号与下一个号。
+    gaps / prefix_gaps（2026-12-28）：第二前缀的空号段（第二 SN 独立编号时底部「第二 SN 流水」选用，口径同第一 SN 的
+    gaps、prefix_gaps；views2 为各单据第二 SN 用的规则）。"""
     with rules.second():
+        gap2 = generate.gaps_of(pi)
+        used2 = sorted({v["prefix"] for v in (views2 or {}).values() if v and v.get("prefix")} - {prefix2})
+        by_prefix2 = {p_: generate.gaps_of(pi, p_) for p_ in used2}
+        if prefix2:
+            by_prefix2[prefix2] = gap2
         return {
             "rule_options": rules.options(pi, customer, facs),
             "rule_prefix": rules.pi_prefix(pi),
@@ -389,6 +403,8 @@ def _rule2_context(pi: str, customer: str, facs: tuple[str, ...] | None, prefix2
             "bill_formats": rules.pi_bill_formats(pi),
             "rule": rules.info(rules.pi_default(pi)),
             "counter": {"prefix": prefix2, "last_seq_dec": last2, "next_seq": last2 + 1},
+            "gaps": gap2,
+            "prefix_gaps": by_prefix2,
         }
 
 
@@ -482,11 +498,20 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
         b["lines"].append(v)
     # 各单据挂在本 PI 下的号（生成的与 SN 导入的一样计）：待分配、待推送枚数（单据分配状态与分配页左侧同一口径），
     # 及各物料行现有号的开始 / 结束 SN 号（最小、最大的完整 SN，与分配页物料行同一口径），按物料行一次取出；
+    # 双 SN 另取第二 SN 的开始 / 结束号（同一口径，2026-12-28）；
     # 导入的号所在物料行取导入记录的当前行号，并计入该行的已生成、已分配
     # （imported_qty = 其中导入的枚数；与生成的号一样能删号）
     isql, iargs = factories.item_scope_sql(facs, "i.")
     items: dict[str, tuple[int, int]] = {}
     line_sn: dict[tuple[str, int], dict] = {}
+    sub_cols, sub_join = (
+        (
+            ", " + util.sn_min("s2.sn2") + " a2, " + util.sn_max("s2.sn2") + " b2",
+            " LEFT JOIN sn_item_sub s2 ON s2.item_id = i.id",
+        )
+        if is_dual
+        else ("", "")
+    )
     for r in db.all(
         "SELECT i.bill_no, COALESCE(im.cur_bill_seq, i.bill_seq) seq, SUM(i.status = 'PENDING_ALLOC') pending, "
         "SUM(i.status = 'TO_PUSH') to_push, SUM(i.origin = 'IMPORT') imp, "
@@ -494,8 +519,12 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
         + util.sn_min("i.sn")
         + " a, "
         + util.sn_max("i.sn")
-        + " b FROM sn_item i LEFT JOIN sn_import_item im ON i.origin = 'IMPORT' AND i.seq_pi_no = '' "
-        "AND im.id = i.seq_dec WHERE i.pi_no = %s"
+        + " b"
+        + sub_cols
+        + " FROM sn_item i LEFT JOIN sn_import_item im ON i.origin = 'IMPORT' AND i.seq_pi_no = '' "
+        "AND im.id = i.seq_dec"
+        + sub_join
+        + " WHERE i.pi_no = %s"
         + isql
         + " GROUP BY i.bill_no, COALESCE(im.cur_bill_seq, i.bill_seq)",
         pi,
@@ -508,6 +537,8 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
         for v in b["lines"]:
             x = line_sn.get((v["bill_no"], v["seq"]))
             v["start_sn"], v["end_sn"] = (x["a"], x["b"]) if x else (None, None)
+            # 双 SN：第二 SN 的开始 / 结束号（单 SN 或还没有号为 None）
+            v["start_sn2"], v["end_sn2"] = (x.get("a2"), x.get("b2")) if x else (None, None)
             imp, imp_alloc = (int(x["imp"] or 0), int(x["imp_alloc"] or 0)) if x else (0, 0)
             v["imported_qty"] = imp
             if imp:
@@ -600,7 +631,7 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
         },
         # 双 SN 开关（有号时锁定）与第二 SN 的规则选项、默认前缀、锁定的前缀、前缀最大号（单 SN 时 rule2 为 None）
         "dual": dual.view(pi),
-        "rule2": None if not is_dual else _rule2_context(pi, customer, facs, prefix2, last2),
+        "rule2": None if not is_dual else _rule2_context(pi, customer, facs, prefix2, last2, views2),
         "rule_options": rules.options(pi, customer, facs),
         # 本 PI 的默认规则（没有单据规则的单据、之后同步进来的单据用它；同 rules.info，没选为 None）
         "pi_rule": rules.info(rules.pi_default(pi)),

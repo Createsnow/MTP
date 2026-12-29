@@ -206,6 +206,9 @@ export interface OrderLine {
   /** 生成页才有：物料行现有号中最小、最大的完整 SN（开始 / 结束 SN 号），还没有号为 null */
   start_sn?: string | null;
   end_sn?: string | null;
+  /** 双 SN：第二 SN 的开始 / 结束号（2026-12-28；单 SN 为 null） */
+  start_sn2?: string | null;
+  end_sn2?: string | null;
 }
 
 export interface OrderBill extends BillState {

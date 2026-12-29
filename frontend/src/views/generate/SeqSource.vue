@@ -1,7 +1,8 @@
 <template>
   <!-- 流水来源：底部一个按钮（显示当前来源，有空闲号段时带角标），点开弹层：从前缀最大号之后（默认）/ 指定起止号；
        指定起止号时可选范围不够时剩下的号接在最大号之后（默认）还是用勾选的空号段；
-       下面列出空闲号段（来源单据、起止流水、枚数），「用这段」填入起止号，指定起止号且选了「用勾选的空号段」时可勾选 -->
+       下面列出空闲号段（来源单据、起止流水、枚数），「用这段」填入起止号，指定起止号且选了「用勾选的空号段」时可勾选。
+       second（双 SN 的第二 SN，2026-12-28）：多一项「跟随第一 SN」（默认），另两项为独立编号，空闲号段为第二前缀的 -->
   <el-popover v-model:visible="open" placement="top-end" :width="460" trigger="click" popper-class="seq-pop">
     <template #reference>
       <el-button>
@@ -11,10 +12,12 @@
       </el-button>
     </template>
     <div class="seq-src">
-      <b class="title">{{ t("generate.seqTitle") }}</b>
+      <b class="title">{{ t(second ? "generate.seq2Title" : "generate.seqTitle") }}</b>
       <el-radio-group :model-value="modelValue.mode" class="modes" @update:model-value="(v: any) => set({ mode: v })">
-        <el-radio value="MAX">{{ t("generate.seqMaxFull", { n: nextSeq }) }}</el-radio>
-        <el-radio value="RANGE">{{ t("generate.seqRangeFull") }}</el-radio>
+        <el-radio v-if="second" value="FOLLOW">{{ t("generate.seq2Follow") }}</el-radio>
+        <p v-if="second" class="muted hint">{{ t("generate.seq2FollowHint") }}</p>
+        <el-radio value="MAX">{{ t(second ? "generate.seq2MaxFull" : "generate.seqMaxFull", { n: nextSeq }) }}</el-radio>
+        <el-radio value="RANGE">{{ t(second ? "generate.seq2RangeFull" : "generate.seqRangeFull") }}</el-radio>
       </el-radio-group>
       <div class="range">
         <el-input-number :model-value="modelValue.start ?? undefined" size="small" :min="1" :step="1" step-strictly controls-position="right"
@@ -63,14 +66,15 @@
 /** 生成的流水来源。gaps：本 PI 的空闲号段（生成详情 / 预演返回，带来源单据）；modelValue：{ mode, start, end, gaps }
  *  （gaps：指定起止号时范围不够、剩下的号用的空号段 [[起, 止], …]，空为接在最大号之后）；
  *  first：自动预演算出的第一个号（自定义规则指定了起始号时可能大于 PI 下一个号），没有时按 PI 下一个号。
- *  空闲号段列表（或单据号段弹窗）里点「用这段」填入起止号并切到指定起止号。 */
+ *  空闲号段列表（或单据号段弹窗）里点「用这段」填入起止号并切到指定起止号。
+ *  second：双 SN 的第二 SN（mode 另有 FOLLOW 跟随第一 SN，默认；MAX / RANGE 为独立编号，gaps 为第二前缀的空闲号段）。 */
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { num } from "./format";
 
-export type SeqValue = { mode: "MAX" | "RANGE"; start: number | null; end: number | null; gaps?: [number, number][] };
+export type SeqValue = { mode: "FOLLOW" | "MAX" | "RANGE"; start: number | null; end: number | null; gaps?: [number, number][] };
 
-const props = defineProps<{ modelValue: SeqValue; gaps: any; first?: number | null }>();
+const props = defineProps<{ modelValue: SeqValue; gaps: any; first?: number | null; second?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [v: SeqValue] }>();
 const { t } = useI18n();
 const open = ref(false);
@@ -83,10 +87,12 @@ const rows = computed<any[]>(() => props.gaps?.segments ?? []);
 const nextSeq = computed(() => (props.modelValue.mode === "MAX" && props.first) || props.gaps?.next_seq || 1);
 const label = computed(() => {
   const v = props.modelValue;
-  if (v.mode === "MAX") return t("generate.seqBtnMax", { n: nextSeq.value });
-  if (!v.start) return t("generate.seqBtnUnset");
-  if (v.gaps?.length) return t("generate.seqBtnRangeGaps", { start: v.start, end: v.end ?? v.start, n: v.gaps.length });
-  return t("generate.seqBtnRange", { start: v.start, end: v.end ?? v.start });
+  const k = props.second ? "generate.seq2Btn" : "generate.seqBtn";
+  if (props.second && v.mode === "FOLLOW") return t("generate.seq2BtnFollow");
+  if (v.mode !== "RANGE") return t(`${k}Max`, { n: nextSeq.value });
+  if (!v.start) return t(`${k}Unset`);
+  if (v.gaps?.length) return t(`${k}RangeGaps`, { start: v.start, end: v.end ?? v.start, n: v.gaps.length });
+  return t(`${k}Range`, { start: v.start, end: v.end ?? v.start });
 });
 
 function set(p: Partial<SeqValue>) {
@@ -120,5 +126,6 @@ function pick(row: { start_seq: number; end_seq: number }, on: boolean) {
 .no { width: 130px; }
 .free-h { margin-top: 6px; }
 .rest { display: flex; flex-direction: column; gap: 2px; padding-left: 22px; }
+.hint { padding: 0 0 4px 22px; font-size: 12px; line-height: 1.5; }
 p { margin: 0; }
 </style>

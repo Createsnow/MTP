@@ -77,6 +77,9 @@ SCOPE_LINES = "LINES"
 #: 流水来源：MAX 从最大号 + 1 起 / RANGE 手动起止号（空号段或未使用的号，不够时从最大号之后接着编）
 SEQ_MAX = "MAX"
 SEQ_RANGE = "RANGE"
+#: 双 SN 第二 SN 的流水（2026-12-28）：FOLLOW 跟随第一 SN（默认，十进制流水与第一 SN 相同，第二前缀下该流水已有号时
+#: 第一、第二 SN 一起跳过）；独立编号时为 MAX / RANGE（与第一 SN 的流水来源相同，在第二前缀下排）
+SEQ_FOLLOW = "FOLLOW"
 #: 生成详情、预演里最多列出的空号段数（合计枚数照常给全）
 GAP_LIST_MAX = 500
 #: 预演、生成详情里最多列出的重号段数（合计枚数照常给全）
@@ -87,6 +90,8 @@ DUP_DETAIL_MAX = 100_000
 DUP_ROUNDS = 50
 #: 重号来源：本批内部相同
 DUP_BATCH = "BATCH"
+#: 跳过原因（2026-12-28）：第二 SN 跟随第一 SN 时第二前缀下该流水已有号（第一、第二 SN 一起跳过）
+DUP_TAKEN2 = "TAKEN2"
 
 JOB_FIELDS = (
     "id",
@@ -218,19 +223,27 @@ def bill_prefixes(pi: str, bills) -> dict[str, str | None]:
 # ================================================================== 空号段（按前缀）
 
 
+def _seq_table() -> str:
+    """前缀流水所在的表：第一 SN 为号池 sn_item，第二 SN 上下文（rules.second）为 sn_item_sub。两表的
+    (seq_prefix, seq_dec) 都唯一；同一前缀只用作一种 SN（前缀用途，见 rules.check_role）。"""
+    return "sn_item_sub" if rules.slot() == rules.SLOT2 else "sn_item"
+
+
 def gap_segments(prefix: str | None, last: int | None = None) -> list[tuple[int, int]]:
-    """前缀流水 1..最大号之间没有号占用的连续段（升序）：删号腾出、起始号跳过的流水，同前缀各 PI 都能用。"""
+    """前缀流水 1..最大号之间没有号占用的连续段（升序）：删号腾出、起始号跳过的流水，同前缀各 PI 都能用。
+    第二 SN 上下文按第二 SN 的号（sn_item_sub）。"""
     if not prefix:
         return []
     top = rules.prefix_last(prefix) if last is None else last
     low = 0
     if top <= low:
         return []
+    table = _seq_table()
     out = [
         (int(r["s"]), int(r["e"]))
         for r in db.all(
             "SELECT prev + 1 s, seq_dec - 1 e FROM (SELECT seq_dec, LAG(seq_dec, 1, %s) OVER (ORDER BY seq_dec) prev "
-            "FROM sn_item WHERE seq_prefix = %s AND seq_dec > %s AND seq_dec <= %s) t "
+            f"FROM {table} WHERE seq_prefix = %s AND seq_dec > %s AND seq_dec <= %s) t "
             "WHERE seq_dec - prev > 1 ORDER BY seq_dec",
             low,
             prefix,
@@ -242,7 +255,7 @@ def gap_segments(prefix: str | None, last: int | None = None) -> list[tuple[int,
         low,
         int(
             db.scalar(
-                "SELECT COALESCE(MAX(seq_dec), 0) FROM sn_item WHERE seq_prefix = %s AND seq_dec <= %s", prefix, top
+                f"SELECT COALESCE(MAX(seq_dec), 0) FROM {table} WHERE seq_prefix = %s AND seq_dec <= %s", prefix, top
             )
         ),
     )
@@ -251,9 +264,12 @@ def gap_segments(prefix: str | None, last: int | None = None) -> list[tuple[int,
     return out
 
 
-def gaps(pi_in: str | None, cu: CurrentUser | None = None, bills: list[str] | None = None) -> dict:
+def gaps(
+    pi_in: str | None, cu: CurrentUser | None = None, bills: list[str] | None = None, slot: int | None = None
+) -> dict:
     """前缀的空号段：起止流水号与枚数（最多列 GAP_LIST_MAX 段，合计照常给全）、前缀最大号与下一个号。
-    bills 给出时按这些单据用的前缀（须是同一个前缀，见 _one_prefix），否则按本 PI 默认规则的前缀。"""
+    bills 给出时按这些单据用的前缀（须是同一个前缀，见 _one_prefix），否则按本 PI 默认规则的前缀。
+    slot = 2：第二 SN 的前缀与空号段（第二 SN 独立编号时用，2026-12-28）。"""
     pi = util.trim(pi_in)
     if not pi:
         raise biz(ErrorCode.PI_REQUIRED)
@@ -261,37 +277,55 @@ def gaps(pi_in: str | None, cu: CurrentUser | None = None, bills: list[str] | No
         cu.check_read(
             *(orders.bill_orgs(db.column("SELECT DISTINCT bill_no FROM sn_prd_mo WHERE pi = %s", pi)) or {"-"})
         )
-    xs = [b for b in (util.trim(x) for x in bills or []) if b]
-    if not xs:
-        return gaps_of(pi)
-    ps = {p for p in bill_prefixes(pi, xs).values() if p}
-    if len(ps) > 1:
-        raise biz(ErrorCode.GEN_MULTI_PREFIX, detail="、".join(sorted(ps)))
-    return gaps_of(pi, next(iter(ps), None))
+    with rules.use_slot(rules.SLOT2 if slot == rules.SLOT2 else rules.SLOT1):
+        xs = [b for b in (util.trim(x) for x in bills or []) if b]
+        if not xs:
+            return gaps_of(pi)
+        ps = {p for p in bill_prefixes(pi, xs).values() if p}
+        if len(ps) > 1:
+            raise biz(ErrorCode.GEN_MULTI_PREFIX, detail=rules.slot_text() + "、".join(sorted(ps)))
+        return gaps_of(pi, next(iter(ps), None))
+
+
+#: 删掉的号（流水 → 生成单据）：第一 SN 为删号存档 sn_item_deleted；第二 SN 为 sn_item_sub_deleted，生成单据取
+#: 同一件的第一 SN 存档（item_id 即原号池 id）。同一流水删过多次取最后一次（号池 id 自增不复用，大的在后）
+_DELETED_SEQ = {
+    rules.SLOT1: (
+        "SELECT d.gen_bill_no bill_no, d.seq_dec, "
+        "d.seq_dec - ROW_NUMBER() OVER (PARTITION BY d.gen_bill_no ORDER BY d.seq_dec) g "
+        "FROM sn_item_deleted d WHERE d.seq_prefix = %s AND d.seq_dec > %s AND d.seq_dec <= %s "
+        "AND d.id = (SELECT MAX(x.id) FROM sn_item_deleted x "
+        "WHERE x.seq_prefix = d.seq_prefix AND x.seq_dec = d.seq_dec) "
+        "AND NOT EXISTS (SELECT 1 FROM sn_item i WHERE i.seq_prefix = d.seq_prefix AND i.seq_dec = d.seq_dec)"
+    ),
+    rules.SLOT2: (
+        "SELECT d.gen_bill_no bill_no, s.seq_dec, "
+        "s.seq_dec - ROW_NUMBER() OVER (PARTITION BY d.gen_bill_no ORDER BY s.seq_dec) g "
+        "FROM sn_item_sub_deleted s JOIN sn_item_deleted d ON d.id = s.item_id "
+        "WHERE s.seq_prefix = %s AND s.seq_dec > %s AND s.seq_dec <= %s "
+        "AND s.item_id = (SELECT MAX(x.item_id) FROM sn_item_sub_deleted x "
+        "WHERE x.seq_prefix = s.seq_prefix AND x.seq_dec = s.seq_dec) "
+        "AND NOT EXISTS (SELECT 1 FROM sn_item_sub i WHERE i.seq_prefix = s.seq_prefix AND i.seq_dec = s.seq_dec)"
+    ),
+}
 
 
 def free_segments(prefix: str | None, last: int | None = None) -> list[dict]:
     """空号段按来源单据拆段（升序）：来源单据 = 流水上最后一次删掉的号的生成单据（gen_bill_no，
     可能是同前缀别的 PI 的）；
-    起始号跳过的流水来源单据为空串。"""
+    起始号跳过的流水来源单据为空串。第二 SN 上下文按第二 SN 的号与删号存档。"""
     if not prefix:
         return []
     top = rules.prefix_last(prefix) if last is None else last
     raw = gap_segments(prefix, top)
     if not raw:
         return []
-    # 只取现在没有号占用的流水；同一流水删过多次取最后一次（号池 id 自增不复用，大的在后）
+    # 只取现在没有号占用的流水；同一流水删过多次取最后一次
     marked = [
         (int(r["s"]), int(r["e"]), r["bill_no"])
         for r in db.all(
-            "SELECT bill_no, MIN(seq_dec) s, MAX(seq_dec) e FROM ("
-            "SELECT d.gen_bill_no bill_no, d.seq_dec, "
-            "d.seq_dec - ROW_NUMBER() OVER (PARTITION BY d.gen_bill_no ORDER BY d.seq_dec) g "
-            "FROM sn_item_deleted d WHERE d.seq_prefix = %s AND d.seq_dec > %s AND d.seq_dec <= %s "
-            "AND d.id = (SELECT MAX(x.id) FROM sn_item_deleted x "
-            "WHERE x.seq_prefix = d.seq_prefix AND x.seq_dec = d.seq_dec) "
-            "AND NOT EXISTS (SELECT 1 FROM sn_item i WHERE i.seq_prefix = d.seq_prefix AND i.seq_dec = d.seq_dec)"
-            ") t GROUP BY bill_no, g ORDER BY s",
+            f"SELECT bill_no, MIN(seq_dec) s, MAX(seq_dec) e FROM ({_DELETED_SEQ[rules.slot()]}) t "
+            "GROUP BY bill_no, g ORDER BY s",
             prefix,
             0,
             top,
@@ -437,19 +471,20 @@ def bill_segments(cu: CurrentUser, pi_in: str | None, bill_in: str | None) -> di
     ]
     # 稳定排序：同一物料行的几段保持 SQL 里的先后（本 PI 的在前、按流水），截断前排好，列出的是排在最前的号段
     use.sort(key=lambda x: (not x["attach_no"].strip(), attach_order(x["attach_no"]), x["bill_seq"]))
+    use = use[:SEG_LIST_MAX]
     # 空闲号段按本单据用的前缀（单据规则，没有时为 PI 默认规则的）
     prefix = bill_prefixes(pi, [bill]).get(bill)
     last = rules.prefix_last(prefix)
     free = [x for x in free_segments(prefix, last) if x["bill_no"] == bill]
-    return {
+    out = {
         "pi_no": pi,
         "bill_no": bill,
         "last_seq": last,
         "next_seq": last + 1,
-        "use": use[:SEG_LIST_MAX],
-        "use_count": len(use),
-        "use_qty": sum(x["qty"] for x in use),
-        "use_truncated": len(use) > SEG_LIST_MAX,
+        "use": use,
+        "use_count": len(rows),
+        "use_qty": sum(int(r["n"]) for r in rows),
+        "use_truncated": len(rows) > SEG_LIST_MAX,
         "free": free[:SEG_LIST_MAX],
         "free_count": len(free),
         "free_qty": sum(x["qty"] for x in free),
@@ -458,6 +493,43 @@ def bill_segments(cu: CurrentUser, pi_in: str | None, bill_in: str | None) -> di
         "reserved": [],
         "reserved_qty": 0,
     }
+    if rules.is_dual(pi):
+        # 双 SN（2026-12-28）：已用号段另带第二 SN 的起止号（这一段第一个、最后一个号的第二 SN）；
+        # 另给本单据第二 SN 的空闲号段（第二前缀下本单据删号腾出的，第二 SN 独立编号时可「用这段」）
+        ends = [(x["seq_prefix"], q) for x in use for q in (x["start_seq"], x["end_seq"])]
+        sn2 = _sn2_at(ends)
+        for x in use:
+            x["start_sn2"] = sn2.get((x["seq_prefix"], x["start_seq"]))
+            x["end_sn2"] = sn2.get((x["seq_prefix"], x["end_seq"]))
+        with rules.second():
+            prefix2 = bill_prefixes(pi, [bill]).get(bill)
+            last2 = rules.prefix_last(prefix2)
+            free2 = [x for x in free_segments(prefix2, last2) if x["bill_no"] == bill]
+        out |= {
+            "prefix2": prefix2,
+            "last_seq2": last2,
+            "next_seq2": last2 + 1,
+            "free2": free2[:SEG_LIST_MAX],
+            "free2_count": len(free2),
+            "free2_qty": sum(x["qty"] for x in free2),
+            "free2_truncated": len(free2) > SEG_LIST_MAX,
+        }
+    return out
+
+
+def _sn2_at(keys: list[tuple[str, int]]) -> dict[tuple[str, int], str]:
+    """号池里（第一 SN 前缀, 十进制流水）的号的第二 SN（没有第二 SN 的不列）。"""
+    keys = list(dict.fromkeys(keys))
+    out: dict[tuple[str, int], str] = {}
+    for i in range(0, len(keys), 500):
+        part = keys[i : i + 500]
+        for r in db.all(
+            "SELECT i.seq_prefix, i.seq_dec, s.sn2 FROM sn_item i JOIN sn_item_sub s ON s.item_id = i.id "
+            f"WHERE (i.seq_prefix, i.seq_dec) IN ({','.join(['(%s,%s)'] * len(part))})",
+            *[v for k in part for v in k],
+        ):
+            out[(r["seq_prefix"], int(r["seq_dec"]))] = r["sn2"]
+    return out
 
 
 def segment_sns(
@@ -543,28 +615,66 @@ def seq_choice(
     return out
 
 
+def seq2_choice(
+    mode: str | None, start: int | None = None, end: int | None = None, gaps: list[list[int]] | None = None
+) -> dict:
+    """双 SN 第二 SN 的流水（2026-12-28）：FOLLOW 跟随第一 SN（默认）；MAX / RANGE 为独立编号，在第二前缀下排，
+    口径与第一 SN 的流水来源相同（见 seq_choice）。单 SN 的 PI 不用它。"""
+    m = util.trim(mode) or SEQ_FOLLOW
+    if m == SEQ_FOLLOW:
+        return {"mode": SEQ_FOLLOW}
+    return seq_choice(m, start, end, gaps)
+
+
 class _Taker:
     """按流水来源依次切号：先用 free（升序的空闲段），用完从 overflow 起接着编。
-    avoid：要跳过的流水（重号，见 _plan），free 与接着编的号里都不用它们。"""
+    avoid：要跳过的流水（重号，见 _plan），free 与接着编的号里都不用它们。
+    jumped：最近一次 take 越过的要跳过的流水（[[起, 止], …]，按越过的先后）：这一行本来会用到、因跳过而没用的号
+    （第二 SN 跟随时按行列出第二前缀下已有号的流水，见 _plan）。只记录，不影响切号。"""
 
     def __init__(self, free: list[tuple[int, int]], overflow: int, avoid: list[tuple[int, int]] | None = None) -> None:
         self.avoid = seg.merge(avoid or [])
         self._starts = [a for a, _ in self.avoid]
+        # 各空闲段之前（同一个原来的空闲段内）被跳过的流水；最后一段之后的记在 _after_free
+        self._before: list[list[tuple[int, int]]] = []
+        self._after_free: list[tuple[int, int]] = []
         if self.avoid:
             # 逐段去掉（保持 free 原来的先后：起止号内的空闲流水在前，所选空号段在后）
-            free = [g for f in free for g in seg.subtract([f], self.avoid)]
+            kept: list[tuple[int, int]] = []
+            pending: list[tuple[int, int]] = []
+            for f in free:
+                pieces = seg.subtract([f], self.avoid)
+                cut = seg.intersect([f], self.avoid)
+                for g in pieces:
+                    pending += [c for c in cut if c[1] < g[0]]
+                    cut = [c for c in cut if c[1] >= g[0]]
+                    kept.append(g)
+                    self._before.append(pending)
+                    pending = []
+                pending += cut
+            self._after_free = pending
+            free = kept
+        else:
+            self._before = [[] for _ in free]
         self.free = free
         self.i = 0
         self.pos = free[0][0] if free else 0
         self.overflow = overflow
         self.in_range = 0
         self.over = 0
+        self.jumped: list[list[int]] = []
+        self._entered = -1
+        self._left_free = False
 
     def take(self, n: int, floor: int | None = None) -> list[list[int]]:
         """切 n 个号。floor：从 overflow 接着编时第一个号不小于它（自定义规则的起始号），跳过的流水成为空号段。"""
         out: list[list[int]] = []
+        self.jumped = []
         while n > 0:
             if self.i < len(self.free):
+                if self._entered != self.i:
+                    self._entered = self.i
+                    self._jump(self._before[self.i])
                 s, e = self.free[self.i]
                 a = max(s, self.pos)
                 b = min(e, a + n - 1)
@@ -575,8 +685,13 @@ class _Taker:
                 else:
                     self.pos = b + 1
             else:
-                a = max(self.overflow, floor or 0)
-                a, lim = self._clear(a)
+                if not self._left_free:
+                    self._left_free = True
+                    self._jump(self._after_free)
+                a0 = max(self.overflow, floor or 0)
+                a, lim = self._clear(a0)
+                if a > a0:
+                    self._jump([(a0, a - 1)])
                 b = min(a + n - 1, lim)
                 self.over += b - a + 1
                 self.overflow = b + 1
@@ -586,6 +701,13 @@ class _Taker:
             else:
                 out.append([a, b])
         return out
+
+    def _jump(self, xs: list[tuple[int, int]]) -> None:
+        for a, b in xs:
+            if self.jumped and self.jumped[-1][1] + 1 == a:
+                self.jumped[-1][1] = b
+            else:
+                self.jumped.append([a, b])
 
     def _clear(self, a: int) -> tuple[int, int]:
         """从 a 起第一个不跳过的流水，及从它起连续不跳过的最后一个流水（之后是要跳过的；没有为 INF）。"""
@@ -611,8 +733,9 @@ def _assign(
     - MAX：依次接在前缀最大号之后；
     - RANGE：先用起止号内空着的流水，再用所选空号段，仍不够的接在 max(最大号, 止号) 之后。
     起始号（PI 登记的）：接在最大号之后时第一个号不小于它，跳过的流水成为空号段。
-    返回各行号段与来源、生成后的最大号与各来源枚数。second：第二 SN（按 res2 的起始号；只从最大号之后接着编）。
-    avoid：要跳过的流水（重号，见 _plan）。"""
+    返回各行号段与来源、生成后的最大号与各来源枚数。second：第二 SN 独立编号（按 res2 的起始号，在第二 SN 上下文里
+    调用：空号段按第二 SN 的号）。
+    avoid：要跳过的流水（重号，见 _plan）；各行另带 jumped（这一行因跳过而没用的流水，见 _Taker）。"""
     # 登记的起始号：一次生成里起作用的（大于前缀最大号的）只有一个（不同时 _plan 已报 GEN_SEQ_START_MULTI）；
     # 已被最大号越过的起始号不起作用，取最大的即可（不取第一个：第一个可能正是不起作用的旧起始号）
     floor = _seq_start_of(todo, second)
@@ -636,14 +759,20 @@ def _assign(
             range_qty += seg.total(seg.intersect([tuple(g) for g in segs], in_range))
             gap_qty += gap
             over += tail
-            lines[(x.bill_no, x.seq)] = {"segs": segs, "src": SEQ_RANGE, "tail": tail, "gap": gap}
+            lines[(x.bill_no, x.seq)] = {
+                "segs": segs,
+                "src": SEQ_RANGE,
+                "tail": tail,
+                "gap": gap,
+                "jumped": taker.jumped,
+            }
     else:
         tail_from = last + 1
         taker = _Taker([], tail_from, avoid)
         for x in todo:
             segs = taker.take(x.quota, floor)
             over += x.quota
-            lines[(x.bill_no, x.seq)] = {"segs": segs, "src": "TAIL", "tail": x.quota, "gap": 0}
+            lines[(x.bill_no, x.seq)] = {"segs": segs, "src": "TAIL", "tail": x.quota, "gap": 0, "jumped": taker.jumped}
     top = max([last] + [g[1] for v in lines.values() for g in v["segs"]])
     return {
         "lines": lines,
@@ -845,15 +974,18 @@ def _dup_summary(found: list[dict], qty: int) -> dict:
     """重号汇总（预演、确认框、生成详情）：qty 跳过的件数；segments 按号段合并（同一物料行、同一个 SN 位、和同一处
     重号、流水连续的合成一段），最多 DUP_LIST_MAX 段，segment_total 为合计段数；percent 为重号占本次排到的号
     （本批数量 qty + 跳过的件数）的百分比（跳过的比生成的多时也不超过 100%），warn 超过 SN_DUP_WARN_PERCENT 时
-    提示「建议更换前缀」（不拦）。"""
+    提示「建议更换前缀」（不拦）。
+    found 里成段的（第二 SN 跟随时第二前缀下已有号，见 _taken_found）带 qty、seq_end、sn_end；taken2_qty 为其中
+    这类的件数（2026-12-28）。"""
     segs: list[dict] = []
     for d in found:
         k = (d["bill_no"], d["line_seq"], d["slot"], d["hit_pi"], d["hit_origin"], d["hit_slot"], d.get("hit_line"))
+        n_, end, end_sn = int(d.get("qty") or 1), d.get("seq_end", d["seq"]), d.get("sn_end", d["sn"])
         last = segs[-1] if segs else None
         if last is not None and last["_k"] == k and last["end_seq"] + 1 == d["seq"]:
-            last["end_seq"] = d["seq"]
-            last["end_sn"] = d["sn"]
-            last["qty"] += 1
+            last["end_seq"] = end
+            last["end_sn"] = end_sn
+            last["qty"] += n_
             continue
         segs.append(
             {
@@ -862,10 +994,10 @@ def _dup_summary(found: list[dict], qty: int) -> dict:
                 "bill_no": d["bill_no"],
                 "line_seq": d["line_seq"],
                 "start_seq": d["seq"],
-                "end_seq": d["seq"],
+                "end_seq": end,
                 "start_sn": d["sn"],
-                "end_sn": d["sn"],
-                "qty": 1,
+                "end_sn": end_sn,
+                "qty": n_,
                 "hit_pi": d["hit_pi"],
                 "hit_origin": d["hit_origin"],
                 "hit_slot": d["hit_slot"],
@@ -874,11 +1006,12 @@ def _dup_summary(found: list[dict], qty: int) -> dict:
         )
     for g in segs:
         g.pop("_k")
-    n = len(found)
+    n = sum(g["qty"] for g in segs)
     pct = settings.dup_warn_percent
     seen = qty + n
     return {
         "qty": n,
+        "taken2_qty": sum(g["qty"] for g in segs if g["hit_origin"] == DUP_TAKEN2),
         "segments": segs[:DUP_LIST_MAX],
         "segment_total": len(segs),
         "truncated": len(segs) > DUP_LIST_MAX,
@@ -1420,12 +1553,16 @@ def _plan(
     seq: dict | None = None,
     skip: dict | None = None,
     search: bool = True,
+    seq2: dict | None = None,
 ) -> dict:
     """按排号顺序（见 _gen_order）给每个还有额度的物料行切号（整行额度，不拆行），接在本 PI 规则前缀的最大号之后；
     流水来源见 seq（默认 MAX）。返回计划（不落库）；不能生成时 issues 非空。
     可生成时另带 lower_pending：同前缀没选中的行里还有更小项次没生成（只提示，不拦，不参与确认生成时的比对）。
     重号（2026-12-15）：skip 为已确认跳过的流水（{first, second}：[[起, 止], …]），search 时另逐号查重并跳过、补足；
-    计划另带 skip（实际跳过的流水）、dup（重号汇总，见 _dup_summary）与 dup_detail（重号明细，导出用）。"""
+    计划另带 skip（实际跳过的流水）、dup（重号汇总，见 _dup_summary）与 dup_detail（重号明细，导出用）。
+    双 SN 第二 SN 的流水见 seq2（2026-12-28，默认 FOLLOW 跟随第一 SN）：跟随时第二 SN 的十进制流水与第一 SN 相同，
+    第二前缀下该流水已有号时第一、第二 SN 一起跳过（search 时查，跳过的流水记在 skip.taken2，与重号一起列出、确认）；
+    独立编号时第二 SN 在第二前缀下按 seq2 排（MAX / RANGE，与第一 SN 的流水来源同一口径）。"""
     seq = seq or {"mode": SEQ_MAX}
     ls = _gen_order(_load_lines(pi, keys), scope)
     todo = [x for x in ls if x.quota > 0]
@@ -1470,22 +1607,26 @@ def _plan(
         return out
     if issues:
         return out
-    # 双 SN：第二 SN 在第二前缀下从最大号之后接着编（按第二 SN 的起始号），同一物料行内第 i 个对第 i 个
+    # 双 SN：第二 SN 默认跟随第一 SN 的流水（seq2 FOLLOW）；独立编号时在第二前缀下按 seq2 排（按第二 SN 的起始号）。
+    # 同一物料行内第 i 个对第 i 个
     dual = bool(todo) and todo[0].dual
     prefix2 = base2 = None
+    seq2 = seq2 or {"mode": SEQ_FOLLOW}
+    follow = dual and seq2["mode"] == SEQ_FOLLOW
     if dual:
         with rules.second():
             prefix2 = _one_prefix(todo, True)
             base2 = rules.prefix_last(prefix2)
         out["dual"] = True
+        out["seq2"] = seq2
     # 起始号只能有一个（按单据选规则后，同前缀的几张单据可能各登记了不同的起始号）：不同时不能一起生成；
-    # 已被前缀最大号越过的起始号不起作用，不算
+    # 已被前缀最大号越过的起始号不起作用，不算。第二 SN 跟随第一 SN 时不用第二 SN 的起始号
     _one_seq_start(todo, False, base)
-    if dual:
+    if dual and not follow:
         _one_seq_start(todo, True, base2 or 0)
     # 预演时登记的起始号（确认生成时与最新的比对：预演后起始号改了、或被同一登记的别的单据生成用掉清掉了，
     # 号会从别处起，报预演已失效，不自动顺延）
-    out["seq_starts"] = [_seq_start_of(todo, False), _seq_start_of(todo, True) if dual else None]
+    out["seq_starts"] = [_seq_start_of(todo, False), _seq_start_of(todo, True) if dual and not follow else None]
     out["lower_pending"] = _lower_pending(pi, todo)
     qty = quota
     if qty > settings.gen_max_per_run:
@@ -1495,19 +1636,35 @@ def _plan(
     skip = skip or {}
     avoid1 = set(_seq_set(skip.get("first")))
     avoid2 = set(_seq_set(skip.get("second")))
+    # 第二 SN 跟随时第二前缀下已有号的流水（第一、第二 SN 一起跳过；成段的，按号段存，不逐号展开）
+    taken = seg.merge([tuple(g) for g in skip.get("taken2") or []]) if follow else []
+    taken_pis: list[tuple[int, int, str]] = []
     check = search and _dup_needed(todo, dual)
     cache: dict[str, dict | None] = {}
     found_all: list[dict] = []
+    by_key = {(x.bill_no, x.seq): x for x in todo}
     for _ in range(DUP_ROUNDS):
-        got = _assign(prefix, todo, base, seq, avoid=_ranges(avoid1))
+        avoid = _ranges(avoid1)
+        if taken:
+            avoid = [list(g) for g in seg.merge([tuple(g) for g in avoid] + taken)]
+        got = _assign(prefix, todo, base, seq, avoid=avoid)
         got2 = None
-        if dual:
+        if follow:
+            got2 = _follow(got, base2 or 0)
+        elif dual:
             with rules.second():
-                got2 = _assign(prefix2, todo, base2, {"mode": SEQ_MAX}, second=True, avoid=_ranges(avoid2))
-        out["items"] = _items_of(todo, got, got2)
+                got2 = _assign(prefix2, todo, base2, seq2, second=True, avoid=_ranges(avoid2))
+        out["items"] = _items_of(todo, got, got2, follow)
+        if follow and search:
+            new = _taken2(prefix2, [tuple(g) for v in got["lines"].values() for g in v["segs"]])
+            if new:
+                # 先跳过第二前缀下已有号的流水再查重（跳过后排到的号不同）
+                taken_pis += new
+                taken = seg.merge(taken + [(a, b) for a, b, _ in new])
+                continue
         if not check:
             break
-        found = _find_dups(pi, _dup_sources(out["items"], {(x.bill_no, x.seq): x for x in todo}), cache, False)
+        found = _find_dups(pi, _dup_sources(out["items"], by_key), cache, False)
         if not found:
             break
         found_all += found
@@ -1516,10 +1673,14 @@ def _plan(
             if dual:
                 avoid2.add(d["seq2"])
     else:
-        raise biz(ErrorCode.GEN_DUP_TOO_MANY, n=len(found_all))
+        raise biz(ErrorCode.GEN_DUP_TOO_MANY, n=len(found_all) + _taken_qty(out["items"], got, taken))
     out["skip"] = {"first": _ranges(avoid1), "second": _ranges(avoid2)}
-    out["dup"] = _dup_summary(found_all, qty)
-    out["dup_detail"] = [_dup_row(d) for d in found_all[:DUP_DETAIL_MAX]]
+    taken_found: list[dict] = []
+    if follow:
+        out["skip"]["taken2"] = [list(g) for g in taken]
+        taken_found = _taken_found(out["items"], got, by_key, taken_pis)
+    out["dup"] = _dup_summary(found_all + taken_found, qty)
+    out["dup_detail"] = _dup_detail(found_all + taken_found)
     out["qty"] = qty
     out["start_seq"] = min(x["start_seq"] for x in out["items"])
     out["end_seq"] = max(x["end_seq"] for x in out["items"])
@@ -1548,12 +1709,142 @@ def _plan(
             "tail_from": got2["tail_from"],
             "start_sn": subs[0]["start_sn"],
             "end_sn": subs[-1]["end_sn"],
+            # 第二 SN 的流水（FOLLOW 跟随第一 SN / MAX / RANGE）；独立编号指定起止号时用了多少空闲流水、空号段、溢出
+            "mode": seq2["mode"],
+            "range_qty": got2["range_qty"],
+            "gap_qty": got2["gap_qty"],
+            "overflow_qty": got2["overflow_qty"],
         }
     return out
 
 
-def _items_of(todo: list[Line], got: dict, got2: dict | None) -> list[dict]:
-    """按切好的号段（_assign）组成计划的物料行（双 SN 时 got2 为第二 SN 的号段，同一物料行内第 i 个对第 i 个）。"""
+def _follow(got: dict, base2: int) -> dict:
+    """第二 SN 跟随第一 SN：各物料行第二 SN 的十进制流水与第一 SN 相同（号段照抄，第 i 个对第 i 个）。
+    base2：第二前缀的最大号（生成后的最大号只增不减）。"""
+    lines = {
+        k: {"segs": [list(g) for g in v["segs"]], "src": SEQ_FOLLOW, "tail": 0, "gap": 0}
+        for k, v in got["lines"].items()
+    }
+    return {
+        "lines": lines,
+        "top": max([base2] + [g[1] for v in lines.values() for g in v["segs"]]),
+        "range_qty": 0,
+        "gap_qty": 0,
+        "overflow_qty": 0,
+        "tail_from": None,
+    }
+
+
+def _taken2(prefix2: str | None, zone: list[tuple[int, int]], extend: bool = True) -> list[tuple[int, int, str]]:
+    """第二 SN 跟随第一 SN 时：第二前缀下 zone（本次排到的流水）里已有第二 SN 的流水，按流水归属 PI 合并成段
+    [(起, 止, PI)]（升序）；没有为 []。extend：有的话另带紧接在 zone 最大流水之后的连续已有号（下一轮整段跳过，
+    不必一轮一轮往后挪）。在生成事务里时读本事务的快照：拿了第二前缀的前缀锁之后才第一次读库，往这个前缀写第二 SN
+    的生成都拿这把锁（SN 导入的第二 SN 前缀为空串，不在前缀下）。"""
+    zone = seg.merge(zone)
+    if not prefix2 or not zone:
+        return []
+    lo, hi = zone[0][0], zone[-1][1]
+    top = hi
+    if extend and db.exists(
+        "SELECT EXISTS(SELECT 1 FROM sn_item_sub WHERE seq_prefix = %s AND seq_dec = %s)", prefix2, hi + 1
+    ):
+        top = int(
+            db.scalar(
+                "SELECT x.seq_dec FROM sn_item_sub x WHERE x.seq_prefix = %s AND x.seq_dec > %s AND NOT EXISTS "
+                "(SELECT 1 FROM sn_item_sub y WHERE y.seq_prefix = x.seq_prefix AND y.seq_dec = x.seq_dec + 1) "
+                "ORDER BY x.seq_dec LIMIT 1",
+                prefix2,
+                hi,
+            )
+        )
+    rows = [
+        (int(r["s"]), int(r["e"]), r["pi"])
+        for r in db.all(
+            "SELECT seq_pi_no pi, MIN(seq_dec) s, MAX(seq_dec) e FROM (SELECT seq_pi_no, seq_dec, "
+            "seq_dec - ROW_NUMBER() OVER (PARTITION BY seq_pi_no ORDER BY seq_dec) g FROM sn_item_sub "
+            "WHERE seq_prefix = %s AND seq_dec BETWEEN %s AND %s) t GROUP BY seq_pi_no, g ORDER BY s",
+            prefix2,
+            lo,
+            top,
+        )
+    ]
+    if not any(seg.intersect([(a, b)], zone) for a, b, _ in rows):
+        return []
+    return [r for r in rows if r[1] > hi or seg.intersect([(r[0], r[1])], zone)]
+
+
+def _taken_pieces(items: list[dict], got: dict, islands: list[tuple[int, int, str]]):
+    """各物料行因第二前缀下已有号而跳过的流水：(行, 起, 止, PI)，按行、流水先后。行越过的流水见 _Taker.jumped。"""
+    islands = sorted(islands)
+    for it in items:
+        for a, b in got["lines"][(it["bill_no"], it["seq"])].get("jumped") or []:
+            for s0, e0, pi in islands:
+                x, y = max(a, s0), min(b, e0)
+                if x <= y:
+                    yield it, x, y, pi
+
+
+def _taken_qty(items: list[dict], got: dict, taken: list[tuple[int, int]]) -> int:
+    return sum(y - x + 1 for _, x, y, _ in _taken_pieces(items, got, [(a, b, "") for a, b in taken]))
+
+
+def _sn_at(src: tuple, q: int) -> str:
+    """一个流水的完整 SN（src 同 _line_sns：规则, 号段, 自动突破, 米数, 单位, 附件项次；号段不用）。"""
+    spec, _, grow, length, unit, attach = src
+    w = codec.seq_width(q, spec) if grow else spec.seq_len
+    return codec.format_sn(q, codec.widen(spec, w), length, unit, attach)
+
+
+def _taken_found(
+    items: list[dict], got: dict, by_key: dict[tuple[str, int], Line], islands: list[tuple[int, int, str]]
+) -> list[dict]:
+    """第二 SN 跟随时因第二前缀下已有号而一起跳过的流水，按段列出（与重号同一格式，qty 为这一段的件数；
+    重的是第二 SN，hit_origin 为 TAKEN2，hit_pi 为已有号的流水归属 PI）。_src 为第二 SN 的规则（明细逐号展开用，
+    不存进计划）。"""
+    out = []
+    for it, a, b, pi in _taken_pieces(items, got, islands):
+        sub = it["sub"]
+        spec2 = by_key[(it["bill_no"], it["seq"])].res2.spec()
+        src = (spec2, None, sub["seq_grow"], sub["length"], sub.get("unit"), it["attach"])
+        out.append(
+            {
+                "slot": 2,
+                "sn": _sn_at(src, a),
+                "seq": a,
+                "seq_end": b,
+                "sn_end": _sn_at(src, b),
+                "qty": b - a + 1,
+                "seq1": a,
+                "seq2": a,
+                "bill_no": it["bill_no"],
+                "line_seq": it["seq"],
+                "hit_pi": pi,
+                "hit_origin": DUP_TAKEN2,
+                "hit_slot": 2,
+                "hit_line": None,
+                "_src": src,
+            }
+        )
+    return out
+
+
+def _dup_detail(found: list[dict]) -> list[list]:
+    """重号明细（导出用，最多 DUP_DETAIL_MAX 条）：成段的（第二前缀下已有号，见 _taken_found）逐号展开。"""
+    rows: list[list] = []
+    for d in found:
+        if "_src" not in d:
+            rows.append(_dup_row(d))
+        else:
+            last = min(d["seq_end"], d["seq"] + DUP_DETAIL_MAX - len(rows) - 1)
+            rows += [_dup_row({**d, "seq": q, "sn": _sn_at(d["_src"], q)}) for q in range(d["seq"], last + 1)]
+        if len(rows) >= DUP_DETAIL_MAX:
+            return rows[:DUP_DETAIL_MAX]
+    return rows
+
+
+def _items_of(todo: list[Line], got: dict, got2: dict | None, follow: bool = False) -> list[dict]:
+    """按切好的号段（_assign）组成计划的物料行（双 SN 时 got2 为第二 SN 的号段，同一物料行内第 i 个对第 i 个）。
+    follow：第二 SN 跟随第一 SN（got2 见 _follow）；第二 SN 规则装不下第一 SN 的流水时报 GEN_RULE2_FOLLOW_EXHAUSTED。"""
     dual = got2 is not None
     items: list[dict] = []
     # 同一规则的版本只查一次库（见 rules.version_no）
@@ -1569,9 +1860,13 @@ def _items_of(todo: list[Line], got: dict, got2: dict | None) -> list[dict]:
         sub = None
         if dual:
             spec2 = x.res2.spec()
-            segs2, list2, length2, unit2 = _seg_parts(
-                spec2, got2["lines"][(x.bill_no, x.seq)]["segs"], x.res2.seq_grow, x
-            )
+            raw2 = got2["lines"][(x.bill_no, x.seq)]["segs"]
+            if follow:
+                mx2 = codec.max_seq_grow(spec2) if x.res2.seq_grow else codec.max_seq(spec2)
+                end2 = max(b for _, b in raw2)
+                if end2 > mx2:
+                    raise biz(ErrorCode.GEN_RULE2_FOLLOW_EXHAUSTED, max=mx2, end=end2)
+            segs2, list2, length2, unit2 = _seg_parts(spec2, raw2, x.res2.seq_grow, x)
             lo2, hi2 = _ends(list2)
             sub = {
                 "prefix": spec2.prefix,
@@ -1705,18 +2000,24 @@ def preview(
     seq_start: int | None = None,
     seq_end: int | None = None,
     seq_gaps: list[list[int]] | None = None,
+    seq2_mode: str | None = None,
+    seq2_start: int | None = None,
+    seq2_end: int | None = None,
+    seq2_gaps: list[list[int]] | None = None,
 ) -> dict:
     """预演：范围内每个还有额度的物料行整行生成。可生成时返回令牌与号段；不能生成时 generatable = false 并逐行列出原因
     （可缩小范围后再预演）。流水来源 seq_mode：MAX 从最大号 + 1 起（默认）/ RANGE 用起止流水号内的空闲流水，
-    不够时从最大号之后接着编。返回里另带本 PI 的空号段（gaps）。"""
+    不够时从最大号之后接着编。返回里另带本 PI 的空号段（gaps）。
+    双 SN 第二 SN 的流水 seq2_mode（2026-12-28）：FOLLOW 跟随第一 SN（默认）/ MAX、RANGE 独立编号（见 seq2_choice）。"""
     pi = util.trim(pi_in)
     if not pi:
         raise biz(ErrorCode.PI_REQUIRED)
     sc = util.trim(scope) or SCOPE_BILLS
     seq = seq_choice(seq_mode, seq_start, seq_end, seq_gaps)
+    seq2 = seq2_choice(seq2_mode, seq2_start, seq2_end, seq2_gaps)
     keys = _scope_keys(pi, sc, bills, lines)
     cu.check_write(*orders.bill_orgs(k[0] for k in keys))
-    plan = _plan(pi, sc, keys, seq)
+    plan = _plan(pi, sc, keys, seq, seq2=seq2)
     gap = gaps_of(pi)
     if plan["issues"]:
         plan.pop("dup_detail", None)
@@ -1760,13 +2061,22 @@ _KEY_FIELDS = (
 )
 
 
-def _fixed_segs(plan: dict, x: dict) -> list[tuple[int, int]]:
-    """手动起止号（RANGE）时该行落在起止号内、所选空号段里的号（不能顺延）；MAX 时为空。"""
-    sq = plan.get("seq") or {}
+def _fixed_segs(plan: dict, x: dict, second: bool = False) -> list[tuple[int, int]]:
+    """手动起止号（RANGE）时该行落在起止号内、所选空号段里的号（不能顺延）；MAX 时为空。
+    second：第二 SN 独立编号时按第二 SN 的流水来源与号段（跟随第一 SN 时与第一 SN 相同，不另比）。"""
+    sq = plan.get("seq2" if second else "seq") or {}
     if sq.get("mode") != SEQ_RANGE:
         return []
     zone = [(sq["start"], sq["end"])] + [tuple(g) for g in sq.get("gaps") or []]
-    return seg.intersect([tuple(g) for g in x["segs"]], zone)
+    segs = (x.get("sub") or {}).get("segs") if second else x["segs"]
+    return seg.intersect([tuple(g) for g in segs or []], zone)
+
+
+def stored_seq2(plan: dict) -> dict | None:
+    """计划里第二 SN 的流水（seq2）。上线前存的双 SN 预演没有这一项：当时第二 SN 只从最大号之后接着编，按 MAX。"""
+    if "seq2" in plan:
+        return plan["seq2"]
+    return {"mode": SEQ_MAX} if plan.get("dual") else None
 
 
 def _same_plan(a: dict, b: dict) -> bool:
@@ -1786,11 +2096,15 @@ def _same_plan(a: dict, b: dict) -> bool:
             or _role_key_changed(x, y)
         ):
             return False
-        # 双 SN：第二 SN 的规则相同（第二 SN 只从最大号之后接着编，号段可以顺延）
+        # 双 SN：第二 SN 的规则相同；独立编号指定起止号时落在起止号内、所选空号段里的第二 SN 相同（其余号段可以顺延）
         p, q = x.get("sub"), y.get("sub")
         if (p is None) != (q is None) or (
             p is not None
-            and (any(p.get(k) != q.get(k) for k in ("rule_key", "rule_plan", "prefix")) or _role_key_changed(p, q))
+            and (
+                any(p.get(k) != q.get(k) for k in ("rule_key", "rule_plan", "prefix"))
+                or _role_key_changed(p, q)
+                or _fixed_segs(a, x, True) != _fixed_segs(b, y, True)
+            )
         ):
             return False
     return True
@@ -1861,7 +2175,9 @@ def generate(cu: CurrentUser, token: str | None, skip_dups: bool = False) -> dic
         if n_dup and not skip_dups:
             raise biz(ErrorCode.GEN_DUP_CONFIRM_REQUIRED, n=n_dup)
         # 预演时确认跳过的流水照样跳过；新出现的重号在生成事务里排队后再查（_generate_in_tx）
-        fresh = _plan(pi, stored["scope"], keys, stored.get("seq"), stored.get("skip"), search=False)
+        fresh = _plan(
+            pi, stored["scope"], keys, stored.get("seq"), stored.get("skip"), search=False, seq2=stored_seq2(stored)
+        )
         # 确认生成时再查一次前缀能否用：自定义前缀在预演后被别的规则占用（尚未归属的版本，或别的 PI 按别的进制 /
         # 位数用了）时报前缀冲突 / 格式锁定（页面弹窗提示）
         for i in fresh["issues"]:
@@ -2059,7 +2375,15 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
             "VALUES (%s, 0, 1, %s, %s, %s)",
             (p, cu.emp_no, now, now),
         )
-    fresh = _plan(pi, plan["scope"], [tuple(k) for k in plan["keys"]], plan.get("seq"), plan.get("skip"), search=False)
+    fresh = _plan(
+        pi,
+        plan["scope"],
+        [tuple(k) for k in plan["keys"]],
+        plan.get("seq"),
+        plan.get("skip"),
+        search=False,
+        seq2=stored_seq2(plan),
+    )
     _raise_role_issue(pi, fresh["issues"])
     if (
         fresh["issues"]
@@ -2123,7 +2447,9 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
                     continue
                 same = [(y["bill_no"], y["seq"]) for y in plan["items"] if y["sub"]["rule_key"] == sub["rule_key"]]
                 versions2[sub["rule_key"]] = rules.realize(cu, pi, _resolved_of(pi, sub), same)
-            _clear_seq_start(pi, plan["items"])
+            # 第二 SN 跟随第一 SN 时没用第二 SN 的起始号（独立编号时才用）：留着
+            if (plan.get("seq2") or {}).get("mode") != SEQ_FOLLOW:
+                _clear_seq_start(pi, plan["items"])
     # 登记的起始号只管这一次生成：生成后清掉（之后流水接续）——所选单据的单据规则，没有单据规则的单据用的 PI 默认规则
     _clear_seq_start(pi, plan["items"])
     # 重号（2026-12-15）：前缀入场排队之后（互为开头的前缀串行，先生成的先用）按最新已提交的数据再查一遍；
@@ -2268,7 +2594,7 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
                 + (
                     ""
                     if not prefix2
-                    else " sn2="
+                    else f" sn2({(plan.get('seq2') or {}).get('mode') or SEQ_MAX})="
                     + ",".join(
                         f"{x['seq']}@{_segs_text(x['sub'])}[{versions2[x['sub']['rule_key']]['id']}]" for x in items
                     )
@@ -2303,7 +2629,12 @@ DUP_EXPORT_HEADERS = [
     "对方是第一/第二 SN",
     "本批内部：前面的号所在单据/行号",
 ]
-_DUP_ORIGIN_TEXT = {util.ORIGIN_GEN: "生成", util.ORIGIN_IMPORT: "导入", DUP_BATCH: "本批内部"}
+_DUP_ORIGIN_TEXT = {
+    util.ORIGIN_GEN: "生成",
+    util.ORIGIN_IMPORT: "导入",
+    DUP_BATCH: "本批内部",
+    DUP_TAKEN2: "第二前缀下该流水已有号（第二 SN 跟随第一 SN，一起跳过）",
+}
 
 
 def dup_export(cu: CurrentUser, token: str | None) -> Iterator[bytes]:
@@ -2324,7 +2655,14 @@ def _recheck_dups(
     pi: str, plan: dict, versions: dict[str, dict], versions2: dict[str, dict], prefix: str, prefix2: str | None
 ) -> None:
     """生成事务内、写号之前：要查重时（_dup_needed_specs）先按前缀入场排队，再按最新已提交的数据逐号查重；
-    有重号报 GEN_PREVIEW_CHANGED。"""
+    有重号报 GEN_PREVIEW_CHANGED。第二 SN 跟随第一 SN 时另查第二前缀下这些流水有没有号（预演之后才有的，
+    同样报预演已失效，重新预演即列出、确认跳过）。"""
+    if prefix2 and (plan.get("seq2") or {}).get("mode") == SEQ_FOLLOW:
+        zone = [tuple(g) for it in plan["items"] for g in it["sub"]["segs"]]
+        hit = _taken2(prefix2, zone, extend=False)
+        if hit:
+            log.info("gen_new_taken2", pi=pi, prefix=prefix2, first=hit[0][0])
+            raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
     specs = {rules.spec_of(v) for v in versions.values()} | {rules.spec_of(v) for v in versions2.values()}
     if not _dup_needed_specs(specs):
         return

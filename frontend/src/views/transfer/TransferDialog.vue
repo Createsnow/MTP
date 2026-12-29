@@ -115,8 +115,9 @@
             <template #default="{ row }">
               <template v-if="tf.scope === 'MATERIAL' && cfgs[row.key].checked">
                 <div v-if="cfgs[row.key].mode === 'RANGE'" class="pair">
-                  <el-input v-model="cfgs[row.key].start_sn" size="small" class="sn-mono" :placeholder="t('transfer.startSn')" clearable />
-                  <el-input v-model="cfgs[row.key].end_sn" size="small" class="sn-mono" :placeholder="t('transfer.endSn')" clearable />
+                  <!-- 双 SN 的号可填第二 SN（2026-12-28，悬停提示） -->
+                  <el-input v-model="cfgs[row.key].start_sn" size="small" class="sn-mono" :placeholder="t('transfer.startSn')" :title="t('transfer.snDualTip')" clearable />
+                  <el-input v-model="cfgs[row.key].end_sn" size="small" class="sn-mono" :placeholder="t('transfer.endSn')" :title="t('transfer.snDualTip')" clearable />
                 </div>
                 <el-input-number v-else-if="cfgs[row.key].mode === 'QTY'" v-model="cfgs[row.key].qty" size="small" :min="1" :max="row.qty"
                   :step="1" step-strictly :placeholder="t('transfer.qtyPlaceholder', { n: row.qty })" />

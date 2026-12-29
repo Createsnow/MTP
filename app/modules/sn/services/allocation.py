@@ -25,7 +25,7 @@ from app.core.security import CurrentUser
 from app.db.session import db, marks, retry_deadlock
 from app.modules.order.services import changes, line_void, orders
 from app.modules.org.services import factories
-from app.modules.sn.services import bill_stats, delivery, generate, workbench
+from app.modules.sn.services import bill_stats, delivery, generate, rules, workbench
 from app.platform import audit, locks
 
 #: 分配页左侧页签：待分配（含待处理）/ 已分配
@@ -464,6 +464,10 @@ def context(cu: CurrentUser, pi_in: str | None) -> dict:
         raise biz(ErrorCode.PI_REQUIRED)
     facs = cu.read_factories(None)
     isql, iargs = factories.item_scope_sql(facs, "i.")
+    # 双 SN：另取本行第二 SN 的开始 / 结束号（与生成页物料行同一口径，2026-12-28）
+    is_dual = rules.is_dual(pi)
+    sub_cols = f", {util.sn_min('s2.sn2')} a2, {util.sn_max('s2.sn2')} b2" if is_dual else ""
+    sub_join = " LEFT JOIN sn_item_sub s2 ON s2.item_id = i.id" if is_dual else ""
     rows = db.all(
         # 物料行 = 单据 + ERP行号：生成的号按号池单据序号，SN 导入的号按导入记录的当前行号（转移后随号改），
         # 与生成的号一样逐行列出（不再合成一个「导入」行）；同一行既有导入又有生成的号时合在一行
@@ -473,9 +477,9 @@ def context(cu: CurrentUser, pi_in: str | None) -> dict:
         "MAX(CASE WHEN i.status = 'PENDING_ALLOC' THEN i.gen_org_code END) gen_org, MAX(i.factory_code) org, "
         "MIN(i.sn) a, MAX(i.sn) b, MAX(i.origin = 'IMPORT') imported, MAX(i.attach_no) attach_no, "
         # 十进制流水号：本行号中最小、最大的十进制流水（生成的号取号池，导入的号取导入记录的十进制流水号）
-        f"MIN({_DEC}) s, MAX({_DEC}) e "
+        f"MIN({_DEC}) s, MAX({_DEC}) e{sub_cols} "
         "FROM sn_item i LEFT JOIN sn_delivery_batch d ON d.batch_no = i.delivery_batch_no "
-        f"LEFT JOIN sn_import_item im ON {_IMPORT_REC} "
+        f"LEFT JOIN sn_import_item im ON {_IMPORT_REC}{sub_join} "
         "WHERE i.pi_no = %s" + isql + f" GROUP BY i.bill_no, {_LINE_SEQ} ORDER BY i.bill_no, {_LINE_SEQ}",
         pi,
         *iargs,
@@ -517,6 +521,9 @@ def context(cu: CurrentUser, pi_in: str | None) -> dict:
                 "failed": int(r["failed"] or 0),
                 "start_sn": r["a"],
                 "end_sn": r["b"],
+                # 双 SN：第二 SN 的开始 / 结束号（单 SN 为 None）
+                "start_sn2": r.get("a2"),
+                "end_sn2": r.get("b2"),
                 "org_code": org,
                 "org_name": names.get(org, "") if org else "",
                 # 单据所属的生产组织（金蝶订单；已离开快照的取单据台账），只读显示；名称为空时取生产组织列表的名称

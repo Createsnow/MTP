@@ -50,22 +50,36 @@ def gen_dual(body: DualIn, cu: OperatorDep) -> dict:
     "/preview",
     summary="预演：范围内物料行整行生成 → 起止号、各物料行数量与号段；不能生成时逐行列出原因。"
     "流水来源 seq_mode = MAX（从最大号 + 1 起）/ RANGE（seq_start～seq_end 内的空号段与未使用的号，"
-    "不够时从最大号之后接着编）",
+    "不够时从最大号之后接着编）；双 SN 第二 SN 的流水 seq2_mode = FOLLOW（跟随第一 SN，默认）/ MAX、RANGE（独立编号）",
 )
 def gen_preview(body: PreviewIn, cu: OperatorDep) -> dict:
     lines = [x.model_dump() for x in body.lines or []]
     return generate.preview(
-        cu, body.pi_no, body.scope, body.bills, lines, body.seq_mode, body.seq_start, body.seq_end, body.seq_gaps
+        cu,
+        body.pi_no,
+        body.scope,
+        body.bills,
+        lines,
+        body.seq_mode,
+        body.seq_start,
+        body.seq_end,
+        body.seq_gaps,
+        body.seq2_mode,
+        body.seq2_start,
+        body.seq2_end,
+        body.seq2_gaps,
     )
 
 
 @router.get(
     "/gaps",
     summary="空号段：前缀流水 1～最大号之间没有号的连续段（删号腾出），最大号与下一个号；"
-    "bills 给出时按这些单据用的前缀（须同一个前缀），否则按 PI 默认规则的前缀",
+    "bills 给出时按这些单据用的前缀（须同一个前缀），否则按 PI 默认规则的前缀；slot = 2 为第二 SN 的",
 )
-def gen_gaps(cu: OperatorDep, pi: str | None = None, bills: Annotated[list[str] | None, Query()] = None) -> dict:
-    return generate.gaps(pi, cu, bills)
+def gen_gaps(
+    cu: OperatorDep, pi: str | None = None, bills: Annotated[list[str] | None, Query()] = None, slot: OptInt = None
+) -> dict:
+    return generate.gaps(pi, cu, bills, slot)
 
 
 @router.get(

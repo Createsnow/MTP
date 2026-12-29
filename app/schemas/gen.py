@@ -17,6 +17,12 @@ class PreviewIn(In):
     seq_end: int | None = None
     #: 手动起止号范围不够时剩下的号要用的空号段 [[起, 止], …]（按从小到大使用）；不给为接在最大号之后
     seq_gaps: list[list[int]] | None = None
+    #: 双 SN 第二 SN 的流水（2026-12-28）：FOLLOW 跟随第一 SN（默认，十进制流水与第一 SN 相同，第二前缀下该流水
+    #: 已有号时第一、第二 SN 一起跳过）/ MAX、RANGE 独立编号（在第二前缀下排，含义同 seq_mode；起止号、空号段同上）
+    seq2_mode: str | None = None
+    seq2_start: int | None = None
+    seq2_end: int | None = None
+    seq2_gaps: list[list[int]] | None = None
 
 
 class RunIn(In):
@@ -34,7 +40,7 @@ class RevokeConfigIn(In):
 
 class DeleteIn(In):
     """删号范围（三选一）：单据 bills / 物料行 lines（两者可同时给）/ SN 起止号 start_sn、end_sn（只填起号 = 单枚；
-    起止号须在同一物料行）。原因选填。"""
+    起止号须在同一物料行；双 SN 的 PI 也可填第二 SN，按同一件删，2026-12-28）。原因选填。"""
 
     pi_no: str | None = None
     bills: list[str] | None = None

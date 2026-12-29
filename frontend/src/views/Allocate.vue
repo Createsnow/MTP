@@ -153,6 +153,10 @@
                       <el-table-column :label="t('generate.snRange')" :min-width="rangeW" class-name="nowrap-cell" label-class-name="nowrap-cell">
                         <template #default="{ row }"><span class="sn-mono">{{ snRange(row) }}</span></template>
                       </el-table-column>
+                      <!-- 双 SN：第二 SN 的范围（起 ~ 止，与 SN 范围同一写法；本 PI 单 SN 时不显示） -->
+                      <el-table-column v-if="hasSn2" :label="t('generate.dual.sn2Range')" :min-width="range2W" class-name="nowrap-cell" label-class-name="nowrap-cell">
+                        <template #default="{ row }"><span class="sn-mono">{{ snRange2(row) }}</span></template>
+                      </el-table-column>
                       <el-table-column :label="t('allocate.tabPush')" min-width="100">
                         <template #default="{ row }">
                           <!-- prog-hold：看不见的最长说明，与本格同样换行，使各行一样高（按可见范围渲染要求等高） -->
@@ -513,6 +517,12 @@ const pnW = computed(() =>
 const snRange = (l: any) => `${l.start_sn} ~ ${l.end_sn}`;
 const rangeW = computed(() =>
   colWidth(t("generate.snRange"), (ctx.value?.lines ?? []).map((l: any) => textWidth(snRange(l), { mono: true })), { min: 104 }),
+);
+/** 双 SN：第二 SN 的范围（后台物料行 start_sn2 / end_sn2，单 SN 的 PI 没有）。 */
+const hasSn2 = computed(() => (ctx.value?.lines ?? []).some((l: any) => l.start_sn2));
+const snRange2 = (l: any) => (l.start_sn2 ? `${l.start_sn2} ~ ${l.end_sn2}` : "—");
+const range2W = computed(() =>
+  colWidth(t("generate.dual.sn2Range"), (ctx.value?.lines ?? []).map((l: any) => textWidth(snRange2(l), { mono: true })), { min: 104 }),
 );
 /** 附件项次、十进制流水号：表头与值单行不折行，列宽按表头与本 PI 各物料行的值量出（原 56 / 64px 时表头折成两行）。 */
 const attachW = computed(() => colWidth(t("common.attachNo"), (ctx.value?.lines ?? []).map((l: any) => textWidth(l.attach_no || "—")), { min: 56 }));

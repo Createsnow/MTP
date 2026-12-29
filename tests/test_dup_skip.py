@@ -52,11 +52,25 @@ def setup_long(w, sql, org, pre, n=3):
 
 def test_taker_skips_avoided_seqs():
     t = generate._Taker([], 1, [(3, 4), (7, 7)])
-    assert t.take(3) == [[1, 2], [5, 5]]
-    assert t.take(3) == [[6, 6], [8, 9]]
+    assert t.take(3) == [[1, 2], [5, 5]] and t.jumped == [[3, 4]]
+    assert t.take(3) == [[6, 6], [8, 9]] and t.jumped == [[7, 7]]
     # 空闲段里的跳过流水也去掉，且保持空闲段原来的先后
     t = generate._Taker([(10, 12), (1, 2)], 20, [(11, 11), (2, 2)])
     assert t.take(4) == [[10, 10], [12, 12], [1, 1], [20, 20]]
+    # jumped：这一次切号越过的跳过流水（按越过的先后；第二 SN 跟随时按行列出跳过的号用）
+    assert t.jumped == [[11, 11], [2, 2]]
+
+
+def test_taker_jumped_by_line():
+    """越过的跳过流水记在第一个用到它后面的号的那一次切号上；起始号跳过的流水不算。"""
+    t = generate._Taker([(1, 10), (20, 25)], 100, [(3, 4), (9, 21), (101, 102)])
+    assert t.take(3) == [[1, 2], [5, 5]] and t.jumped == [[3, 4]]
+    assert t.take(4) == [[6, 8], [22, 22]] and t.jumped == [[9, 10], [20, 21]]
+    assert t.take(5) == [[23, 25], [100, 100], [103, 103]] and t.jumped == [[101, 102]]
+    t = generate._Taker([], 1, [(5, 6)])
+    assert t.take(2, floor=10) == [[10, 11]] and t.jumped == []
+    t = generate._Taker([], 1, [(10, 12)])
+    assert t.take(2, floor=10) == [[13, 14]] and t.jumped == [[10, 12]]
 
 
 def test_pair_range_length_check():
@@ -236,7 +250,7 @@ def test_new_dup_after_preview_requires_new_preview(w, api, sql):
 
 
 def test_dual_skips_first_and_second_together(w, api, sql):
-    """双 SN：第二 SN 重号时这一件的第一、第二 SN 一起跳过。"""
+    """双 SN：第二 SN 重号时这一件的第一、第二 SN 一起跳过（第二 SN 独立编号）。"""
     org = w.org(uid("O")[:10])
     pre = P()
     setup_long(w, sql, org, pre, n=2)
@@ -256,7 +270,7 @@ def test_dual_skips_first_and_second_together(w, api, sql):
             w.admin,
         )
     )
-    p = ok(w.preview(d))
+    p = ok(w.preview(d, seq2=m(seq2_mode="MAX")))
     assert p["dup"]["qty"] == 2 and p["dup"]["segments"][0]["slot"] == 2
     ok(run(w, p, True))
     got = [

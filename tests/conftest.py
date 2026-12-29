@@ -626,10 +626,12 @@ class World:
         lines: list[tuple[str, int]] | None = None,
         seq: tuple[int, int] | None = None,
         gaps: list[list[int]] | None = None,
+        seq2: dict | None = None,
     ) -> Res:
         """预演：范围内每个还有额度的物料行整行生成；不给范围 = 这张 PI 在快照中的全部单据。
         seq = （起, 止）十进制流水：按手动起止号（空号段与未使用的号，不够时用 gaps 所选空号段，
-        再不够从最大号之后接着编）；不给按预留号段（没有预留的从最大号之后）。"""
+        再不够从最大号之后接着编）；不给按预留号段（没有预留的从最大号之后）。
+        seq2：双 SN 第二 SN 的流水（seq2_mode / seq2_start / seq2_end / seq2_gaps）；不给为跟随第一 SN。"""
         scope = "LINES" if lines else "BILLS"
         if not lines and not bills:
             bills = sorted({d["BillNo"] for d in BILLS.values() if d["F_HX_PI"] == pi and d["DocumentStatus"] == "C"})
@@ -638,6 +640,8 @@ class World:
             body |= m(seq_mode="RANGE", seq_start=seq[0], seq_end=seq[1])
             if gaps:
                 body |= m(seq_gaps=gaps)
+        if seq2:
+            body |= seq2
         return self.api.post("/api/generate/preview", body, self.admin)
 
     def generate(
@@ -647,8 +651,9 @@ class World:
         lines: list[tuple[str, int]] | None = None,
         seq: tuple[int, int] | None = None,
         gaps: list[list[int]] | None = None,
+        seq2: dict | None = None,
     ) -> dict:
-        p = ok(self.preview(pi, bills, lines, seq, gaps))
+        p = ok(self.preview(pi, bills, lines, seq, gaps, seq2))
         assert p["generatable"], str(p)
         j = ok(self.api.post("/api/generate/run", m(token=p["token"]), self.admin))
         assert j["status"] == "SUCCESS", str(j)

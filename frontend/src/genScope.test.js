@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   billMark, billMarks, compareAttach, defaultRulePrefix, dupAttach, emptySel, genLimit, genOrder, lineOrder,
-  lineSort, rowRange, scopeBody, selectedLines, seqSource, tallRange, toggleBill, toggleLine,
+  lineSort, rowRange, scopeBody, selectedLines, seq2Source, seqSource, tallRange, toggleBill, toggleLine,
 } from "./genScope.js";
 
 const BILLS = { A: [1, 2, 3], B: [1, 2] };
@@ -64,6 +64,17 @@ test("seqSource: MAX by default, RANGE needs a valid start / end (end defaults t
   for (const [a, b] of [[null, 3], [0, 3], [5, 4], [1.5, 3], ["x", 3]]) {
     assert.deepEqual(seqSource("RANGE", a, b), { body: null, error: "SEQ_RANGE" }, `${a}~${b}`);
   }
+});
+
+test("seq2Source: second SN follows the first by default; MAX / RANGE number it independently", () => {
+  assert.deepEqual(seq2Source(undefined), { body: { seq2_mode: "FOLLOW" }, error: null });
+  assert.deepEqual(seq2Source("FOLLOW", 3, 4).body, { seq2_mode: "FOLLOW" });
+  assert.deepEqual(seq2Source("MAX", 3, 4).body, { seq2_mode: "MAX" });
+  assert.deepEqual(seq2Source("RANGE", 4, 7, [[20, 21], [10, 12]]).body, {
+    seq2_mode: "RANGE", seq2_start: 4, seq2_end: 7, seq2_gaps: [[10, 12], [20, 21]],
+  });
+  assert.deepEqual(seq2Source("RANGE", "5", "").body, { seq2_mode: "RANGE", seq2_start: 5, seq2_end: 5 });
+  assert.deepEqual(seq2Source("RANGE", 5, 4), { body: null, error: "SEQ_RANGE" });
 });
 
 test("default rule prefix: first picked bill until the PI has SNs, then the prefix in use", () => {

@@ -18,8 +18,9 @@
 且目标生产组织就是目标单据的生产组织 → 转单；其余 → 转组织。
 
 转单、转组织的来源与目标规则相同：来源按 PI → 单据筛选，范围二选一——整单转移（单据下全部号），或按物料编码转移
-（选一个或多个物料编码；物料编码与附件项次同级，「物料编码 + 附件项次」确定一组号；每组可转全部、单枚或连续号段、
-或指定数量——按流水从小到大取可转的号）；转组织另限来源生产组织（转单指定了来源生产组织时同样只取该组织的号）。
+（选一个或多个物料编码；物料编码与附件项次同级，「物料编码 + 附件项次」确定一组号；每组可转全部、单枚或连续号段
+（双 SN 的号也可填第二 SN，2026-12-28）、或指定数量——按流水从小到大取可转的号）；
+转组织另限来源生产组织（转单指定了来源生产组织时同样只取该组织的号）。
 目标 PI、单据、生产组织都必填；只有同物料编码、同附件项次才能转移：每组号改挂到目标单据中物料编码、附件项次都相同的
 物料行（客户取目标单据的；这样的行有多行时按米数相符的选，仍有多行须指定序号；同一单据内转组织时留在原行），
 没有这样的行则拒绝（整单转移时单据下每个物料编码 + 附件项次都要有）。
@@ -687,9 +688,11 @@ def _source_items(src: Source, factory: str | None, lock: bool = False) -> list[
 
 def _slice(items: list[dict], start: str, end: str) -> list[dict]:
     """单枚或连续号段：起止号须都在范围内、属于同一流水归属 PI、同一规则前缀（一个 PI 可以有多个前缀，
-    流水相同的别的前缀的号不能落进范围）。"""
+    流水相同的别的前缀的号不能落进范围）。双 SN 的号也可填第二 SN（起止号都是第二 SN，见 _slice2）。"""
     by_sn = {r["sn"]: r for r in items}
     s, e = by_sn.get(start), by_sn.get(end)
+    if s is None and e is None:
+        return _slice2(items, start, end)
     if s is None or e is None or s["seq_pi_no"] != e["seq_pi_no"] or s["seq_prefix"] != e["seq_prefix"]:
         raise biz(ErrorCode.TR_RANGE_INVALID, start_sn=start, end_sn=end)
     lo, hi = min(s["seq_dec"], e["seq_dec"]), max(s["seq_dec"], e["seq_dec"])
@@ -698,6 +701,40 @@ def _slice(items: list[dict], start: str, end: str) -> list[dict]:
         for r in items
         if r["seq_pi_no"] == s["seq_pi_no"] and r["seq_prefix"] == s["seq_prefix"] and lo <= r["seq_dec"] <= hi
     ]
+
+
+def _slice2(items: list[dict], start: str, end: str) -> list[dict]:
+    """按第二 SN 的单枚或连续号段（2026-12-28）：起止号都是范围内的号的第二 SN，属于同一第二 SN 流水归属 PI、
+    同一第二前缀；取第二 SN 流水在其间的号（同一件的第一、第二 SN 一起转）。导入的第二 SN 没有连续流水，只能单枚。"""
+    rows = {
+        r["sn2"]: r
+        for r in db.all(
+            "SELECT item_id, sn2, seq_pi_no, seq_prefix, seq_dec FROM sn_item_sub WHERE sn2 IN (%s, %s)", start, end
+        )
+    }
+    ids = {r["id"] for r in items}
+    s, e = rows.get(start), rows.get(end)
+    if (
+        s is None
+        or e is None
+        or s["item_id"] not in ids
+        or e["item_id"] not in ids
+        or s["seq_pi_no"] != e["seq_pi_no"]
+        or s["seq_prefix"] != e["seq_prefix"]
+        or (not s["seq_prefix"] and s["item_id"] != e["item_id"])
+    ):
+        raise biz(ErrorCode.TR_RANGE_INVALID, start_sn=start, end_sn=end)
+    lo, hi = min(s["seq_dec"], e["seq_dec"]), max(s["seq_dec"], e["seq_dec"])
+    pick = set(
+        db.column(
+            "SELECT item_id FROM sn_item_sub WHERE seq_pi_no = %s AND seq_prefix = %s AND seq_dec BETWEEN %s AND %s",
+            s["seq_pi_no"],
+            s["seq_prefix"],
+            lo,
+            hi,
+        )
+    )
+    return [r for r in items if r["id"] in pick]
 
 
 def _dest(kind: str, r: TransferRequest, source_bill: str) -> Dest:
@@ -957,7 +994,8 @@ def sources(cu: CurrentUser, kind: str, factory: str | None, pi: str | None) -> 
 
 def locate(cu: CurrentUser, q: str | None) -> dict:
     """快速定位：输入完整 SN、单据编号或 PI，带出来源（只在读范围内、分配成功的号中找）。
-    SN → PI、单据、物料编码、生产组织、起号；单据编号 → PI、单据；PI → PI。SN 导入的号与生成的号一样定位。"""
+    SN → PI、单据、物料编码、生产组织、起号；单据编号 → PI、单据；PI → PI。SN 导入的号与生成的号一样定位。
+    双 SN 的第二 SN 也可输入（2026-12-28）：按它那一件定位，起号带出输入的第二 SN（号段按第二 SN 取，见 _slice2）。"""
     text = util.trim(q)
     if not text:
         raise biz(ErrorCode.TR_LOCATE_NOT_FOUND, q="")
@@ -968,6 +1006,14 @@ def locate(cu: CurrentUser, q: str | None) -> dict:
         text,
         *fargs,
     )
+    if r is None:
+        isql, iargs = factories.scope_sql(cu.read_factories(None), "i.factory_code")
+        r = db.one(
+            "SELECT s.sn2 sn, i.pi_no, i.bill_no, i.material_code, i.attach_no, i.factory_code, i.status, i.origin "
+            f"FROM sn_item_sub s JOIN sn_item i ON i.id = s.item_id WHERE s.sn2 = %s{isql}",
+            text,
+            *iargs,
+        )
     if r is not None:
         if r["status"] == util.PENDING_ALLOC:
             raise biz(ErrorCode.TR_SN_NOT_TRANSFERABLE, sn=r["sn"], reason=_REASON_TEXT["PENDING_ALLOC"])

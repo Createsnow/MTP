@@ -771,7 +771,10 @@
     "more": "共 {n} 段，只列前 {m} 段，全部见导出",
     "export": "导出重号明细",
     "skipBtn": "跳过这些号继续生成（{n} 枚）",
-    "skipped": "已跳过 {n} 枚重号"
+    "skipped": "已跳过 {n} 枚重号",
+    "titleTaken2": "本批有 {n} 个流水在第二前缀下已有号（占本次排到的号的 {percent}%）",
+    "segTaken2": "{slot} {range}（{qty} 枚，单据 {bill} 行 {line}）：第二前缀下这些流水 PI {pi} 已有号，第一、第二 SN 一起跳过",
+    "taken2Hint": "其中 {n} 个是第二 SN 跟随第一 SN 时第二前缀下已有号的流水：跳过后第一 SN 的这些流水成为空号段；不想跳过可把「第二 SN 流水」改为独立编号"
   },
   "export": {
     "qty": "SN 枚数",
@@ -1047,7 +1050,8 @@
       "savedInc": "本 PI 将用前缀 {prefix}（生成成功后占用）",
       "seqGrowLocked": "本 PI 的前缀已登记，自动突破请在规则库修改",
       "useDefault": "使用 PI 默认规则",
-      "savedPi": "已保存：{n} 个物料行用此规则"
+      "savedPi": "已保存：{n} 个物料行用此规则",
+      "seqStart2Hint": "第二 SN 跟随第一 SN 时不用起始号；改为独立编号时才按它起编"
     },
     "filter": {
       "TODO": "待处理",
@@ -1241,7 +1245,30 @@
       "TAIL": "接在最后"
     },
     "srcTail": "另 {n} 枚接在最后",
-    "srcGap": "其中 {n} 枚用空号段"
+    "srcGap": "其中 {n} 枚用空号段",
+    "seq2Title": "第二 SN 流水",
+    "seq2Follow": "跟随第一 SN（与第一 SN 流水相同）",
+    "seq2FollowHint": "第二前缀下该流水已有号时，第一、第二 SN 一起跳过（确认时列出，第一 SN 跳过的流水成为空号段）",
+    "seq2MaxFull": "独立编号：从 {n} 起接在第二前缀最大号之后",
+    "seq2RangeFull": "独立编号：指定起止号",
+    "seq2BtnFollow": "第二 SN：跟随第一 SN",
+    "seq2BtnMax": "第二 SN：独立，从最大号之后",
+    "seq2BtnRange": "第二 SN：独立，指定 {start}～{end}",
+    "seq2BtnUnset": "第二 SN：指定起止号（未填）",
+    "seq2BtnRangeGaps": "第二 SN：独立，指定 {start}～{end} + 空号段 {n} 段",
+    "seq2ModeFollow": "跟随第一 SN",
+    "seq2ModeMax": "独立编号 · 从最大号之后",
+    "seq2ModeRange": "独立编号 · 指定 {start}～{end}",
+    "seq2ModeRangeGaps": "独立编号 · 指定 {start}～{end} + 空号段 {n} 段",
+    "seq2Usage": "第二 SN：起止号 {start}～{end} 内用了 {used} 个空闲流水，所选空号段用了 {gap} 个；不够的 {over} 枚从 {next} 起接着编",
+    "gaps2Link": "第二 SN 空号段 {n} 段 / {qty} 枚",
+    "segTabFree2": "第二 SN 空闲号段（{n}）",
+    "segStartSn2": "第二 SN 起始",
+    "segEndSn2": "第二 SN 结束",
+    "gap2UseHint": "「用这段」把第二 SN 改为独立编号、指定这段起止号",
+    "startSn2": "第二 SN 开始",
+    "endSn2": "第二 SN 结束",
+    "deleteSnDual": "双 SN：可填第一 SN 或第二 SN（起止号须同一种），同一件的两个 SN 一起删"
   },
   "k3": {
     "button": "金蝶同步设置",
@@ -2263,9 +2290,10 @@
     "noBillInPi": "快照中该 PI 没有单据",
     "startSn": "起始完整 SN",
     "endSn": "截止完整 SN（选填）",
+    "snDualTip": "双 SN 的号可填第一 SN 或第二 SN（起止号须同一种），同一件的两个 SN 一起转",
     "targetOutOfScope": "转入组织不在你的授权范围内：可以照常转移，转移后你不能再操作这些号。",
     "locate": "快速定位",
-    "locatePlaceholder": "输入完整 SN、单据编号或 PI，回车带出来源",
+    "locatePlaceholder": "输入完整 SN（双 SN 也可输第二 SN）、单据编号或 PI，回车带出来源",
     "locateBtn": "定位",
     "located": {
       "SN": "已带出 PI、单据、物料编码、附件项次、生产组织、起号",

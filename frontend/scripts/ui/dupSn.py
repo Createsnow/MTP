@@ -31,4 +31,8 @@ M = {
 "dupSn.export": ("导出重号明细", "Export duplicates", "Xuất chi tiết số trùng"),
 "dupSn.skipBtn": ("跳过这些号继续生成（{n} 枚）", "Skip these SNs and continue ({n})", "Bỏ qua các số này và tiếp tục tạo ({n})"),
 "dupSn.skipped": ("已跳过 {n} 枚重号", "{n} duplicate SNs skipped", "Đã bỏ qua {n} số trùng"),
+# 第二 SN 跟随第一 SN 时第二前缀下已有号的流水（一起跳过，2026-12-28）
+"dupSn.titleTaken2": ("本批有 {n} 个流水在第二前缀下已有号（占本次排到的号的 {percent}%）", "{n} serials in this batch already exist under the second prefix ({percent}% of the SNs drawn)", "Lô này có {n} số thứ tự đã có dưới tiền tố thứ hai ({percent}% số đã xếp)"),
+"dupSn.segTaken2": ("{slot} {range}（{qty} 枚，单据 {bill} 行 {line}）：第二前缀下这些流水 PI {pi} 已有号，第一、第二 SN 一起跳过", "{slot} {range} ({qty}, bill {bill} line {line}): PI {pi} already has these serials under the second prefix, so both SNs skip them", "{slot} {range} ({qty} số, chứng từ {bill} dòng {line}): PI {pi} đã có các số thứ tự này dưới tiền tố thứ hai, cả hai SN cùng bỏ qua"),
+"dupSn.taken2Hint": ("其中 {n} 个是第二 SN 跟随第一 SN 时第二前缀下已有号的流水：跳过后第一 SN 的这些流水成为空号段；不想跳过可把「第二 SN 流水」改为独立编号", "{n} of them are serials the second prefix already has while the second SN follows the first: once skipped, these first-SN serials become free ranges. To avoid this, switch the second-SN serial to independent numbering", "Trong đó {n} là số thứ tự mà tiền tố thứ hai đã có khi SN thứ hai theo SN thứ nhất: sau khi bỏ qua, các số thứ tự này của SN thứ nhất thành đoạn trống. Nếu không muốn, hãy đổi số thứ tự SN thứ hai sang đánh số độc lập"),
 }

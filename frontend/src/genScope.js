@@ -115,6 +115,18 @@ export function seqSource(mode, start, end, gaps) {
 }
 
 /**
+ * 双 SN 第二 SN 的流水（预演请求体的一部分，2026-12-28）：mode = "FOLLOW" 跟随第一 SN（默认：十进制流水与第一 SN 相同，
+ * 第二前缀下该流水已有号时第一、第二 SN 一起跳过）；"MAX" / "RANGE" 为独立编号，在第二前缀下排，含义同 seqSource。
+ * 返回 { body, error }：body 的键为 seq2_mode / seq2_start / seq2_end / seq2_gaps；起止号不合法时 body 为 null。
+ */
+export function seq2Source(mode, start, end, gaps) {
+  if (mode !== "MAX" && mode !== "RANGE") return { body: { seq2_mode: "FOLLOW" }, error: null };
+  const r = seqSource(mode, start, end, gaps);
+  if (!r.body) return r;
+  return { body: Object.fromEntries(Object.entries(r.body).map(([k, v]) => [k.replace(/^seq_/, "seq2_"), v])), error: null };
+}
+
+/**
  * 「选规则」的默认前缀。rulePrefix 为生成详情的 rule_prefix（见后台 rules.pi_prefix），lines 为所选物料行（按点选顺序）。
  * - 本 PI 已登记规则（rulePrefix.custom 非空；一个 PI 一个规则前缀）：沿用登记的前缀 rulePrefix.prefix；
  * - 否则：点选的第一个单据编码后 7 位；

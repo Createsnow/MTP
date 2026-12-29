@@ -11,6 +11,8 @@
       <el-input v-model="endSn" :placeholder="t('generate.deleteEndSn')" clearable class="sn-mono" @change="reset" />
       <el-button :loading="loading" :disabled="!startSn.trim()" @click="load">{{ t("common.search") }}</el-button>
     </div>
+    <!-- 双 SN：起止号可填第二 SN（2026-12-28） -->
+    <p v-if="mode === 'SN' && dual" class="muted dual-hint">{{ t("generate.deleteSnDual") }}</p>
     <div v-if="info" v-loading="loading" class="info">
       <!-- 不列状态、枚数（枚数在删除按钮上）；删的是前缀最后一段时提示最大号退回到几、下次从几生成 -->
       <p v-if="info.orgs.length" class="muted">{{ t("common.factory") }}：{{ info.orgs.map((o: string) => nameOf(o)).join("、") }}</p>
@@ -53,7 +55,7 @@ import { num } from "./format";
 
 type LineRef = { bill_no: string; seq: number };
 
-const props = defineProps<{ pi: string }>();
+const props = defineProps<{ pi: string; dual?: boolean }>();
 const emit = defineEmits<{ done: [result: any] }>();
 
 const { t } = useI18n();
@@ -139,6 +141,7 @@ defineExpose({ open });
 <style scoped>
 .modes { margin-bottom: 12px; }
 .sn-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.dual-hint { margin: -4px 0 10px; font-size: 12px; }
 .info { display: flex; flex-direction: column; gap: 8px; }
 .info p { margin: 0; }
 .sn-mono :deep(input) { font-family: var(--app-mono, monospace); }

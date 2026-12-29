@@ -341,13 +341,14 @@ def test_prefix_usage_pi_top_is_per_prefix(w, api, sql):
     # 删掉 X 的最后一个号：X 下最大号退回 2，Y 不变
     ok(w.delete(pi, start_sn=f"{x}0003", reason="t"))
     assert (top(x, pi), top(y, pi)) == (2, 501)
-    # 双 SN：第一前缀起始号 900，第二前缀从 1 起，第二前缀下只算第二 SN
+    # 双 SN：第一前缀起始号 900，第二 SN 独立编号、第二前缀从 1 起，第二前缀下只算第二 SN
+    # （默认跟随第一 SN 时第二 SN 也是 900～901，见 test_dual_sn 的 test_follow_*）
     org2, pi2, d = mk(w, ("M1", 2))
     ok(api.post("/api/generate/dual", m(pi_no=pi2, dual=True), w.admin))
     f1, f2 = P(), P()
     ok(w.select(pi2, [(d, 1)], custom={**C(f1), "seq_start": 900}))
     ok(api.post("/api/rules/line-select", m(pi_no=pi2, lines=[m(bill_no=d, seq=1)], custom=C(f2), slot=2), w.admin))
-    w.generate(pi2)
+    w.generate(pi2, seq2=m(seq2_mode="MAX"))
     assert (top(f1, pi2), top(f2, pi2)) == (901, 2)
 
 

@@ -226,7 +226,8 @@
                       </div>
                       <!-- 起始号（十进制流水）：下限 startMin ～ 最大流水，默认为下限；等于下限时按未指定保存（start = null，请求体与原来相同）。
                            新前缀下限为 1，本 PI 已用这个前缀时为接续的下一个号（前缀最大号 + 1） -->
-                      <div class="sd-row">
+                      <!-- 第二 SN（slot 2）：跟随第一 SN 时不用起始号，独立编号时才按它起编（2026-12-28，悬停提示） -->
+                      <div class="sd-row" :title="slot === 2 ? t('generate.rule.seqStart2Hint') : undefined">
                         <span class="lb">{{ t("generate.rule.seqStart") }}</span>
                         <el-input-number :model-value="sd.start ?? startMin" :min="startMin" :max="maxSeq(sd)" value-on-clear="min" :step="1"
                           step-strictly size="small" class="w140"

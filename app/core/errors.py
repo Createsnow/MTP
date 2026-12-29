@@ -204,6 +204,11 @@ class ErrorCode(Enum):
     GEN_SEQ_START_MULTI = (400, "所选单据的起始号不同，请分开生成：{detail}")
     GEN_PI_QUOTA_EMPTY = (400, "所选范围没有可生成额度")
     GEN_RULE_EXHAUSTED = (400, "规则位数已用尽：最大流水 {max}，本次需要排到 {end}")
+    GEN_RULE2_FOLLOW_EXHAUSTED = (
+        400,
+        "第二 SN 跟随第一 SN 的流水，第二 SN 规则最大流水 {max}，本次需要排到 {end}；"
+        "请给第二 SN 选位数更多的规则（或开启第二前缀的上限自动突破），或改为第二 SN 独立编号",
+    )
     GEN_PREVIEW_REQUIRED = (400, "没有完成本次预演，不能生成")
     GEN_PREVIEW_EXPIRED = (400, "预演已过期，请重新预演")
     GEN_PREVIEW_CHANGED = (409, "预演条件已改变，请重新预演")

@@ -133,9 +133,9 @@ def test_prefix_roles_are_separate(w, api, sql):
     c = P()
     ok(w.select(p2, [(b2, 1)], custom=custom(c)))
     assert select2(w, p2, [(b2, 1)], custom=custom(c + "X")).code == "RULE2_SAME_PREFIX"
-    # 第二前缀可以给多张 PI 共用：接着共同的最大号编
+    # 第二前缀可以给多张 PI 共用：第二 SN 独立编号时接着共同的最大号编（默认跟随第一 SN 见 test_follow_*）
     ok(select2(w, p2, [(b2, 1)], custom=custom(b)))
-    w.generate(p2)
+    w.generate(p2, seq2=m(seq2_mode="MAX"))
     assert pairs(sql, p2) == [(f"{c}0001", f"{b}0002")]
     opts = ok(api.get(f"/api/rules/options?pi={p2}&slot=2", w.admin)).body
     assert (
@@ -261,7 +261,7 @@ def _import_issues(w, api, org, rows) -> list[set[str]]:
 
 def test_second_prefix_attach_order_and_seq_start(w, api, sql):
     """第二前缀同样不拦没选中的行（更小项次没生成只提示，同一物料行只列一次）；
-    第二 SN 可设起始号（从最大号之后编时第一个号不小于它）。"""
+    第二 SN 可设起始号（独立编号、从最大号之后编时第一个号不小于它）。"""
     org = w.org(uid("O")[:10])
     b = P()
     _, p1, b1, a1, _b = dual_pi(w, ("M1", 1, "100", "1"), ("M2", 1, "100", "2"), second=b, org=org)
@@ -275,7 +275,7 @@ def test_second_prefix_attach_order_and_seq_start(w, api, sql):
     ok(set_dual(w, p2))
     ok(w.select(p2, [(b2, 1)], custom=custom(P())))
     ok(select2(w, p2, [(b2, 1)], custom=custom(b, seq_start=50)))
-    w.generate(p2)
+    w.generate(p2, seq2=m(seq2_mode="MAX"))
     assert pairs(sql, p2)[0][1] == f"{b}0050"
     assert sql.scalar("SELECT seq_start FROM sn_pi_rule2 WHERE pi_no = %s", p2) is None, "起始号生成后清掉"
 
@@ -325,3 +325,193 @@ def test_org_transfer_out_batch_and_out_list_carry_sn2(w, api, sql):
     r = api.client.get(f"/api/transfers/org/{t['id']}/out-list", headers={"Authorization": f"Bearer {w.admin}"})
     rows = xlsx_rows(r.content)
     assert rows[0][1:3] == ["完整SN", "第二SN"] and {(z[1], z[2]) for z in rows[1:]} == set(pairs(sql, pi))
+
+
+# ---------------------------------------------------------------- 第二 SN 跟随第一 SN 流水（2026-12-28）
+
+
+def run(w, p, skip: bool | None = None):
+    body = m(token=p["token"]) | ({} if skip is None else m(skip_dups=skip))
+    return w.api.post("/api/generate/run", body, w.admin)
+
+
+def test_follow_skips_both_when_second_prefix_taken(w, api, sql):
+    """默认跟随第一 SN：十进制流水与第一 SN 相同；第二前缀下该流水已有号（别的 PI 共用第二前缀）时第一、第二 SN
+    一起跳过，与重号一样列出、须确认；跳过的第一 SN 流水成为空号段；明细可导出。"""
+    from conftest import xlsx_rows
+
+    org = w.org(uid("O")[:10])
+    _, p1, b1, a, b = dual_pi(w, ("M1", 3), org=org)
+    w.generate(p1)
+    assert pairs(sql, p1) == [(f"{a}{i:04d}", f"{b}{i:04d}") for i in (1, 2, 3)]
+    _, p2, b2 = mk(w, ("M1", 2), org=org)
+    ok(set_dual(w, p2))
+    c = P()
+    ok(w.select(p2, [(b2, 1)], custom=custom(c)))
+    ok(select2(w, p2, [(b2, 1)], custom=custom(b)))
+    p = ok(w.preview(p2))
+    assert p["seq2"] == {"mode": "FOLLOW"} and p["sub"]["mode"] == "FOLLOW"
+    assert p["dup"]["qty"] == 3 and p["dup"]["taken2_qty"] == 3 and p["skip"]["taken2"] == [[1, 3]]
+    assert p["dup"]["segments"] == [
+        {
+            "slot": 2,
+            "bill_no": b2,
+            "line_seq": 1,
+            "start_seq": 1,
+            "end_seq": 3,
+            "start_sn": f"{b}0001",
+            "end_sn": f"{b}0003",
+            "qty": 3,
+            "hit_pi": p1,
+            "hit_origin": "TAKEN2",
+            "hit_slot": 2,
+            "hit_line": None,
+        }
+    ]
+    assert [x["sub"]["start_sn"] for x in p["items"]] == [f"{b}0004"] and p["items"][0]["start_sn"] == f"{c}0004"
+    # 明细导出：逐号列出
+    r = api.client.get(f"/api/generate/dups-export?token={p['token']}", headers={"Authorization": f"Bearer {w.admin}"})
+    rows = xlsx_rows(r.content)
+    assert [x[0] for x in rows[1:]] == [f"{b}{i:04d}" for i in (1, 2, 3)] and "第二前缀" in rows[1][6]
+    assert run(w, p).code == "GEN_DUP_CONFIRM_REQUIRED"
+    ok(run(w, p, True))
+    assert pairs(sql, p2) == [(f"{c}0004", f"{b}0004"), (f"{c}0005", f"{b}0005")]
+    # 第一前缀跳过的流水 1～3 成为空号段
+    g = ok(api.get(f"/api/generate/gaps?pi={p2}", w.admin))
+    assert [(x["start_seq"], x["end_seq"]) for x in g["segments"]] == [(1, 3)]
+
+
+def test_follow_taken_after_preview_makes_preview_stale(w, api, sql):
+    """预演后第二前缀下又有了这些流水的号（共用第二前缀的别的 PI 先生成）：确认生成时报预演已失效。"""
+    org = w.org(uid("O")[:10])
+    _, p1, b1, a, b = dual_pi(w, ("M1", 1), ("M2", 1), org=org)
+    w.generate(p1, lines=[(b1, 1)])
+    _, p2, b2 = mk(w, ("M1", 1), org=org)
+    ok(set_dual(w, p2))
+    c = P()
+    ok(w.select(p2, [(b2, 1)], custom=custom(c)))
+    ok(select2(w, p2, [(b2, 1)], custom=custom(b)))
+    p = ok(w.preview(p2))
+    assert p["dup"]["taken2_qty"] == 1 and p["items"][0]["sub"]["start_sn"] == f"{b}0002"
+    w.generate(p1, lines=[(b1, 2)])
+    assert pairs(sql, p1) == [(f"{a}0001", f"{b}0001"), (f"{a}0002", f"{b}0002")]
+    assert run(w, p, True).code == "GEN_PREVIEW_CHANGED"
+    p = ok(w.preview(p2))
+    assert p["dup"]["taken2_qty"] == 2 and p["skip"]["taken2"] == [[1, 2]]
+    ok(run(w, p, True))
+    assert pairs(sql, p2) == [(f"{c}0003", f"{b}0003")]
+
+
+def test_follow_ignores_second_seq_start_and_checks_capacity(w, api, sql):
+    """跟随时不用第二 SN 规则的起始号（留着，独立编号时才用）；第二 SN 规则装不下第一 SN 的流水时报专门的错误。"""
+    org = w.org(uid("O")[:10])
+    _, pi, bill = mk(w, ("M1", 2), org=org)
+    ok(set_dual(w, pi))
+    a, b = P(), P()
+    ok(w.select(pi, [(bill, 1)], custom=custom(a)))
+    ok(select2(w, pi, [(bill, 1)], custom=custom(b, seq_start=50)))
+    w.generate(pi, lines=[(bill, 1)])
+    assert pairs(sql, pi) == [(f"{a}0001", f"{b}0001"), (f"{a}0002", f"{b}0002")]
+    assert sql.scalar("SELECT seq_start FROM sn_pi_rule2 WHERE pi_no = %s", pi) == 50, "跟随时第二 SN 的起始号留着"
+    # 第二 SN 规则 2 位、不自动突破：第一 SN 从 100 起时装不下
+    _, p2, b2 = mk(w, ("M1", 1), org=org)
+    ok(set_dual(w, p2))
+    ok(w.select(p2, [(b2, 1)], custom=custom(P(), seq_start=100)))
+    ok(select2(w, p2, [(b2, 1)], custom=custom(P(), seq_len=2, seq_grow=False)))
+    r = w.preview(p2)
+    assert r.code == "GEN_RULE2_FOLLOW_EXHAUSTED" and r["params"] == {"max": 99, "end": 100}
+    # 改为独立编号即可生成（第二 SN 从自己的最大号之后编）
+    p = ok(w.preview(p2, seq2=m(seq2_mode="MAX")))
+    assert p["items"][0]["start_sn"].endswith("0100") and p["items"][0]["sub"]["start_sn"].endswith("01")
+
+
+def test_independent_second_range_gaps_and_segments(w, api, sql):
+    """独立编号：第二 SN 也能指定起止号、用空号段（第二前缀下删号腾出的）；生成详情、空号段接口、单据号段弹窗
+    给出第二 SN 的空号段与起止号。"""
+    org = w.org(uid("O")[:10])
+    _, pi, bill, a, b = dual_pi(w, ("M1", 6), org=org)
+    w.generate(pi)
+    ok(w.delete(pi, start_sn=f"{a}0002", end_sn=f"{a}0004"))
+    ctx = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))
+    gaps2 = ctx["rule2"]["gaps"]
+    assert gaps2["prefix"] == b and [(x["start_seq"], x["end_seq"], x["bill_no"]) for x in gaps2["segments"]] == [
+        (2, 4, bill)
+    ]
+    assert ctx["rule2"]["prefix_gaps"][b]["segments"] == gaps2["segments"]
+    g = ok(api.get(f"/api/generate/gaps?pi={pi}&slot=2", w.admin))
+    assert g["prefix"] == b and [(x["start_seq"], x["end_seq"]) for x in g["segments"]] == [(2, 4)]
+    line = ctx["bills"][0]["lines"][0]
+    assert (line["start_sn2"], line["end_sn2"]) == (f"{b}0001", f"{b}0006")
+    segs = ok(api.get(f"/api/generate/segments?pi={pi}&bill_no={bill}", w.admin))
+    assert [(x["start_sn"], x["end_sn"], x["start_sn2"], x["end_sn2"]) for x in segs["use"]] == [
+        (f"{a}0001", f"{a}0001", f"{b}0001", f"{b}0001"),
+        (f"{a}0005", f"{a}0006", f"{b}0005", f"{b}0006"),
+    ]
+    assert [(x["start_seq"], x["end_seq"]) for x in segs["free2"]] == [(2, 4)] and segs["prefix2"] == b
+    # 第一 SN 接在最大号之后（7、8、9），第二 SN 指定起止号 3～3 + 所选空号段 2～2，剩下的接在第二前缀最大号之后
+    p = ok(w.preview(pi, seq2=m(seq2_mode="RANGE", seq2_start=3, seq2_end=3, seq2_gaps=[[2, 2]])))
+    assert p["sub"]["mode"] == "RANGE" and (p["sub"]["range_qty"], p["sub"]["gap_qty"]) == (1, 1)
+    ok(run(w, p))
+    got = [x for x in pairs(sql, pi) if x[0] > f"{a}0006"]
+    assert got == [(f"{a}0007", f"{b}0003"), (f"{a}0008", f"{b}0002"), (f"{a}0009", f"{b}0007")]
+    # 用掉的第二 SN 空号段不再列出；第一 SN 的空号段（2～4）不受影响
+    g = ok(api.get(f"/api/generate/gaps?pi={pi}&slot=2", w.admin))
+    assert [(x["start_seq"], x["end_seq"]) for x in g["segments"]] == [(4, 4)]
+    g = ok(api.get(f"/api/generate/gaps?pi={pi}", w.admin))
+    assert [(x["start_seq"], x["end_seq"]) for x in g["segments"]] == [(2, 4)]
+
+
+def test_delete_and_transfer_by_second_sn(w, api, sql):
+    """删号按 SN 起止号、转组织按号段都可以填第二 SN（同一件的第一、第二 SN 一起）；起止号一个第一 SN 一个第二 SN
+    不行；删号记录、分配页物料行给出第二 SN 的起止号。"""
+    org = w.org(uid("O")[:10])
+    _, pi, bill, a, b = dual_pi(w, ("M1", 6), org=org)
+    w.generate(pi)
+    assert w.delete(pi, start_sn=f"{a}0001", end_sn=f"{b}0002", preview=True).code == "DELETE_RANGE_INVALID"
+    pv = ok(w.delete(pi, start_sn=f"{b}0002", end_sn=f"{b}0003", preview=True))
+    assert pv["qty"] == 2
+    ok(w.delete(pi, start_sn=f"{b}0002", end_sn=f"{b}0003"))
+    assert [x[1] for x in pairs(sql, pi)] == [f"{b}{i:04d}" for i in (1, 4, 5, 6)]
+    rec = ok(api.get(f"/api/generate/deleted?pi={pi}", w.admin)).body
+    rec = rec if isinstance(rec, list) else rec["items"]
+    assert (rec[0]["start_sn"], rec[0]["end_sn"], rec[0]["start_sn2"], rec[0]["end_sn2"]) == (
+        f"{a}0002",
+        f"{a}0003",
+        f"{b}0002",
+        f"{b}0003",
+    )
+    # 单枚第二 SN
+    ok(w.delete(pi, start_sn=f"{b}0006"))
+    assert [x[1] for x in pairs(sql, pi)] == [f"{b}{i:04d}" for i in (1, 4, 5)]
+    w.allocate(pi)
+    al = ok(api.get(f"/api/allocation/context?pi={pi}", w.admin))
+    ln = al["lines"][0]
+    assert (ln["start_sn2"], ln["end_sn2"]) == (f"{b}0001", f"{b}0005")
+    # 快速定位也可输第二 SN：带出那一件的来源，起号为输入的第二 SN
+    loc = ok(api.get(f"/api/transfers/locate?q={b}0004", w.admin))
+    assert (loc["by"], loc["pi"], loc["bill_no"], loc["sn"]) == ("SN", pi, bill, f"{b}0004")
+    # 转组织按号段：填第二 SN
+    c = w.org(uid("O")[:10])
+    body = m(
+        factory_code=org,
+        pi_no=pi,
+        bill_no=bill,
+        scope="RANGE",
+        material_code="M1",
+        start_sn=f"{b}0004",
+        end_sn=f"{b}0005",
+        to_factory=c,
+        to_pi=pi,
+        to_bill=bill,
+        to_material="M1",
+        reason="调拨",
+    )
+    ok(api.post("/api/transfers/org/direct", body, w.admin))
+    moved = sql.all(
+        "SELECT i.sn, i.factory_code FROM sn_item i JOIN sn_item_sub s ON s.item_id = i.id WHERE i.pi_no = %s "
+        "ORDER BY i.seq_dec",
+        pi,
+    )
+    assert [(r["sn"], r["factory_code"]) for r in moved] == [(f"{a}0001", org), (f"{a}0004", c), (f"{a}0005", c)]
+    bad = m(**{**body, "start_sn": f"{a}0001", "end_sn": f"{b}0001"})
+    assert api.post("/api/transfers/org/direct", bad, w.admin).code == "TR_RANGE_INVALID"

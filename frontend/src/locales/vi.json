@@ -771,7 +771,10 @@
     "more": "Tổng {n} đoạn, chỉ liệt kê {m} đoạn đầu, xem đầy đủ trong tệp xuất",
     "export": "Xuất chi tiết số trùng",
     "skipBtn": "Bỏ qua các số này và tiếp tục tạo ({n})",
-    "skipped": "Đã bỏ qua {n} số trùng"
+    "skipped": "Đã bỏ qua {n} số trùng",
+    "titleTaken2": "Lô này có {n} số thứ tự đã có dưới tiền tố thứ hai ({percent}% số đã xếp)",
+    "segTaken2": "{slot} {range} ({qty} số, chứng từ {bill} dòng {line}): PI {pi} đã có các số thứ tự này dưới tiền tố thứ hai, cả hai SN cùng bỏ qua",
+    "taken2Hint": "Trong đó {n} là số thứ tự mà tiền tố thứ hai đã có khi SN thứ hai theo SN thứ nhất: sau khi bỏ qua, các số thứ tự này của SN thứ nhất thành đoạn trống. Nếu không muốn, hãy đổi số thứ tự SN thứ hai sang đánh số độc lập"
   },
   "export": {
     "qty": "Số SN",
@@ -1047,7 +1050,8 @@
       "savedInc": "PI này sẽ dùng tiền tố {prefix} (chiếm dụng khi tạo thành công)",
       "seqGrowLocked": "Tiền tố của PI đã đăng ký; hãy sửa tự mở rộng trong thư viện quy tắc",
       "useDefault": "Dùng quy tắc mặc định của PI",
-      "savedPi": "Đã lưu: {n} dòng dùng quy tắc này"
+      "savedPi": "Đã lưu: {n} dòng dùng quy tắc này",
+      "seqStart2Hint": "Không dùng khi SN thứ hai theo SN thứ nhất; chỉ áp dụng khi đánh số độc lập"
     },
     "filter": {
       "TODO": "Cần xử lý",
@@ -1241,7 +1245,30 @@
       "TAIL": "Nối cuối"
     },
     "srcTail": "+{n} nối cuối",
-    "srcGap": "{n} từ đoạn trống"
+    "srcGap": "{n} từ đoạn trống",
+    "seq2Title": "Số thứ tự SN thứ hai",
+    "seq2Follow": "Theo SN thứ nhất (cùng số thứ tự với SN thứ nhất)",
+    "seq2FollowHint": "Nếu tiền tố thứ hai đã có số thứ tự đó, cả hai SN cùng bỏ qua (liệt kê khi xác nhận; số thứ tự bị bỏ qua của SN thứ nhất thành đoạn trống)",
+    "seq2MaxFull": "Độc lập: tiếp sau số lớn nhất của tiền tố thứ hai (từ {n})",
+    "seq2RangeFull": "Độc lập: chỉ định số đầu / cuối",
+    "seq2BtnFollow": "SN thứ hai: theo SN thứ nhất",
+    "seq2BtnMax": "SN thứ hai: độc lập, sau số lớn nhất",
+    "seq2BtnRange": "SN thứ hai: độc lập, {start}–{end}",
+    "seq2BtnUnset": "SN thứ hai: chưa nhập dải",
+    "seq2BtnRangeGaps": "SN thứ hai: độc lập, {start}–{end} + {n} đoạn trống",
+    "seq2ModeFollow": "Theo SN thứ nhất",
+    "seq2ModeMax": "Độc lập · sau số lớn nhất",
+    "seq2ModeRange": "Độc lập · {start}–{end}",
+    "seq2ModeRangeGaps": "Độc lập · {start}–{end} + {n} đoạn trống",
+    "seq2Usage": "SN thứ hai: đã dùng {used} số trống trong {start}–{end} và {gap} trong đoạn đã chọn; {over} số còn lại tiếp tục từ {next}",
+    "gaps2Link": "Khoảng trống SN thứ hai: {n} / {qty} số",
+    "segTabFree2": "Đoạn trống SN thứ hai ({n})",
+    "segStartSn2": "SN thứ hai đầu",
+    "segEndSn2": "SN thứ hai cuối",
+    "gap2UseHint": "“Dùng” chuyển SN thứ hai sang đánh số độc lập với đoạn này",
+    "startSn2": "SN thứ hai bắt đầu",
+    "endSn2": "SN thứ hai kết thúc",
+    "deleteSnDual": "SN kép: nhập SN thứ nhất hoặc SN thứ hai (đầu và cuối cùng loại); hai SN của một sản phẩm bị xóa cùng nhau"
   },
   "k3": {
     "button": "Cài đặt đồng bộ Kingdee",
@@ -2263,9 +2290,10 @@
     "noBillInPi": "Ảnh chụp không có chứng từ của PI này",
     "startSn": "SN đầu",
     "endSn": "SN cuối (tùy chọn)",
+    "snDualTip": "Với SN kép, nhập SN thứ nhất hoặc SN thứ hai (đầu và cuối cùng loại); hai SN của một sản phẩm được chuyển cùng nhau",
     "targetOutOfScope": "Tổ chức đích ngoài phạm vi ủy quyền của bạn: vẫn chuyển được, nhưng sau đó bạn không thể thao tác các SN này.",
     "locate": "Định vị nhanh",
-    "locatePlaceholder": "Nhập SN đầy đủ, số chứng từ hoặc PI rồi nhấn Enter để điền nguồn",
+    "locatePlaceholder": "Nhập SN đầy đủ (hoặc SN thứ hai với SN kép), số chứng từ hoặc PI rồi nhấn Enter để điền nguồn",
     "locateBtn": "Định vị",
     "located": {
       "SN": "Đã điền PI, chứng từ, mã vật tư, hạng mục phụ kiện, tổ chức và SN đầu",

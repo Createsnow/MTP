@@ -119,6 +119,10 @@
             <el-button v-if="ctx.gaps?.count" link type="warning" size="small" @click="segDlg?.open({})">
               {{ t("generate.gapsLink", { n: num(ctx.gaps.count), qty: num(ctx.gaps.total) }) }}
             </el-button>
+            <!-- 双 SN：第二前缀的空号段（第二 SN 独立编号时可用） -->
+            <el-button v-if="dualOn && ctx.rule2?.gaps?.count" link type="warning" size="small" @click="segDlg?.open({ tab: 'free2' })">
+              {{ t("generate.gaps2Link", { n: num(ctx.rule2.gaps.count), qty: num(ctx.rule2.gaps.total) }) }}
+            </el-button>
           </div>
         </div>
       </template>
@@ -264,6 +268,15 @@
             <el-table-column :label="t('generate.endSn')" :min-width="lineW.sn">
               <template #default="{ row }"><span class="sn-mono">{{ row.end_sn || "—" }}</span></template>
             </el-table-column>
+            <!-- 双 SN：第二 SN 的开始 / 结束号（物料行现有号中最小、最大的第二 SN，与分配页同一口径） -->
+            <template v-if="dualOn">
+              <el-table-column :label="t('generate.startSn2')" :min-width="lineW.sn2">
+                <template #default="{ row }"><span class="sn-mono">{{ row.start_sn2 || "—" }}</span></template>
+              </el-table-column>
+              <el-table-column :label="t('generate.endSn2')" :min-width="lineW.sn2">
+                <template #default="{ row }"><span class="sn-mono">{{ row.end_sn2 || "—" }}</span></template>
+              </el-table-column>
+            </template>
             <!-- 操作列：有号时删号（生成的与导入的号都能删，状态不限，已分配的也可删）；选规则按整张 PI，在底部操作栏 -->
             <el-table-column :label="t('common.actions')" :min-width="lineW.actions" align="right">
               <template #default="{ row }">
@@ -303,6 +316,9 @@
           </span>
           <span class="vsep" />
           <SeqSource v-model="seq" :gaps="selGaps" :first="gen.preview?.generatable ? gen.preview.start_seq : null" />
+          <!-- 双 SN：第二 SN 的流水（默认跟随第一 SN；独立编号时与第一 SN 的流水来源同样可选，空号段为第二前缀的） -->
+          <SeqSource v-if="dualOn" v-model="seq2" second :gaps="selGaps2"
+            :first="gen.preview?.generatable && gen.preview.sub?.mode === 'MAX' ? gen.preview.sub.start_seq : null" />
           <el-button type="primary" :loading="gen.loading" :disabled="!canGen" @click="genDlg = true">
             {{ dualOn ? t("generate.dual.genBtn", { n: num(gen.preview?.generatable ? gen.preview.qty : 0), m: num(gen.preview?.generatable ? gen.preview.qty * 2 : 0) })
               : t("generate.genBtn", { n: num(gen.preview?.generatable ? gen.preview.qty : 0) }) }}
@@ -319,9 +335,9 @@
     <GenConfirmDialog v-model="genDlg" :preview="gen.preview" :unlock-limit="unlockLimit"
       :loading="busy === 'run'" @confirm="runGen" />
 
-    <DeleteDialog v-if="ctx" ref="deleteDlg" :pi="ctx.pi_no" @done="afterDelete" />
+    <DeleteDialog v-if="ctx" ref="deleteDlg" :pi="ctx.pi_no" :dual="dualOn" @done="afterDelete" />
 
-    <SegmentsDialog v-if="ctx" ref="segDlg" :pi="ctx.pi_no" :gaps="ctx.gaps" @use="useRange" />
+    <SegmentsDialog v-if="ctx" ref="segDlg" :pi="ctx.pi_no" :gaps="ctx.gaps" :gaps2="ctx.rule2?.gaps" :dual="dualOn" @use="useRange" />
 
     <!-- 过滤配置（物料行失效条件，全系统一套）：两项都空 = 不过滤；空的一项不限；两项都有值须同时满足。
          命中的物料行不隐藏，整行置灰失效（不能勾选，不参与排号、计数及之后的操作）。点「确定」才保存 -->
@@ -363,7 +379,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { api } from "@/api";
 import { ApiError } from "@/api/http";
 import {
-  billMark, billMarks, dupAttach, emptySel, genLimit, genOrder, lineOrder, lineSort, scopeBody, selectedLines, seqSource, toggleBill, toggleLine,
+  billMark, billMarks, dupAttach, emptySel, genLimit, genOrder, lineOrder, lineSort, scopeBody, selectedLines, seq2Source, seqSource, toggleBill, toggleLine,
 } from "@/genScope.js";
 import { useFactories } from "@/composables/useFactories";
 import { useTime } from "@/composables/useTime";
@@ -597,6 +613,13 @@ const selGaps = computed(() => {
   const p = [...new Set(pickedRows.value.map((l) => billByNo.value.get(l.bill_no)?.rule_view?.prefix).filter(Boolean))];
   return p.length === 1 && c.prefix_gaps?.[p[0] as string] ? c.prefix_gaps[p[0] as string] : c.gaps;
 });
+/** 「第二 SN 流水」弹层的空号段：同上，按所选单据第二 SN 用的前缀（ctx.rule2.prefix_gaps），没有勾选时为第二 SN 默认规则的。 */
+const selGaps2 = computed(() => {
+  const r2 = ctx.value?.rule2;
+  if (!r2) return null;
+  const p = [...new Set(pickedRows.value.map((l) => billByNo.value.get(l.bill_no)?.rule2_view?.prefix).filter(Boolean))];
+  return p.length === 1 && r2.prefix_gaps?.[p[0] as string] ? r2.prefix_gaps[p[0] as string] : r2.gaps;
+});
 /** 本 PI 全部物料行还可生成的数量之和：各物料行共用 PI 的一套流水，规则对话框按它给流水位数的默认值 */
 const piQuota = computed(() => allLines.value.reduce((n, l) => n + (Number(l.quota) || 0), 0));
 const limits = computed(() => ctx.value?.limits || { default: 10000, max: 500000, sync_threshold: 5000 });
@@ -605,8 +628,9 @@ async function openDetail(key: { pi?: string; bill_no?: string }) {
   detailPi.value = key.pi || key.bill_no || "";
   ctx.value = null;
   clearSelection();
-  // 流水来源每张 PI 重新选：默认从最大号之后
+  // 流水来源每张 PI 重新选：默认从最大号之后；双 SN 第二 SN 默认跟随第一 SN
   seq.value = { mode: "MAX", start: null, end: null, gaps: [] };
+  seq2.value = { mode: "FOLLOW", start: null, end: null, gaps: [] };
   winCache.clear();
   // 单据默认全部收起（详情到手、渲染之前就收起，免得先把全部物料行画一遍）；从单据进来的展开该单
   await loadCtx(key, true);
@@ -806,8 +830,11 @@ function goAllocate() {
 // ---------------- 单据号段：单据头标签与号段弹窗；空闲号段「用这段」填进底部流水来源
 
 const segDlg = ref<InstanceType<typeof SegmentsDialog> | null>(null);
-function useRange(r: { start: number; end: number }) {
-  seq.value = { mode: "RANGE", start: r.start, end: r.end, gaps: [] };
+/** slot 2：第二 SN 的空闲号段「用这段」，第二 SN 改为独立编号、指定这段起止号 */
+function useRange(r: { start: number; end: number; slot?: number }) {
+  const v: SeqValue = { mode: "RANGE", start: r.start, end: r.end, gaps: [] };
+  if (r.slot === 2) seq2.value = v;
+  else seq.value = v;
 }
 
 // ---------------- 范围：勾选单据（整单，按勾选顺序）或物料行（按点选顺序）；生成、规则配置、撤销共用
@@ -887,6 +914,8 @@ const billIdx = (no: string) => billPos.value.get(no) ?? -1;
 const genScope = computed(() => (hasSel.value ? scopeBody(sel.value) : null));
 /** 流水来源：MAX 从最大号之后（默认）/ RANGE 手动起止号（空号段与未使用的号，不够时从最大号之后接着编）。 */
 const seq = ref<SeqValue>({ mode: "MAX", start: null, end: null, gaps: [] });
+/** 双 SN 第二 SN 的流水：FOLLOW 跟随第一 SN（默认）/ MAX / RANGE 独立编号 */
+const seq2 = ref<SeqValue>({ mode: "FOLLOW", start: null, end: null, gaps: [] });
 
 // ---------------- 物料行：状态、筛选、号段；附件项次、米数、产品单位的填写
 
@@ -1030,6 +1059,10 @@ const lineW = computed(() => {
       colWidth(t("generate.startSn"), ls.map((l) => textWidth(l.start_sn || "—", { mono: true }))),
       colWidth(t("generate.endSn"), ls.map((l) => textWidth(l.end_sn || "—", { mono: true }))),
     ),
+    sn2: Math.max(
+      colWidth(t("generate.startSn2"), ls.map((l) => textWidth(l.start_sn2 || "—", { mono: true }))),
+      colWidth(t("generate.endSn2"), ls.map((l) => textWidth(l.end_sn2 || "—", { mono: true }))),
+    ),
     // 行内只有删号（选规则按整张 PI，在底部操作栏）
     actions: colWidth(t("common.actions"), [linkWidth(t("generate.delete"))]),
   };
@@ -1061,11 +1094,13 @@ async function runPreview() {
   if (!ctx.value || running.value) return;
   const scope = genScope.value;
   const src = seqSource(seq.value.mode, seq.value.start, seq.value.end, seq.value.gaps);
+  // 双 SN：第二 SN 的流水（单 SN 时不带，请求体与原来相同）
+  const src2 = dualOn.value ? seq2Source(seq2.value.mode, seq2.value.start, seq2.value.end, seq2.value.gaps) : { body: {}, error: null };
   // 手动起止号还没填好、所选单据的前缀不同（底部栏提示）：不预演
-  if (!scope || !src.body || multiPrefix.value) return resetGen();
+  if (!scope || !src.body || !src2.body || multiPrefix.value) return resetGen();
   gen.loading = true;
   try {
-    gen.preview = await api.genPreview({ pi_no: ctx.value.pi_no, ...scope, ...src.body }, true);
+    gen.preview = await api.genPreview({ pi_no: ctx.value.pi_no, ...scope, ...src.body, ...src2.body }, true);
   } catch (e) {
     // 预演失败（超过单次最大上限、规则流水用尽等）：底部栏不放说明文字，弹出提示
     gen.preview = null;
@@ -1192,7 +1227,7 @@ async function restoreDefault(rows: OrderLine[]) {
 
 // ================================================================ 联动
 
-watch([sel, seq], () => {
+watch([sel, seq, seq2], () => {
   resetGen();
   schedulePreview();
 });

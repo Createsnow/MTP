@@ -78,16 +78,20 @@ export function riskLines(risks: DupRisk[] | undefined | null, t: T): string[] {
   });
 }
 
-/** 预演 dup.segments 的一段：本批第 slot 个 SN（1/2）的 start_sn～end_sn 与谁重号。 */
+/** 预演 dup.segments 的一段：本批第 slot 个 SN（1/2）的 start_sn～end_sn 与谁重号。
+ *  hit_origin = TAKEN2（2026-12-28）：第二 SN 跟随第一 SN 时第二前缀下这些流水已有号（hit_pi 的），第一、第二 SN 一起跳过。 */
 export function segText(g: any, t: T): string {
   const slot = (n: number) => t(n === 2 ? "dupSn.slot2" : "dupSn.slot1");
+  const range = g.start_sn === g.end_sn ? g.start_sn : `${g.start_sn} ~ ${g.end_sn}`;
+  if (g.hit_origin === "TAKEN2")
+    return t("dupSn.segTaken2", { slot: slot(g.slot), range, qty: g.qty, bill: g.bill_no, line: g.line_seq, pi: g.hit_pi });
   const who =
     g.hit_origin === "BATCH"
       ? t("dupSn.whoBatch", { line: g.hit_line || "", slot: slot(g.hit_slot) })
       : t(g.hit_origin === "IMPORT" ? "dupSn.whoImport" : "dupSn.whoGen", { pi: g.hit_pi, slot: slot(g.hit_slot) });
   return t("dupSn.seg", {
     slot: slot(g.slot),
-    range: g.start_sn === g.end_sn ? g.start_sn : `${g.start_sn} ~ ${g.end_sn}`,
+    range,
     qty: g.qty,
     bill: g.bill_no,
     line: g.line_seq,

@@ -1,11 +1,13 @@
 <template>
   <!-- 单据号段：已用号段（本单据现有的号按物料行分开列出起止号，行内按流水连续合并，转入的号单独成段）/ 空闲号段（本单据删号腾出）；
-       不给单据时只列整张 PI 的空闲号段（多一列来源单据）。已用号段可看 SN 明细（只有一列 SN，只看该物料行该段）；空闲号段可「用这段」 -->
-  <el-dialog v-model="visible" :title="title" :width="bill && tab === 'use' ? 'min(1000px, 96vw)' : 'min(780px, 96vw)'">
+       不给单据时只列整张 PI 的空闲号段（多一列来源单据）。已用号段可看 SN 明细（只有一列 SN，只看该物料行该段）；空闲号段可「用这段」。
+       双 SN（2026-12-28）：已用号段另列第二 SN 起止号；另有第二 SN 空闲号段（第二前缀的），「用这段」把第二 SN 改为独立编号 -->
+  <el-dialog v-model="visible" :title="title" :width="bill && tab === 'use' ? (dual ? 'min(1240px, 96vw)' : 'min(1000px, 96vw)') : 'min(780px, 96vw)'">
     <div v-loading="loading" class="segs">
       <el-tabs v-model="tab">
         <el-tab-pane v-if="bill" :label="t('generate.segTabUse', { n: num(useRows.length) })" name="use" />
         <el-tab-pane :label="t('generate.segTabFree', { n: num(freeRows.length) })" name="free" />
+        <el-tab-pane v-if="dual" :label="t('generate.segTabFree2', { n: num(free2Rows.length) })" name="free2" />
       </el-tabs>
 
       <template v-if="bill && tab === 'use'">
@@ -32,6 +34,14 @@
           <el-table-column :label="t('generate.segEndSn')" min-width="130">
             <template #default="{ row }"><span class="sn-mono">{{ row.end_sn }}</span></template>
           </el-table-column>
+          <template v-if="dual">
+            <el-table-column :label="t('generate.segStartSn2')" min-width="130">
+              <template #default="{ row }"><span class="sn-mono">{{ row.start_sn2 || "—" }}</span></template>
+            </el-table-column>
+            <el-table-column :label="t('generate.segEndSn2')" min-width="130">
+              <template #default="{ row }"><span class="sn-mono">{{ row.end_sn2 || "—" }}</span></template>
+            </el-table-column>
+          </template>
           <el-table-column :label="t('generate.segSeq')" align="right" min-width="110">
             <template #default="{ row }"><span class="num">{{ `${row.start_seq}～${row.end_seq}` }}</span></template>
           </el-table-column>
@@ -57,7 +67,8 @@
       </template>
 
       <template v-else>
-        <el-table :data="freeRows" size="small" max-height="420" :empty-text="t('generate.gapsNone')">
+        <p v-if="tab === 'free2'" class="muted">{{ t("generate.gap2UseHint") }}</p>
+        <el-table :data="tab === 'free2' ? free2Rows : freeRows" size="small" max-height="420" :empty-text="t('generate.gapsNone')">
           <el-table-column v-if="!bill" :label="t('generate.srcBill')" min-width="130">
             <template #default="{ row }">{{ row.bill_no || "—" }}</template>
           </el-table-column>
@@ -68,11 +79,13 @@
           </el-table-column>
           <el-table-column width="72" align="right">
             <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="use(row)">{{ t("generate.gapUse") }}</el-button>
+              <el-button link type="primary" size="small" @click="use(row, tab === 'free2' ? 2 : 1)">{{ t("generate.gapUse") }}</el-button>
             </template>
           </el-table-column>
         </el-table>
-        <p v-if="freeTruncated" class="muted">{{ t("generate.gapsTruncated", { n: freeRows.length }) }}</p>
+        <p v-if="tab === 'free2' ? free2Truncated : freeTruncated" class="muted">
+          {{ t("generate.gapsTruncated", { n: (tab === "free2" ? free2Rows : freeRows).length }) }}
+        </p>
       </template>
     </div>
 
@@ -95,7 +108,8 @@
 
 <script setup lang="ts">
 /** 单据号段弹窗。父组件用 ref 调 open({ bill, tab }) 或 open({})（整张 PI 的空闲号段）；
- *  gaps：生成详情里的 PI 空闲号段（不给单据时直接用）；「用这段」发出 use（起止流水），由父组件填进底部「流水」。 */
+ *  gaps：生成详情里的 PI 空闲号段（不给单据时直接用）；「用这段」发出 use（起止流水），由父组件填进底部「流水」。
+ *  dual：双 SN；gaps2 为第二前缀的空闲号段（不给单据时用），第二 SN 空闲号段「用这段」发出 slot = 2。 */
 import { computed, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "@/api";
@@ -103,14 +117,14 @@ import { num } from "./format";
 
 const SN_PAGE = 20;
 
-const props = defineProps<{ pi: string; gaps: any }>();
-const emit = defineEmits<{ use: [range: { start: number; end: number }] }>();
+const props = defineProps<{ pi: string; gaps: any; gaps2?: any; dual?: boolean }>();
+const emit = defineEmits<{ use: [range: { start: number; end: number; slot: number }] }>();
 const { t } = useI18n();
 
 const visible = ref(false);
 const loading = ref(false);
 const bill = ref("");
-const tab = ref<"use" | "free">("use");
+const tab = ref<"use" | "free" | "free2">("use");
 const data = ref<any>(null);
 
 const title = computed(() => (bill.value ? t("generate.segTitle", { bill: bill.value }) : t("generate.segPiTitle", { pi: props.pi })));
@@ -118,6 +132,9 @@ const title = computed(() => (bill.value ? t("generate.segTitle", { bill: bill.v
 const useRows = computed<any[]>(() => data.value?.use ?? []);
 const freeRows = computed<any[]>(() => (bill.value ? data.value?.free ?? [] : props.gaps?.segments ?? []));
 const freeTruncated = computed(() => (bill.value ? data.value?.free_truncated : props.gaps?.truncated));
+/** 第二 SN 空闲号段：本单据的（单据号段接口 free2）或整张 PI 第二前缀的 */
+const free2Rows = computed<any[]>(() => (bill.value ? data.value?.free2 ?? [] : props.gaps2?.segments ?? []));
+const free2Truncated = computed(() => (bill.value ? data.value?.free2_truncated : props.gaps2?.truncated));
 
 /** 物料行合并：相邻、ERP行号 / 物料 / 附件项次都相同的段合成一组；组首行记 span（段数）与 qty（枚数），其余行 span = 0。 */
 const lineGroups = computed(() => {
@@ -144,7 +161,7 @@ function lineSpan({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: nu
   return { rowspan: span, colspan: span ? 1 : 0 };
 }
 
-async function open(opts: { bill?: string; tab?: "use" | "free" }) {
+async function open(opts: { bill?: string; tab?: "use" | "free" | "free2" }) {
   bill.value = opts.bill || "";
   tab.value = opts.tab || (bill.value ? "use" : "free");
   data.value = null;
@@ -160,8 +177,8 @@ async function open(opts: { bill?: string; tab?: "use" | "free" }) {
   }
 }
 
-function use(row: { start_seq: number; end_seq: number }) {
-  emit("use", { start: row.start_seq, end: row.end_seq });
+function use(row: { start_seq: number; end_seq: number }, slot: number) {
+  emit("use", { start: row.start_seq, end: row.end_seq, slot });
   visible.value = false;
 }
 

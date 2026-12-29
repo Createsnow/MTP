@@ -20,7 +20,9 @@
   另拿被删号所在前缀的前缀锁（与生成同序：先 PI 操作锁、再前缀锁），同前缀别的 PI 的生成与之串行，退回最大号时
   不会漏算别的 PI 正在写的号。
 - 双 SN：号的第二 SN（sn_item_sub）随号一起删除，存入 sn_item_sub_deleted（同一删除单号）；第二前缀的最大号按同样的
-  规则退回（删的是第二前缀最后一段时退回到现存第二 SN 的最大流水），删中间的留下空号段。删号范围只按第一 SN。
+  规则退回（删的是第二前缀最后一段时退回到现存第二 SN 的最大流水），删中间的留下空号段。按 SN 起止号删时也可填
+  第二 SN（2026-12-28）：起止号须都是第一 SN 或都是第二 SN；填第二 SN 时按第二 SN 找到号，起止号须在同一物料行、
+  同一第二前缀与流水归属 PI，按第二 SN 的流水取其间的号，同一件的第一、第二 SN 一起删。
 - SN 导入的号（2026-11-30 起）与生成的号一样能删（状态不限，同一套存档、批次作废、审计）：按单据、物料行删时一起删
   （所在物料行按导入记录的当前行号，与分配页、生成页同一口径），按 SN 只能删单枚——导入的号没有连续流水，
   起止号里有导入的号时拒绝（DELETE_IMPORT_RANGE）。导入的号不占规则流水，不涉及前缀最大号与空号段，也不记在
@@ -79,21 +81,36 @@ def _target(
     start_sn: str | None,
     end_sn: str | None,
 ) -> tuple[str, list, str]:
-    """范围 → （号池 sn_item i 的条件，参数，范围说明）。"""
+    """范围 → （号池 sn_item i 的条件，参数，范围说明）。SN 起止号可以是第一 SN，也可以是第二 SN（见 _by_sn）。"""
     a = util.trim(start_sn)
     if a:
-        s = db.one("SELECT * FROM sn_item WHERE sn = %s AND pi_no = %s", a, pi)
-        if s is None:
-            raise biz(ErrorCode.DELETE_SN_NOT_FOUND, pi=pi, sn=a)
+        s, slot = _by_sn(pi, a)
         b = util.trim(end_sn) or a
-        e = s if b == a else db.one("SELECT * FROM sn_item WHERE sn = %s AND pi_no = %s", b, pi)
-        if e is None:
-            raise biz(ErrorCode.DELETE_SN_NOT_FOUND, pi=pi, sn=b)
+        e, slot_e = (s, slot) if b == a else _by_sn(pi, b)
         if util.ORIGIN_IMPORT in (s["origin"], e["origin"]):
             # 导入的号没有连续流水：只能单枚删（起止号同一枚）
             if e["id"] != s["id"]:
                 raise biz(ErrorCode.DELETE_IMPORT_RANGE)
             return "i.pi_no = %s AND i.id = %s", [pi, s["id"]], f"{s['bill_no']} {a}"
+        if slot != slot_e:
+            # 起号、止号一个是第一 SN、一个是第二 SN：不是同一套流水
+            raise biz(ErrorCode.DELETE_RANGE_INVALID)
+        if slot == rules.SLOT2:
+            # 第二 SN：按第二前缀下的流水取其间的号（同一物料行、同一第二前缀与流水归属 PI），号池按件删
+            if (
+                e["s2_pi"] != s["s2_pi"]
+                or e["s2_prefix"] != s["s2_prefix"]
+                or (e["bill_no"], e["bill_seq"]) != (s["bill_no"], s["bill_seq"])
+                or e["s2_seq"] < s["s2_seq"]
+            ):
+                raise biz(ErrorCode.DELETE_RANGE_INVALID)
+            return (
+                "i.pi_no = %s AND i.origin = 'GEN' AND i.bill_no = %s AND i.bill_seq = %s AND i.id IN "
+                "(SELECT x2.item_id FROM sn_item_sub x2 WHERE x2.seq_pi_no = %s AND x2.seq_prefix = %s "
+                "AND x2.seq_dec BETWEEN %s AND %s)",
+                [pi, s["bill_no"], s["bill_seq"], s["s2_pi"], s["s2_prefix"], s["s2_seq"], e["s2_seq"]],
+                f"{s['bill_no']}/{s['bill_seq']} {rules.slot_text(rules.SLOT2)}{a}~{b}",
+            )
         if (
             e["seq_pi_no"] != s["seq_pi_no"]
             # 一个 PI 可以有多个前缀（按单据选规则）：起止号须同一前缀，否则流水相同的别的前缀的号也会落进范围
@@ -126,6 +143,23 @@ def _target(
         args += [no, seq, seq]
     desc = " ".join(nos + [f"{k[0]}/{k[1]}" for k in keys])
     return "i.pi_no = %s AND (" + " OR ".join(ors) + ")", args, desc
+
+
+def _by_sn(pi: str, sn: str) -> tuple[dict, int]:
+    """按完整 SN 找本 PI 下的号：先按第一 SN（号池），没有时按第二 SN（双 SN，2026-12-28）。返回（号池的这一行，
+    SLOT1 / SLOT2）；按第二 SN 找到时另带 s2_pi、s2_prefix、s2_seq（第二 SN 的流水归属 PI、前缀、十进制流水）。"""
+    row = db.one("SELECT * FROM sn_item WHERE sn = %s AND pi_no = %s", sn, pi)
+    if row is not None:
+        return row, rules.SLOT1
+    row = db.one(
+        "SELECT i.*, s.seq_pi_no s2_pi, s.seq_prefix s2_prefix, s.seq_dec s2_seq FROM sn_item_sub s "
+        "JOIN sn_item i ON i.id = s.item_id WHERE s.sn2 = %s AND i.pi_no = %s",
+        sn,
+        pi,
+    )
+    if row is None:
+        raise biz(ErrorCode.DELETE_SN_NOT_FOUND, pi=pi, sn=sn)
+    return row, rules.SLOT2
 
 
 def import_scope(import_no: str, bills: list[str]) -> tuple[str, list]:
@@ -610,7 +644,8 @@ def _execute(
 def deleted(pi_in: str | None, limit: int = 200, facs: tuple[str, ...] | None = None) -> list[dict]:
     """删号记录（新的在前）：每次删除一行，删除单号、枚数、起止号、原因、操作人与时间。
     facs = 授权范围（None = 全部，系统管理员）：只算范围内的号（删除时号上的组织；待分配的按所在单据的组织，
-    与 SN 查询同一口径），范围内一枚都没有的删除单不列出。"""
+    与 SN 查询同一口径），范围内一枚都没有的删除单不列出。
+    双 SN 另给第二 SN 的起止号 start_sn2 / end_sn2（同一口径；没有第二 SN 为 None，2026-12-28）。"""
     pi = util.trim(pi_in)
     fsql, fargs = factories.item_scope_sql(facs)
     rows = db.all(
@@ -622,11 +657,30 @@ def deleted(pi_in: str | None, limit: int = 200, facs: tuple[str, ...] | None = 
         *fargs,
         min(max(limit, 1), 500),
     )
+    nos = [r["del_no"] for r in rows]
+    dsql, dargs = factories.item_scope_sql(facs, "d.")
+    subs = (
+        {
+            r["del_no"]: r
+            for r in db.all(
+                f"SELECT x.del_no, {util.sn_min('x.sn2')} a2, {util.sn_max('x.sn2')} b2 FROM sn_item_sub_deleted x "
+                f"JOIN sn_item_deleted d ON d.id = x.item_id WHERE x.del_no IN ({marks(len(nos))}) AND d.pi_no = %s"
+                f"{dsql} GROUP BY x.del_no",
+                *nos,
+                pi,
+                *dargs,
+            )
+        }
+        if nos
+        else {}
+    )
     return [
         {
             "del_no": r["del_no"],
             "start_sn": r["start_sn"],
             "end_sn": r["end_sn"],
+            "start_sn2": (subs.get(r["del_no"]) or {}).get("a2"),
+            "end_sn2": (subs.get(r["del_no"]) or {}).get("b2"),
             "qty": int(r["qty"]),
             "bills": (r["bills"] or "").split(","),
             "deleted_by": r["deleted_by"],

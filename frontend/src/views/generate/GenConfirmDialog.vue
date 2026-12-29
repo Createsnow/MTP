@@ -3,9 +3,11 @@
     <template v-if="preview?.generatable">
       <!-- 重号（2026-12-15）：本批里与已有号（生成 / 导入）或本批前面的号相同的号，列出具体号段；可跳过这些号继续生成
            （后面的号补足数量），或取消回去改规则 / 前缀。重号占比超过 SN_DUP_WARN_PERCENT 时另提示建议更换前缀（不拦） -->
+      <!-- 第二 SN 跟随第一 SN 时第二前缀下已有号的流水（dup.taken2_qty，2026-12-28）与重号一起列出、一起跳过 -->
       <el-alert v-if="dup.qty" type="error" :closable="false" show-icon class="usage"
-        :title="t('dupSn.title', { n: num(dup.qty), percent: dup.percent })">
+        :title="t(dup.taken2_qty === dup.qty ? 'dupSn.titleTaken2' : 'dupSn.title', { n: num(dup.qty), percent: dup.percent })">
         <div>{{ t("dupSn.hint") }}</div>
+        <div v-if="dup.taken2_qty">{{ t("dupSn.taken2Hint", { n: num(dup.taken2_qty) }) }}</div>
         <div v-if="dup.warn" class="dup-warn">{{ t("dupSn.warn", { percent: dup.percent, limit: dup.warn_percent }) }}</div>
         <div class="dup-list">
           <div v-for="(g, i) in dup.segments" :key="i" class="sn-mono">{{ segText(g, t) }}</div>
@@ -16,6 +18,9 @@
       <!-- 手动起止号：提示用了多少个空闲流水、溢出多少枚从最大号之后接着编 -->
       <el-alert v-if="preview.seq?.mode === 'RANGE'" :type="preview.overflow_qty ? 'warning' : 'info'" :closable="false" show-icon class="usage"
         :title="t('generate.seqUsage', { start: preview.seq.start, end: preview.seq.end, used: num(preview.range_qty), gap: num(preview.gap_qty || 0), over: num(preview.overflow_qty), next: overflowFrom })" />
+      <!-- 双 SN 第二 SN 独立编号、指定起止号：同样提示用了多少个空闲流水、溢出多少枚从第二前缀最大号之后接着编 -->
+      <el-alert v-if="preview.dual && preview.seq2?.mode === 'RANGE' && preview.sub" :type="preview.sub.overflow_qty ? 'warning' : 'info'" :closable="false" show-icon class="usage"
+        :title="t('generate.seq2Usage', { start: preview.seq2.start, end: preview.seq2.end, used: num(preview.sub.range_qty || 0), gap: num(preview.sub.gap_qty || 0), over: num(preview.sub.overflow_qty || 0), next: overflowFrom2 })" />
       <!-- 附件项次相同（不分单据）：提示同一项次内按单据勾选先后、单据内按 ERP行号生成（不拦截） -->
       <el-alert v-if="dups.length" type="warning" :closable="false" show-icon class="usage" :title="t('generate.attachDupHint')">
         <!-- 单据多时提示很长：限高、框内滚动，不把表格和按钮挤下去 -->
@@ -91,8 +96,12 @@
             <div v-for="(g, i) in segsOf(row)" :key="i" class="sn-mono">{{ g.end_sn }}</div>
           </template>
         </el-table-column>
-        <!-- 双 SN：第二 SN 的起止号（第二前缀下从最大号之后接着编，同一物料行内第 i 个对第 i 个） -->
-        <el-table-column v-if="preview.dual" :label="t('generate.dual.sn2Range')" min-width="220">
+        <!-- 双 SN：第二 SN 的起止号（同一物料行内第 i 个对第 i 个）；表头注明第二 SN 的流水（跟随第一 SN / 独立编号） -->
+        <el-table-column v-if="preview.dual" :label="t('generate.dual.sn2Range')" min-width="240">
+          <template #header>
+            <div>{{ t("generate.dual.sn2Range") }}</div>
+            <div class="muted mode">{{ seq2Label }}</div>
+          </template>
           <template #default="{ row }">
             <div v-for="(g, i) in row.sub?.seg_list || []" :key="i" class="sn-mono">{{ g.start_sn }} ~ {{ g.end_sn }}</div>
           </template>
@@ -163,6 +172,20 @@ const overflowFrom = computed(() => {
   if (p?.seq?.mode !== "RANGE") return 0;
   return p.tail_from ?? Math.max(Number(p.base_last_seq) || 0, Number(p.seq.end) || 0) + 1;
 });
+/** 第二 SN 指定起止号时溢出部分从哪个十进制流水起编（后台 sub.tail_from）。 */
+const overflowFrom2 = computed(() => {
+  const p = props.preview;
+  if (p?.seq2?.mode !== "RANGE" || !p.sub) return 0;
+  return p.sub.tail_from ?? Math.max(Number(p.sub.base_last_seq) || 0, Number(p.seq2.end) || 0) + 1;
+});
+/** 第二 SN 的流水（列头第二行）；旧预演没带 seq2 时按独立编号、从最大号之后。 */
+const seq2Label = computed(() => {
+  const v = props.preview?.seq2 || { mode: "MAX" };
+  if (v.mode === "FOLLOW") return t("generate.seq2ModeFollow");
+  if (v.mode !== "RANGE") return t("generate.seq2ModeMax");
+  if (v.gaps?.length) return t("generate.seq2ModeRangeGaps", { start: v.start, end: v.end ?? v.start, n: v.gaps.length });
+  return t("generate.seq2ModeRange", { start: v.start, end: v.end ?? v.start });
+});
 /** 号来源的名称 */
 function srcLabel(src: string): string {
   const labels: Record<string, string> = {
@@ -201,4 +224,5 @@ watch(() => props.modelValue, (open) => { if (open) unlocked.value = false; });
 .dup-warn { color: var(--el-color-danger); font-weight: 600; margin-top: 4px; }
 .dup-list { max-height: 160px; overflow: auto; margin: 6px 0; }
 .muted { color: var(--app-muted); }
+.mode { font-weight: normal; font-size: 12px; }
 </style>
