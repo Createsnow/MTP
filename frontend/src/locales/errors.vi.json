@@ -171,6 +171,7 @@
   "IMPORT_HAS_ISSUES": "Có {count} dòng không thể nhập nên toàn bộ tệp chưa được nhập; vui lòng sửa rồi nhập lại",
   "IMPORT_NOT_FOUND": "Phiếu nhập {import_no} không tồn tại hoặc đã bị xóa",
   "IMPORT_CONFLICT": "SN {sn} vừa được tạo hoặc nhập nên toàn bộ tệp chưa được nhập; vui lòng kiểm tra lại rồi nhập",
+  "IMPORT_PI_CHANGED": "PI của chứng từ {bill_no} vừa đổi thành {pi}; tệp chưa được nhập {'|'} Gợi ý: kiểm tra lại rồi nhập",
   "TR_SCOPE_INVALID": "Phạm vi chuyển chỉ có thể là cả chứng từ hoặc theo mã vật tư (một hoặc nhiều mã vật tư)",
   "TR_MATERIAL_REQUIRED": "Hãy chọn ít nhất một mã vật tư khi chuyển theo mã vật tư",
   "TR_LINE_MODE_INVALID": "Mã vật tư chỉ có thể chuyển toàn bộ, theo dải số hoặc theo số lượng",

@@ -1,6 +1,8 @@
-"""SN 导入：系统定的固定模板（PI、单据编号、附件项次、物料编码、ERP行号、完整 SN、流水位数、进制位数、流水号、
-十进制流水号、米数、产品单位、生产组织编号、生产组织，与分配页「已分配」下载的列相同；流水号、米数、产品单位、
-生产组织编号选填，流水号不填时按十进制流水号换算；客户编码不在模板里，取单据的），按列名认列、顺序不限、其他列不读；
+"""SN 导入：系统定的固定模板（2026-12-29 起 9 列：生产订单号、附件项次、物料编码、完整 SN、流水位数、进制位数、
+SN1十进制流水号、SN2、SN2十进制流水号；物料行按 生产订单号 + 物料编码 + 附件项次 找，PI、生产组织按单据带出）；
+旧模板的列（PI、ERP行号、流水号、米数、产品单位、生产组织编号、生产组织，即分配页「已分配」下载的 15 列）文件里有时
+照旧读、照旧检查（本文件多数用例按旧模板的 15 列造文件，守住旧文件的导入结果不变）；客户编码不在模板里，取单据的；
+按列名认列、顺序不限、其他列不读；
 逐行按订单快照检查（PI、单据、ERP行号、物料编码、附件项次、生产组织须与单据一致；单据已有生成或已分配的号不能导入），
 先检查后确定导入，有一行不能导入整个文件不导入；
 导入的号进号池（待分配，号池结构不变：单据序号 0，行号、流水号等在导入记录），之后生成撞上导入的号整次回滚；
@@ -18,7 +20,10 @@ from app.core.encoding import DEFAULT_CHARSETS
 from app.modules.sn.services import sn_export
 from app.modules.sn.services.sn_import import HEADERS as FULL
 
-#: rec 的字段 → 列名
+#: 旧模板（2026-12-29 精简前）的 15 列 = 分配页「已分配」下载的列；xlsx 默认按它造文件
+LEGACY = list(sn_export.FILE_HEADERS)
+
+#: rec 的字段 → 列名（旧模板）
 COL = {
     "pi": "PI",
     "bill": "单据编号",
@@ -36,6 +41,8 @@ COL = {
     "org_name": "生产组织",
     "sn2": "第二SN",
 }
+#: rec 的字段 → 列名（2026-12-29 起的模板里改了名或新增的列；其余列名同旧模板）
+NEW_COL = {"bill": "生产订单号", "dec": "SN1十进制流水号", "sn2": "SN2", "dec2": "SN2十进制流水号"}
 #: 别名列 → 字段
 ALIAS = {
     "SN": "sn",
@@ -47,7 +54,7 @@ ALIAS = {
     "单据行号": "seq",
     "十进制流水": "dec",
 }
-ALIAS |= {f"* {v}": k for k, v in COL.items()} | {f"＊{v}": k for k, v in COL.items()}
+ALIAS |= {f"* {v}": k for k, v in (COL | NEW_COL).items()} | {f"＊{v}": k for k, v in (COL | NEW_COL).items()}
 
 
 def dec_of(serial: str, base: str) -> str:
@@ -82,15 +89,16 @@ def rec(pi, bill, sn, org, **kw) -> dict:
     return r
 
 
-def xlsx(*rows, headers=FULL) -> bytes:
-    """rows 为 rec 的 dict（按 headers 的列名取值；不是模板列名的按原样作键）；headers = None 不写表头。"""
-    by_name = {v: k for k, v in COL.items()} | ALIAS
+def xlsx(*rows, headers=LEGACY) -> bytes:
+    """rows 为 rec 的 dict（按 headers 的列名取值；不是模板列名的按原样作键）；headers = None 不写表头。
+    默认按旧模板的 15 列（守住旧文件的导入结果）；按现在的模板造文件传 headers=FULL。"""
+    by_name = {v: k for k, v in COL.items()} | {v: k for k, v in NEW_COL.items()} | ALIAS
     wb = Workbook()
     ws = wb.active
     if headers is not None:
         ws.append(list(headers))
     for r in rows:
-        ws.append([r.get(by_name.get(h, h)) for h in headers or FULL])
+        ws.append([r.get(by_name.get(h, h)) for h in headers or LEGACY])
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -139,8 +147,10 @@ def get_bytes(api, path: str, token: str) -> bytes:
 
 
 def test_template_marks_required_columns(w, api, sql):
-    """模板：必填列名前带 *、标红并带批注；第二张表「填写说明」逐列写明是否必填、要求与示例；
-    下载的模板直接填好就能导入（表头里的 * 不参与比较）。"""
+    """模板（2026-12-29 起 11 列，米数、产品单位放在最后）：必填列名前带 *、标红并带批注；第二张表「填写说明」
+    逐列写明是否必填、要求与示例，再列出可另加的旧模板的另 5 列（都选填）；下载的模板直接填好就能导入（表头里的 *
+    不参与比较）：PI、ERP行号、生产组织按单据带出，流水号按十进制流水号换算，产品单位没填按物料行带出（这一行没有，
+    为空）。分配页「已分配」下载的列不随模板变。"""
     import openpyxl
 
     content = get_bytes(api, "/api/sn-import/template", w.admin)
@@ -149,21 +159,17 @@ def test_template_marks_required_columns(w, api, sql):
     ws = wb["SN导入"]
     head = [c.value for c in ws[1]]
     assert head == [
-        "*PI",
-        "*单据编号",
+        "*生产订单号",
         "*附件项次",
         "*物料编码",
-        "*ERP行号",
         "*完整 SN",
         "*流水位数",
         "*进制位数",
-        "流水号",
-        "*十进制流水号",
+        "*SN1十进制流水号",
+        "SN2",
+        "SN2十进制流水号",
         "米数",
         "产品单位",
-        "生产组织编号",
-        "*生产组织",
-        "第二SN",
     ]
     assert ws.max_row == 1, "只有表头，没有示例数据行"
     reds = {c.value for c in ws[1] if c.font.color is not None and c.font.color.rgb.endswith("C00000")}
@@ -173,17 +179,27 @@ def test_template_marks_required_columns(w, api, sql):
     assert guide[0] == ("列名", "是否必填", "填写要求", "示例")
     req = {r[0]: r[1] for r in guide[1 : len(FULL) + 1]}
     assert req == {h.lstrip("*"): "必填" if h.startswith("*") else "选填" for h in head}
+    # 可另加的列：旧模板的另 5 列，都选填
+    at = next(i for i, r in enumerate(guide) if str(r[0] or "").startswith("可另加的列"))
+    extra = {r[0]: r[1] for r in guide[at + 1 : at + 6]}
+    assert extra == dict.fromkeys(["PI", "ERP行号", "流水号", "生产组织编号", "生产组织"], "选填")
+    assert guide[at + 6] == (None, None, None, None), "旧模板的列之后空一行再写说明"
+    assert any(str(r[0] or "").startswith("5. 米数、产品单位逐行处理") for r in guide[at + 7 :]), "说明里写了带出"
     # 用模板的表头（带 *）直接导入
     org, pi, bill = mk(w, ("M1", 1))
     a = uid("SA")
-    wb["SN导入"].append([rec(pi, bill, a, org).get({v: k for k, v in COL.items()}[h.lstrip("*")]) for h in head])
+    by_name = {v: k for k, v in (COL | NEW_COL).items()}
+    wb["SN导入"].append([rec(pi, bill, a, org).get(by_name[h.lstrip("*")]) for h in head])
     out = io.BytesIO()
     wb.save(out)
     r = ok(check(api, out.getvalue(), w.admin))
-    assert (r["total"], r["ok"]) == (1, 1), str(r)
+    assert (r["total"], r["ok"], r["pis"], r["bills"]) == (1, 1, 1, 1), str(r)
     ok(run(api, out.getvalue(), w.admin))
-    assert sql.count("SELECT COUNT(*) FROM sn_import_item WHERE sn = %s", a) == 1
-    assert FULL == [
+    x = sql.one("SELECT * FROM sn_import_item WHERE sn = %s", a)
+    got = (x["pi_no"], x["bill_seq"], x["factory_code"], x["serial_text"], x["seq_dec"], x["length_text"], x["unit"])
+    assert got == (pi, 1, org, "000001", 1, "100", ""), got
+    assert [h.lstrip("*") for h in head] == FULL
+    assert LEGACY == [
         "PI",
         "单据编号",
         "附件项次",
@@ -199,8 +215,7 @@ def test_template_marks_required_columns(w, api, sql):
         "生产组织编号",
         "生产组织",
         "第二SN",
-    ]
-    assert sn_export.FILE_HEADERS == FULL, "模板的列与分配页「已分配」下载的列完全相同（最后一列第二SN，2026-11-30）"
+    ], "分配页「已分配」下载的列不随模板变（仍为精简前的 15 列，2026-12-29）"
 
 
 def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
@@ -246,10 +261,10 @@ def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
         rec(pi, bill, uid("S"), org, serial="", dec="42"),  # 30 流水号不填：按十进制流水号换算
         rec(pi, bill, uid("S"), "", org_name=f"组织{org}"),  # 31 生产组织编号不填：按生产组织名称对照
         rec(pi, bill, uid("S"), "", org_name="别的组织"),  # 32 没填编号、生产组织名称与单据不符
-        rec(pi, bill, uid("S"), org, org_name=""),  # 33 生产组织为空
+        rec(pi, bill, uid("S"), org, org_name=""),  # 33 生产组织为空：2026-12-29 起选填，按单据带出，可导入
     ]
     r = ok(check(api, xlsx(*rows), w.admin))
-    assert (r["total"], r["ok"], r["bad"], r["importable"]) == (31, 6, 25, False), str(r)
+    assert (r["total"], r["ok"], r["bad"], r["importable"]) == (31, 7, 24, False), str(r)
     assert codes(r) == {
         3: ["FILE_DUP"],
         4: ["IN_POOL"],
@@ -275,7 +290,6 @@ def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
         28: ["DEC_OVERFLOW"],
         29: ["DEC_INVALID"],
         32: ["ORG_MISMATCH"],
-        33: ["EMPTY"],
     }, codes(r)
     assert issue(r, 3)["params"] == {"row": 2}
     assert issue(r, 7)["params"] == {"column": "sn"}
@@ -295,14 +309,13 @@ def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):
     assert issue(r, 27)["params"] == {"serial": "000002", "dec": 2}
     assert issue(r, 28)["params"] == {"base": 10, "len": 6, "max": 999999}
     assert issue(r, 32)["params"] == {"bill_no": bill, "factory": f"{org} 组织{org}"}
-    assert issue(r, 33)["params"] == {"column": "org_name"}
     rej = run(api, xlsx(*rows), w.admin)
     assert (rej.status, rej.code) == (400, "IMPORT_HAS_ISSUES"), str(rej)
     assert sql.count("SELECT COUNT(*) FROM sn_import_item WHERE sn IN (%s, %s)", a, "123456789012") == 0
     assert sql.count(
         "SELECT COUNT(*) FROM sn_audit WHERE action = 'SN_IMPORT' AND result = 'FAIL' AND operator = 'admin' "
         "AND error_msg LIKE %s",
-        "%25 行不能导入%",
+        "%24 行不能导入%",
     )
 
 
@@ -510,9 +523,10 @@ def test_imported_sns_count_like_generated(w, api, sql):
 
 
 def test_imported_values_override_k3(w, api, sql):
-    """导入列里有的值都带到生成页，覆盖金蝶值：这一行导入的米数、产品单位（填了的只有一种值时）作为该行的米数、
+    """导入列里有的值都带到生成页，覆盖金蝶值：这一行导入的米数、产品单位（只有一种值时）作为该行的米数、
     产品单位（来源 IMPORT），生成剩下的额度也用它；导入时米数不再与金蝶比（不报米数不符）。
-    这一行导入的值不止一种时不带，保留原来的值；没填的行不算。"""
+    这一行导入的值不止一种时不带，保留原来的值。没填的行按物料行带出（2026-12-29 起，逐行）：第 1 行的第二枚
+    产品单位没填，带出金蝶的「条」，与第一枚的 M 不同，这一行产品单位不止一种，生成页仍用金蝶值。"""
     org, pi, bill = mk(w, ("M1", 3, "100", "1", "条"), ("M2", 3, "", "2"), ("M3", 3, "", "3", "个"))
     rows = [
         rec(pi, bill, uid("LN"), org, length="150", unit="M"),
@@ -527,7 +541,7 @@ def test_imported_values_override_k3(w, api, sql):
     ls = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))["bills"][0]["lines"]
     got = {x["seq"]: (x["length"], x["length_source"], x["unit"], x["unit_source"]) for x in ls}
     assert got == {
-        1: ("150", "IMPORT", "M", "IMPORT"),
+        1: ("150", "IMPORT", "条", "K3"),
         2: ("120", "IMPORT", "M", "IMPORT"),
         3: ("", "EMPTY", "个", "K3"),
     }
@@ -547,6 +561,81 @@ def test_imported_values_override_page_fill(w, api, sql):
     assert line() == ("150", "IMPORT", "M", "IMPORT")
     ok(api.post(f"/api/sn-import/imports/{no}/delete", {}, w.admin))
     assert line() == ("80", "MANUAL", "m", "MANUAL")
+
+
+def test_blank_length_unit_follow_line(w, api, sql):
+    """米数、产品单位（2026-12-29 列入模板，放在最后）逐行取：填了用填的；没填（或文件里没有这一列）按物料行带出——
+    生成页这一行显示的值：这一行导入的号的值只有一种时用它，否则页面填写值，再否则金蝶值；物料行也没有则为空。
+    带出的值与填的同样写入导入记录与号池，推送 MES 的 length 就是它（物料行没有米数的仍为 null）。"""
+    org, pi, bill = mk(
+        w,
+        ("M1", 5, "100", "1", "条"),  # 1 金蝶有米数、产品单位
+        ("M2", 5, "100", "2"),  # 2 生成页填写了米数 80、产品单位 m
+        ("M3", 5, "", "3"),  # 3 都没有
+        ("M4", 5, "100", "4", "条"),  # 4 之前导入过 130 / KG
+    )
+    w.enable_mes(org)
+    ok(api.put("/api/orders/length", m(bill_no=bill, seq=2, value="80"), w.admin))
+    ok(api.put("/api/orders/unit", m(bill_no=bill, seq=2, value="m"), w.admin))
+    first = rec(pi, bill, uid("P"), org, material="M4", attach="4", serial="000009", length="130", unit="KG")
+    ok(run(api, xlsx(first, headers=FULL), w.admin))
+
+    def shown() -> dict:
+        ls = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))["bills"][0]["lines"]
+        return {x["seq"]: (x["length"], x["unit"]) for x in ls}
+
+    before = shown()
+    assert before == {1: ("100", "条"), 2: ("80", "m"), 3: ("", ""), 4: ("130", "KG")}, before
+    a, b, c, d, e = (uid(f"S{i}") for i in range(5))
+    # 你给的 9 列（没有米数、产品单位两列）：都按物料行带出
+    nine = [
+        rec(pi, bill, a, org),
+        rec(pi, bill, b, org, material="M2", attach="2", serial="000002"),
+        rec(pi, bill, c, org, material="M3", attach="3", serial="000003"),
+        rec(pi, bill, d, org, material="M4", attach="4", serial="000004"),
+    ]
+    ok(run(api, xlsx(*nine, headers=FULL[:9]), w.admin))
+    # 11 列：米数填了用填的（覆盖），产品单位没填按物料行带出
+    ok(run(api, xlsx(rec(pi, bill, e, org, serial="000005", length="120", unit=""), headers=FULL), w.admin))
+    got = {
+        x["sn"]: (x["length_text"], x["unit"])
+        for x in sql.all("SELECT sn, length_text, unit FROM sn_import_item WHERE bill_no = %s", bill)
+    }
+    assert {k: got[k] for k in (a, b, c, d, e)} == {
+        a: ("100", "条"),
+        b: ("80", "m"),
+        c: (None, ""),
+        d: ("130", "KG"),
+        e: ("120", "条"),
+    }, got
+    # 与导入前生成页显示的一致；号池的米数同导入记录
+    assert all((got[x][0] or "", got[x][1]) == before[i] for i, x in enumerate((a, b, c, d), 1))
+    pool = {x["sn"]: x["length_text"] for x in sql.all("SELECT sn, length_text FROM sn_item WHERE bill_no = %s", bill)}
+    assert all(pool[x] == got[x][0] for x in got), pool
+    # 导入页明细列出米数、产品单位（含带出的）
+    listed = {x["sn"]: (x["length"], x["unit"]) for x in ok(api.get(f"/api/sn-import/items?pi={pi}", w.admin))["items"]}
+    assert {k: listed[k] for k in (a, c, e)} == {a: ("100", "条"), c: ("", ""), e: ("120", "条")}, listed
+    w.allocate(pi, lines=[(bill, 0)])
+    w.push()
+    sent = {i["sn"]: i for x in MES.received if x["batch"].get("pi") == pi for i in x["batch"].get("items") or []}
+    assert [sent[x]["length"] for x in (a, b, c, d, e)] == ["100", "80", None, "130", "120"]
+
+
+def test_blank_length_follows_line_for_transfer(w, api, sql):
+    """导入时米数没填、按物料行带出的号（2026-12-29），转移时与填了米数的号一样核对米数：
+    目标行米数不同（含目标行没有米数）不能转，相同的照常转。"""
+    org, pi, bill = mk(w, ("M1", 3))
+    a = uid("SA")
+    ok(run(api, xlsx(rec(pi, bill, a, org), headers=FULL[:9]), w.admin))
+    assert sql.one("SELECT length_text FROM sn_item WHERE sn = %s", a)["length_text"] == "100"
+    w.allocate(pi)
+    org_b = w.org(uid("O")[:10])
+    _, to_pi, empty = mk(w, ("M1", 3, ""), org=org_b)
+    r = api.post("/api/transfers", bill_body(pi, bill, empty, org_b, to_pi=to_pi), w.admin)
+    assert r.code == "TR_LENGTH_MISMATCH", str(r)
+    _, to_pi2, same = mk(w, ("M1", 3), org=org_b)
+    ok(api.post("/api/transfers", bill_body(pi, bill, same, org_b, to_pi=to_pi2), w.admin))
+    assert sql.one("SELECT bill_no FROM sn_item WHERE sn = %s", a)["bill_no"] == same
 
 
 def test_import_counts_as_generated_today(w, api, sql):
@@ -905,45 +994,55 @@ def test_bad_files_and_headers(w, api):
     assert check(api, b"not an xlsx", w.admin).code == "IMPORT_FILE_INVALID"
     assert check(api, b"", w.admin).code == "IMPORT_EMPTY"
     assert check(api, xlsx(), w.admin).code == "IMPORT_EMPTY"
-    required = "PI、单据编号、附件项次、物料编码、ERP行号、完整 SN、流水位数、进制位数、十进制流水号、生产组织"
-    optional = "流水号、米数、产品单位、生产组织编号、第二SN"
+    required = "生产订单号、附件项次、物料编码、完整 SN、流水位数、进制位数、SN1十进制流水号"
+    optional = "SN2、SN2十进制流水号、米数、产品单位、PI、ERP行号、流水号、生产组织编号、生产组织"
     one = rec("P", "B", "S", "O")
-    # 按列名认列：缺了必填的列（含改了列名的）列出缺哪几列
+    # 按列名认列：缺了必填的列（含改了列名的）列出缺哪几列；旧模板的文件同样
     for head, missing in (
-        ([h for h in FULL if h != "ERP行号"], "ERP行号"),
+        ([h for h in FULL if h != "附件项次"], "附件项次"),
         # 程序统一用「物料编码」：「料号」不是别名，按其他列不读
         (["料号" if h == "物料编码" else h for h in FULL], "物料编码"),
-        ([h for h in FULL if h not in ("附件项次", "十进制流水号")], "附件项次、十进制流水号"),
-        ([h for h in FULL if h != "生产组织"], "生产组织"),
-        (["PI", "单据", *FULL[2:]], "单据编号"),
+        ([h for h in FULL if h not in ("附件项次", "SN1十进制流水号")], "附件项次、SN1十进制流水号"),
+        # 2026-12-29 列名定为「SN1十进制流水号」：样表里的「SN1流水号(十进制)」不是别名
+        (["SN1流水号(十进制)" if h == "SN1十进制流水号" else h for h in FULL], "SN1十进制流水号"),
+        (["单据", *FULL[1:]], "生产订单号"),
         (["备注"], required),
+        ([h for h in LEGACY if h != "十进制流水号"], "SN1十进制流水号"),
     ):
         r = check(api, xlsx(one, headers=head), w.admin)
         assert (r.code, r["params"]) == (
             "IMPORT_HEADER_INVALID",
             {"missing": missing, "required": required, "optional": optional},
         ), head
-    # 同一列出现两次（含别名）
+    # 同一列出现两次（含别名、旧列名）
     for head, col in (
-        ([*FULL, "PI"], "PI"),
+        ([*FULL, "单据编号"], "生产订单号"),
         ([*FULL, "SN"], "完整 SN"),
         ([*FULL, "物料编号"], "物料编码"),
-        ([*FULL, "十进制流水"], "十进制流水号"),
-        ([*FULL, "行号"], "ERP行号"),
+        ([*FULL, "十进制流水号"], "SN1十进制流水号"),
+        ([*FULL, "第二SN"], "SN2"),
+        ([*FULL, "SN2十进制流水号"], "SN2十进制流水号"),
+        ([*LEGACY, "PI"], "PI"),
+        ([*LEGACY, "十进制流水"], "SN1十进制流水号"),
+        ([*LEGACY, "行号"], "ERP行号"),
     ):
         r = check(api, xlsx(one, headers=head), w.admin)
         assert (r.code, r["params"]) == ("IMPORT_HEADER_DUPLICATE", {"column": col}), head
-    # 选填列可以没有；换了顺序、夹着其他列、别名、大小写和空白不同都能读
+    # 选填列可以没有；换了顺序、夹着其他列、别名、大小写和空白不同都能读；旧模板的列名照样认
     for head in (
-        [h for h in FULL if h not in ("流水号", "米数", "产品单位", "生产组织编号", "第二SN")],
+        [h for h in FULL if h not in ("SN2", "SN2十进制流水号")],
         list(reversed(FULL)),
         ["备注", *FULL, "说明"],
         [ALIASED.get(h, h) for h in FULL],
-        ["单据行号" if h == "ERP行号" else h for h in FULL],
         [f"* {h}" if i % 2 else f"＊{h}" for i, h in enumerate(FULL)],
+        LEGACY,
+        list(reversed(LEGACY)),
+        [ALIASED.get(h, h) for h in LEGACY],
+        ["单据行号" if h == "ERP行号" else h for h in LEGACY],
     ):
         r = check(api, xlsx(one, headers=head), w.admin)
         assert r.status == 200 and r["total"] == 1, (head, str(r))
+        assert codes(r) == {2: ["BILL_NOT_FOUND"]}, (head, str(r))
 
 
 ALIASED = {
@@ -951,16 +1050,19 @@ ALIASED = {
     "物料编码": "物料编号",
     "PI": " pi ",
     "单据编号": "单据 编号",
+    "生产订单号": "单据编号",
     "十进制流水号": "十进制流水",
+    "SN1十进制流水号": "十进制流水号",
     "ERP行号": "行号",
+    "SN2": "第二SN",
 }
 
 
 def test_columns_found_by_name_in_any_order(w, api, sql):
-    """按列名取值（不按位置）；只在其他列有内容的行跳过；导入记录的行号为文件里的行号。"""
+    """按列名取值（不按位置）；只在其他列有内容的行跳过；导入记录的行号为文件里的行号（旧模板的 15 列倒过来）。"""
     org, pi, bill = mk(w, ("M1", 2))
     a, b = uid("SA"), uid("SB")
-    head = ["备注", *reversed(FULL)]
+    head = ["备注", *reversed(LEGACY)]
     content = xlsx(
         rec(pi, bill, a, org, serial="000001") | {"备注": "说明 1"},
         {"备注": "只有备注"},
@@ -973,11 +1075,12 @@ def test_columns_found_by_name_in_any_order(w, api, sql):
     rows = sql.all(
         "SELECT sn, row_no, serial_text, length_text FROM sn_import_item WHERE sn IN (%s, %s) ORDER BY row_no", a, b
     )
+    # 第 4 行米数留空：按物料行带出（金蝶 100，2026-12-29）
     assert [(x["sn"], x["row_no"], x["serial_text"], x["length_text"]) for x in rows] == [
         (a, 2, "000001", "100"),
-        (b, 4, "000002", None),
+        (b, 4, "000002", "100"),
     ]
-    assert sql.scalar("SELECT length_text FROM sn_item WHERE sn = %s", b) is None
+    assert sql.scalar("SELECT length_text FROM sn_item WHERE sn = %s", b) == "100", "号池的米数同导入记录"
 
 
 def test_delete_whole_import_any_status(w, api, sql):
@@ -1160,8 +1263,8 @@ def test_import_reads_ledger_suspend_as_committed(w, api, sql, monkeypatch):
 def test_dual_pi_import_carries_sn2_through_delivery_and_delete(w, api, sql):
     """双 SN 的 PI 导入（2026-11-30）：第二SN 写入 sn_item_sub（前缀空串、流水 = 导入记录 id、规则版本 0、
     gen_batch = 导入单号）并登记全公司 SN 唯一；列表带第二SN；分配后推送给 MES 的明细 sn2 有值（字段、顺序不变）；
-    已分配下载的列与导入模板相同；再导入报已导入；整单删除连同第二SN 一起移除，之后可重新导入；
-    第二SN 撞号时登记查到的来源为导入（生成撞上它报 GEN_IMPORTED_SN）。"""
+    已分配下载的列为旧模板的 15 列（最后一列第二SN，不随模板变）；再导入报已导入；整单删除连同第二SN 一起移除，
+    之后可重新导入；第二SN 撞号时登记查到的来源为导入（生成撞上它报 GEN_IMPORTED_SN）。"""
     org, pi, bill = mk(w, ("M1", 3))
     w.enable_mes(org)
     ok(api.post("/api/generate/dual", m(pi_no=pi, dual=True), w.admin))
@@ -1203,9 +1306,9 @@ def test_dual_pi_import_carries_sn2_through_delivery_and_delete(w, api, sql):
     assert (sent[a]["sn2"], sent[b]["sn2"]) == (a2, b2)
     assert list(sent[a])[-1] == "sn2"
     assert MES.store[org][a]["sn2"] == a2
-    # 已分配下载：列与导入模板相同（最后一列第二SN）
+    # 已分配下载：列不随模板变（旧模板的 15 列，最后一列第二SN）
     got = xlsx_rows(get_bytes(api, f"/api/export/file?factory_code={org}&pi={pi}&bill_no={bill}", w.admin))
-    assert got[0] == FULL
+    assert got[0] == LEGACY
     assert {r[5]: r[-1] for r in got[1:]} == {a: a2, b: b2}
 
 
@@ -1435,3 +1538,166 @@ def test_rejects_file_that_inflates_too_large(w, api, monkeypatch):
     assert check(api, bomb, w.admin).code == "IMPORT_FILE_INVALID"
     r = ok(check(api, normal, w.admin))
     assert (r["total"], r["ok"]) == (1, 1), str(r)
+
+
+# ---------------------------------------------------------------- 2026-12-29 模板精简为 9 列
+
+
+def test_template_finds_line_by_material_and_attach(w, api, sql):
+    """现在的模板（2026-12-29）没有 ERP行号：按 生产订单号 + 物料编码 + 附件项次 找物料行——只有一行时用它；
+    有几行时不能导入（列出行号），加「ERP行号」列指定后可导入（ERP行号 留空的行照样自动找）；
+    单据没有这个物料、该物料的行都没有附件项次、附件项次对不上时分别报出。PI、生产组织按单据带出。"""
+    org, pi, bill = mk(
+        w,
+        ("M1", 3),  # 1
+        ("M2", 3, "100", "A"),  # 2
+        ("M2", 3, "100", "A"),  # 3：物料、附件项次与第 2 行相同
+        ("M3", 3, "100", ""),  # 4：没有附件项次
+        ("M4", 3, "100", "X"),  # 5
+        ("M4", 3, "100", ""),  # 6：没有附件项次
+    )
+    a, b, c = uid("SA"), uid("SB"), uid("SC")
+    rows = [
+        rec(pi, bill, a, org),  # 2 → 第 1 行
+        rec(pi, bill, uid("S"), org, material="M2", attach="A"),  # 3 对应两行
+        rec(pi, bill, uid("S"), org, material="M9"),  # 4 单据没有这个物料
+        rec(pi, bill, uid("S"), org, material="M3", attach="Z"),  # 5 该物料的行都没有附件项次
+        rec(pi, bill, uid("S"), org, material="M4", attach="Y"),  # 6 附件项次对不上
+        rec(pi, bill, b, org, material="M4", attach="X"),  # 7 → 第 5 行
+    ]
+    r = ok(check(api, xlsx(*rows, headers=FULL), w.admin))
+    assert codes(r) == {
+        3: ["LINE_AMBIGUOUS"],
+        4: ["MATERIAL_NOT_FOUND"],
+        5: ["LINE_NO_ATTACH"],
+        6: ["ATTACH_NOT_FOUND"],
+    }, codes(r)
+    assert issue(r, 3)["params"] == {"bill_no": bill, "material": "M2", "attach": "A", "seqs": "2、3"}
+    assert issue(r, 4)["params"] == {"bill_no": bill, "material": "M9"}
+    assert issue(r, 5)["params"] == {"bill_no": bill, "seq": "4"}
+    assert issue(r, 6)["params"] == {"bill_no": bill, "material": "M4", "attach": "Y", "attaches": "X、—"}
+    assert {x["row"]: x["pi"] for x in r["issues"]} == dict.fromkeys((3, 4, 5, 6), pi), "PI 按单据带出"
+    # 加「ERP行号」列指定第 3 行；ERP行号 留空的行照样自动找
+    content = xlsx(
+        rec(pi, bill, a, org, seq=""),
+        rec(pi, bill, c, org, material="M2", attach="A", seq="3"),
+        rec(pi, bill, b, org, material="M4", attach="X", seq=""),
+        headers=[*FULL, "ERP行号"],
+    )
+    assert ok(check(api, content, w.admin))["importable"]
+    ok(run(api, content, w.admin))
+    got = {
+        x["sn"]: (x["pi_no"], x["bill_seq"], x["cur_bill_seq"], x["factory_code"], x["material_code"], x["attach_no"])
+        for x in sql.all("SELECT * FROM sn_import_item WHERE bill_no = %s", bill)
+    }
+    assert got == {a: (pi, 1, 1, org, "M1", "1"), c: (pi, 3, 3, org, "M2", "A"), b: (pi, 5, 5, org, "M4", "X")}
+    al = ok(api.get(f"/api/allocation/context?pi={pi}", w.admin))
+    assert sorted(x["seq"] for x in al["lines"] if x["bill_no"] == bill and x["imported"]) == [1, 3, 5]
+
+
+def test_old_template_blank_cells_follow_bill(w, api, sql):
+    """旧模板的文件（15 列）：PI、ERP行号、生产组织编号、生产组织（2026-12-29 起都选填）留空的格子按没有这一列处理——
+    PI、生产组织按单据带出，物料行按物料编码、附件项次找；填了的照旧检查。"""
+    org, pi, bill = mk(w, ("M1", 2), ("M2", 2, "100", "2"))
+    a, b = uid("SA"), uid("SB")
+    rows = [
+        rec("", bill, a, "", seq="", org_name=""),
+        rec("", bill, b, "", seq="", material="M2", attach="2", serial="000002", org_name=""),
+    ]
+    r = ok(check(api, xlsx(*rows), w.admin))
+    assert (r["total"], r["ok"], r["pis"]) == (2, 2, 1), str(r)
+    ok(run(api, xlsx(*rows), w.admin))
+    got = {
+        x["sn"]: (x["pi_no"], x["bill_seq"], x["factory_code"])
+        for x in sql.all("SELECT * FROM sn_import_item WHERE bill_no = %s", bill)
+    }
+    assert got == {a: (pi, 1, org), b: (pi, 2, org)}
+    r = ok(check(api, xlsx(rec(uid("PI"), bill, uid("S"), "", seq="2", org_name="")), w.admin))
+    assert codes(r) == {2: ["PI_MISMATCH", "MATERIAL_MISMATCH", "ATTACH_MISMATCH"]}, codes(r)
+
+
+def test_bill_without_pi_cannot_import(w, api, sql):
+    """PI 按单据带出：单据（金蝶）没有 PI 的不能导入；旧模板填了 PI 的同样不能。"""
+    org = w.org(uid("O")[:10])
+    bill = uid("MO")
+    w.order(bill, org, "C1", "", ("M1", 1))
+    assert sql.scalar("SELECT pi FROM sn_prd_mo WHERE bill_no = %s", bill) == ""
+    r = ok(check(api, xlsx(rec("", bill, uid("S"), org), headers=FULL), w.admin))
+    assert codes(r) == {2: ["BILL_NO_PI"]} and issue(r, 2)["params"] == {"bill_no": bill}, str(r)
+    r = ok(check(api, xlsx(rec("P1", bill, uid("S"), org)), w.admin))
+    assert codes(r) == {2: ["BILL_NO_PI"]}, str(r)
+
+
+def test_sn2_serial_is_recorded_only(w, api, sql):
+    """SN2十进制流水号（2026-12-29 新增入口）：选填，填了须有 SN2、为非负整数、不超过规则能编出的最大流水
+    （36 进制 12 位）；导入后按导入记录记在 sn_import_item_sub（没填的不记），导入页明细按字符串列出；
+    不参与编号（第二 SN 表的流水仍为导入记录 id）、不推送 MES（明细字段、顺序不变）。"""
+    from app.modules.sn.services import sn_import
+
+    top = str(sn_import.DEC2_TOP)
+    assert top == str(36**12 - 1)
+    org, pi, bill = mk(w, ("M1", 5))
+    w.enable_mes(org)
+    ok(api.post("/api/generate/dual", m(pi_no=pi, dual=True), w.admin))
+    _, ps, bs = mk(w, ("M1", 1), org=org)
+    bad = [
+        rec(pi, bill, uid("S"), org, sn2=uid("T"), dec2="x1"),  # 2 不是非负整数
+        rec(pi, bill, uid("S"), org, sn2=uid("T"), dec2="-1"),  # 3
+        rec(pi, bill, uid("S"), org, sn2=uid("T"), dec2=str(sn_import.DEC2_TOP + 1)),  # 4 超出上限
+        rec(ps, bs, uid("S"), org, dec2="5"),  # 5 单 SN 的 PI：没填 SN2
+    ]
+    r = ok(check(api, xlsx(*bad, headers=FULL), w.admin))
+    assert codes(r) == {2: ["DEC2_INVALID"], 3: ["DEC2_INVALID"], 4: ["DEC2_OVERFLOW"], 5: ["DEC2_NO_SN2"]}, codes(r)
+    assert issue(r, 4)["params"] == {"max": top}
+    a, b, c = uid("SA"), uid("SB"), uid("SC")
+    a2, b2, c2 = uid("TA"), uid("TB"), uid("TC")
+    rows = [
+        rec(pi, bill, a, org, sn2=a2, dec2="7"),
+        rec(pi, bill, b, org, serial="000002", sn2=b2, dec2=top),
+        rec(pi, bill, c, org, serial="000003", sn2=c2),  # 没填：不记
+    ]
+    no = ok(run(api, xlsx(*rows, headers=FULL), w.admin))["import_no"]
+    got = {
+        x["sn"]: x["seq2_dec"]
+        for x in sql.all(
+            "SELECT s.sn, d.seq2_dec FROM sn_import_item s JOIN sn_import_item_sub d ON d.import_item_id = s.id "
+            "WHERE s.import_no = %s",
+            no,
+        )
+    }
+    assert got == {a: 7, b: sn_import.DEC2_TOP}
+    listed = {x["sn"]: x["seq2_dec"] for x in ok(api.get(f"/api/sn-import/items?import_no={no}", w.admin))["items"]}
+    assert listed == {a: "7", b: top, c: None}
+    subs = sql.all(
+        "SELECT i.seq_dec item_dec, s.seq_dec, s.seq_prefix FROM sn_item i JOIN sn_item_sub s ON s.item_id = i.id "
+        "WHERE i.pi_no = %s",
+        pi,
+    )
+    assert len(subs) == 3 and all(x["seq_dec"] == x["item_dec"] and x["seq_prefix"] == "" for x in subs), subs
+    w.allocate(pi, lines=[(bill, 0)])
+    w.push()
+    sent = {i["sn"]: i for x in MES.received if x["batch"].get("pi") == pi for i in x["batch"].get("items") or []}
+    assert list(sent[a]) == list(sent[b]) == list(sent[c]), "明细字段、顺序与没填 SN2十进制流水号的相同"
+    assert (sent[a]["sn2"], sent[a]["serialDec"], sent[b]["serialDec"]) == (a2, "1", "2")
+
+
+def test_import_locks_bill_pi_without_pi_column(w, api, sql, monkeypatch):
+    """文件里没有 PI 列：按单据的 PI 拿 PI 操作锁（PI 正在生成、分配等操作时提示稍后再试）；
+    拿锁之后单据的 PI 刚变了（没锁住新 PI）整个文件不导入。"""
+    from app.modules.sn.services import sn_import
+    from app.platform import locks
+
+    org, pi, bill = mk(w, ("M1", 2))
+    content = xlsx(rec(pi, bill, uid("S"), org), headers=FULL)
+    h = locks.pi_lock(pi)
+    try:
+        r = run(api, content, w.admin)
+        assert (r.status, r.code) == (409, "PI_BUSY"), str(r)
+    finally:
+        h.release()
+    with monkeypatch.context() as mp:
+        mp.setattr(sn_import, "_bill_pis", lambda bills: {"STALE-PI"})
+        r = run(api, content, w.admin)
+        assert (r.status, r.code, r["params"]) == (409, "IMPORT_PI_CHANGED", {"bill_no": bill, "pi": pi}), str(r)
+    assert sql.count("SELECT COUNT(*) FROM sn_import_item WHERE bill_no = %s", bill) == 0
+    ok(run(api, content, w.admin))

@@ -1195,7 +1195,8 @@ LENGTH_IMPORT = UNIT_IMPORT = "IMPORT"
 
 def import_values(bills, col: str) -> dict[tuple[str, int], str]:
     """（单据, ERP行号）→ 导入到这一行的号填的米数（col = length_text）或产品单位（col = unit）：
-    这一行导入记录（没整单删除的）里填了的只有一种值时才给（没填的行不算；填了不同的值不给，保留原来的值）。
+    这一行导入记录（没整单删除的）里有值的只有一种时才给（为空的不算；不同的值不给，保留原来的值）。
+    导入记录里的值是文件里填的，2026-12-29 起没填的按物料行带出后存下（见 shown_values）。
     覆盖金蝶值与页面填写值：生成页显示它、生成剩下的额度也用它；只是读的时候带上，不写成页面填写值
     （整单删除导入后恢复为原来的值）。"""
     assert col in ("length_text", "unit")
@@ -1212,6 +1213,25 @@ def import_values(bills, col: str) -> dict[tuple[str, int], str]:
         )
         if int(r["n"]) == 1
     }
+
+
+def shown_values(ls: list[dict]) -> dict[tuple[str, int], tuple[str, str]]:
+    """物料行（订单快照 sn_prd_mo 的行）→ (米数, 产品单位)：生成页这一行显示、生成剩下的额度时用的值，
+    取法同 load_lines_of：这一行导入的号的值只有一种时用它（import_values），否则页面填写值，再否则金蝶值；
+    都没有为空串。只读，不改生成页。SN 导入没填米数、产品单位的行按它带出（2026-12-29）。"""
+    keys = [(r["bill_no"], int(r["seq"])) for r in ls]
+    if not keys:
+        return {}
+    _counts, _fills, lens, units = orders.line_extras(keys)
+    bills = sorted({k[0] for k in keys})
+    imp_lengths = import_values(bills, "length_text")
+    imp_units = import_values(bills, "unit")
+    out: dict[tuple[str, int], tuple[str, str]] = {}
+    for r, k in zip(ls, keys, strict=True):
+        length = imp_lengths[k] if k in imp_lengths else orders.effective_length(r, lens.get(k))[0]
+        unit = imp_units[k] if k in imp_units else orders.effective_unit(r, units.get(k))[0]
+        out[k] = (length, unit)
+    return out
 
 
 def import_own(bills) -> dict[tuple[str, int], int]:

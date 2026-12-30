@@ -2,7 +2,7 @@
 
 上传的 xlsx 直接作请求体（Content-Type: application/octet-stream），文件名放在查询参数 file_name；
 先 /check 检查（不落库），再「确定导入」POST /sn-import（有一行不能导入整个文件都不导入）。
-表头按列名认列（顺序不限，其他列不读），见 sn_import.COLUMNS。
+表头按列名认列（顺序不限，其他列不读；旧模板的列照旧认），见 sn_import.COLUMNS。
 """
 
 from fastapi import APIRouter, Request
@@ -29,8 +29,9 @@ async def _content(request: Request) -> bytes:
 
 @router.get(
     "/template",
-    summary="导入模板 xlsx：列见 sn_import.COLUMNS，与分配页「已分配」下载的列相同"
-    "（流水号、米数、产品单位、生产组织编号选填）",
+    summary="导入模板 xlsx：11 列（见 sn_import.HEADERS；SN2、SN2十进制流水号、米数、产品单位 选填，"
+    "米数、产品单位没填按物料行带出）；旧模板的另 5 列（PI、ERP行号、流水号、生产组织编号、生产组织）模板不列，"
+    "文件里有时照旧检查",
 )
 def import_template(cu: OperatorDep):
     return download("SN导入模板", sn_import.template())

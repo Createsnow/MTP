@@ -171,6 +171,7 @@
   "IMPORT_HAS_ISSUES": "{count} rows cannot be imported, so nothing in the file was imported; fix them and import again",
   "IMPORT_NOT_FOUND": "Import {import_no} does not exist or was deleted",
   "IMPORT_CONFLICT": "SN {sn} was just generated or imported, so nothing in the file was imported; check again and import",
+  "IMPORT_PI_CHANGED": "PI of bill {bill_no} just changed to {pi}; file not imported {'|'} Suggestion: check again, then import",
   "TR_SCOPE_INVALID": "Transfer scope must be a whole bill or by material code (one or several material codes)",
   "TR_MATERIAL_REQUIRED": "Select at least one material code when transferring by material code",
   "TR_LINE_MODE_INVALID": "A material code is transferred in full, by range or by quantity",

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from conftest import BILLS, K3_FAIL, emp, m, ok, uid
-from test_sn_import import check, rec, xlsx
+from test_sn_import import FULL, check, rec, xlsx
 from test_transfers import bill_body
 
 
@@ -284,3 +284,15 @@ def test_import_onto_void_line_rejected(w, api):
     assert [i["code"] for i in r["issues"][0]["issues"]] == ["LINE_VOID"]
     ok(set_rule(w, False))
     assert ok(check(api, xlsx(rec(pi, bill, uid("S"), org)), w.admin))["importable"]
+
+
+def test_import_without_erp_line_skips_void_lines(w, api):
+    """没填 ERP行号（2026-12-29 起的模板）：物料编码、附件项次相同的行里失效的不算，只剩一行没失效的就用它；
+    都失效时报失效（列出行号）。"""
+    ok(set_rule(w))
+    org, pi, bill = mk(w, ("M1", 2), ("M1", 2), statuses=[(1, "5", "1")])
+    assert ok(check(api, xlsx(rec(pi, bill, uid("S"), org), headers=FULL), w.admin))["importable"]
+    org2, pi2, bill2 = mk(w, ("M1", 2), ("M1", 2), statuses=[(1, "5", "1"), (2, "5", "1")])
+    r = ok(check(api, xlsx(rec(pi2, bill2, uid("S"), org2), headers=FULL), w.admin))
+    got = [(i["code"], i["params"]) for i in r["issues"][0]["issues"]]
+    assert got == [("LINE_VOID", {"bill_no": bill2, "seq": "1、2"})], got

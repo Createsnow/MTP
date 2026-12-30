@@ -257,6 +257,7 @@ class ErrorCode(Enum):
     IMPORT_HAS_ISSUES = (400, "有 {count} 行不能导入，整个文件都没有导入；请改好后重新导入")
     IMPORT_NOT_FOUND = (404, "导入单 {import_no} 不存在或已删除")
     IMPORT_CONFLICT = (409, "SN {sn} 刚被生成或导入，整个文件都没有导入；请重新检查后导入")
+    IMPORT_PI_CHANGED = (409, "单据 {bill_no} 的 PI 刚变为 {pi}，文件未导入 ｜ 建议：重新检查后导入")
     # ---------- 转单 / 转组织 ----------
     TR_SCOPE_INVALID = (400, "转移范围只能是整单转移或按物料编码转移（单个或多个物料编码）")
     TR_MATERIAL_REQUIRED = (400, "按物料编码转移时须至少选择一个物料编码")

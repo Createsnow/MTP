@@ -8,6 +8,10 @@
       <el-table-column v-if="(list.items.value || []).some((r: any) => r.sn2)" :label="t('snImport.col.sn2')" min-width="150">
         <template #default="{ row }"><span class="sn-mono">{{ row.sn2 || "—" }}</span></template>
       </el-table-column>
+      <!-- SN2十进制流水号（只记录；这一页有填了的才显示这一列） -->
+      <el-table-column v-if="(list.items.value || []).some((r: any) => r.seq2_dec != null)" :label="t('snImport.col.dec2_in')" min-width="120" align="right">
+        <template #default="{ row }"><span class="num">{{ row.seq2_dec ?? "—" }}</span></template>
+      </el-table-column>
       <el-table-column prop="pi_no" label="PI" min-width="80" show-overflow-tooltip />
       <el-table-column prop="bill_no" :label="t('common.billNo')" min-width="120" show-overflow-tooltip />
       <el-table-column prop="attach_no" :label="t('common.attachNo')" min-width="72" show-overflow-tooltip />
@@ -21,6 +25,7 @@
         </template>
       </el-table-column>
       <el-table-column prop="length" :label="t('common.length')" min-width="60" show-overflow-tooltip />
+      <el-table-column prop="unit" :label="t('common.unit')" min-width="70" show-overflow-tooltip />
       <el-table-column prop="customer_code" :label="t('common.customer')" min-width="80" show-overflow-tooltip />
       <el-table-column :label="t('snImport.serial')" min-width="90" show-overflow-tooltip>
         <template #default="{ row }"><span class="sn-mono">{{ row.serial_text }}</span></template>

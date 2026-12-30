@@ -1,28 +1,37 @@
 """SN 导入：本系统之外已有的 SN 按导入模板导入号池，进入 SN 分配页（待分配）；
 导入功能自成一套，记录只用 sn_import_item。
 
-- 模板（template，列见 COLUMNS，与分配页「已分配」下载的列相同，见 sn_export.FILE_HEADERS）：
-  PI、单据编号、附件项次、物料编码（也认「物料编号」）、ERP行号（也认「行号」「单据行号」）、
-  完整 SN（也认「SN」）、流水位数、进制位数、流水号、十进制流水号（也认「十进制流水」）、米数、产品单位、
-  生产组织编号、生产组织、第二SN。流水号、米数、产品单位、生产组织编号、第二SN 选填，其余必填（生产组织即名称，必填）。
-  第二SN（2026-11-30 放开双 SN 的 PI 导入）：整列可以不要；单 SN 的 PI 须为空，双 SN 的 PI 每行必填；与完整 SN 一样
-  不含空白、全局唯一（与文件里的完整 SN / 第二SN、号池的第一 SN / 第二 SN 都不能相同），不能与本行完整 SN 相同。
+- 模板（template，2026-12-29 起 11 列，见 COLUMNS 里 template 的列）：生产订单号（也认「单据编号」）、附件项次、
+  物料编码（也认「物料编号」）、完整 SN（也认「SN」）、流水位数、进制位数、SN1十进制流水号（也认「十进制流水号」
+  「十进制流水」）、SN2（也认「第二SN」）、SN2十进制流水号、米数、产品单位；SN2 起的 4 列选填，其余必填。
+  米数、产品单位逐行取：填了用填的；没填（或没有这一列）按物料行带出——生成页这一行显示的值（这一行导入的号的值
+  只有一种时用它，否则页面填写值，再否则金蝶值，见 generate.shown_values），物料行也没有则为空；带出的值与填的
+  同样存进导入记录与号池（推送 MES 的 length、转移的米数核对、生成页都按它）。按确定导入时的值带出。
+  旧模板的另 5 列（PI、ERP行号（也认「行号」「单据行号」）、流水号、生产组织编号、生产组织）模板不列，
+  都是选填：文件里有这一列时照旧读、照旧检查（旧模板的文件、分配页「已分配」下载的文件照常导入），
+  没有这一列或格子为空时：PI、生产组织按单据带出，ERP行号按物料编码、附件项次找，流水号按十进制流水号换算。
+  分配页「已分配」下载的列不随模板变（sn_export.FILE_HEADERS，仍为旧模板的 15 列）。
+  SN2（2026-11-30 放开双 SN 的 PI 导入）：整列可以不要；单 SN 的 PI 须为空，双 SN 的 PI 每行必填；与完整 SN 一样
+  不含空白、全局唯一（与文件里的完整 SN / SN2、号池的第一 SN / 第二 SN 都不能相同），不能与本行完整 SN 相同。
+  SN2十进制流水号（2026-12-29 新增，入口）：整列可以不要；填了须有 SN2、为非负整数、不超过 DEC2_TOP；
+  只记录（sn_import_item_sub），不参与编号、不推送 MES。
   客户编码不在模板里，取单据的客户编码（单据没有客户编码的也能导入）；旧模板里的「客户编码」列不读。
-- 文件：xlsx，首个非空行为表头，按列名认列（去空白、不分大小写比较；顺序不限）：必填的列表头必须有，缺了列出缺哪几列；
-  其他列名的列不读；同一列出现两次（含别名）不能导入。之后每行一枚号；认得的列都为空的行跳过。
+- 文件：xlsx，首个非空行为表头，按列名认列（去空白、不分大小写比较；顺序不限）：必填的列表头必须有，
+  缺了列出缺哪几列；其他列名的列不读；同一列出现两次（含别名）不能导入。之后每行一枚号；认得的列都为空的行跳过。
 - 每行的条件（逐行列出不能导入的原因）：必填的都要填，各列不超长；SN 不含空白，文件内不重复，也不能与号池
-  （已生成、已导入的号）重复；单据须在订单快照中，PI、生产组织（名称）与单据相同（生产组织编号填了也须相符）；
-  普通操作员只能导入授权生产组织的单据；ERP行号须是该单据的金蝶明细行号，物料编码与该行相同，附件项次与该行生效的
-  附件项次相同（金蝶与生成页都没有时不能导入，先在生成页补填），米数不与该行比（导入的米数、产品单位覆盖金蝶值，
-  见 generate.import_values）；该单据在本系统已有生成的号（不论状态、哪个物料行）或已分配的号（含已分配的导入号）
-  时不能导入
-  （只有待分配的导入号时可以继续导入）；双 SN 的 PI 须填第二SN、单 SN 的 PI 不能填；
+  （已生成、已导入的号）重复；单据须在订单快照中、有 PI，PI、生产组织（名称、编号）填了须与单据相同；
+  普通操作员只能导入授权生产组织的单据；物料行：ERP行号填了须是该单据的金蝶明细行号，物料编码与该行相同，附件项次
+  与该行生效的附件项次相同（金蝶与生成页都没有时不能导入，先在生成页补填）；没填时按 物料编码 + 附件项次 找没失效的行，
+  只有一行时用它，有几行时不能导入（列出行号，须加 ERP行号 列指定，见 _match_line）；米数不与该行比（导入的米数、
+  产品单位覆盖金蝶值，见 generate.import_values）；该单据在本系统已有生成的号（不论状态、哪个物料行）或已分配的号
+  （含已分配的导入号）时不能导入（只有待分配的导入号时可以继续导入）；双 SN 的 PI 须填 SN2、单 SN 的 PI 不能填；
   进制位数为 10 / 16 / 32 / 36，流水位数 1～12；十进制流水号为非负整数、不超出该进制该位数能表示的最大值；
   流水号没填时按十进制流水号换算（补前导 0），填了须长度等于流水位数、
   只用该进制默认字符表里的字符，且换算出的十进制与十进制流水号相同。
-- 先检查（不落库），再「确定导入」：有一行不能导入整个文件都不导入；确定导入时在 PI 操作锁与一个事务里重新检查一遍，
-  全部写入，一次导入一个导入单号。
+- 先检查（不落库），再「确定导入」：有一行不能导入整个文件都不导入；确定导入时在 PI 操作锁（文件里填的 PI 与单据的
+  PI）与一个事务里重新检查一遍，全部写入，一次导入一个导入单号；拿锁后单据的 PI 刚变了报 IMPORT_PI_CHANGED。
 - 写入：导入记录 sn_import_item（全部列；之后只有 cur_bill_seq 随转移改，物料确认对应时 bill_seq 也并入新行）
+  + SN2十进制流水号 sn_import_item_sub（填了的才写）
   + 号池 sn_item（结构不变：origin = IMPORT，
   待分配，挂在单据序号 0 上，seq_pi_no 为空串、seq_dec 为导入记录 id、rule_version_id 为 0；物料编码、附件项次、
   米数、客户编码（取单据的）、生产组织照常存在号池，供分配、转移、推送用）。与生成一样建立已出号单据台账、带上暂停标记。
@@ -106,6 +115,8 @@ class Column:
     #: 模板「填写说明」页的说明与示例
     hint: str = ""
     example: str = ""
+    #: 模板里列出（2026-12-29 起模板只列 11 列；其余为旧模板的列，模板不列，文件里有时照旧读、照旧检查）
+    template: bool = True
 
     @property
     def title(self) -> str:
@@ -115,17 +126,26 @@ class Column:
 
 #: 模板表头里必填列的标记
 REQUIRED_MARK = "*"
+#: SN2十进制流水号的上限：规则能编出的最大流水（36 进制 12 位，自动突破也到 12 位为止），在 BIGINT 内
+DEC2_TOP = max(BASES) ** codec.MAX_SEQ_LEN - 1
 
 
-#: 固定列（模板按这个顺序出：物料编码前为附件项次、后为 ERP行号；导入时按列名认、顺序不限，其他列不读）
+#: 固定列：先是模板的 11 列（按这个顺序出），后是旧模板的列（模板不列，文件里有时照旧读、照旧检查）；
+#: 导入时按列名认、顺序不限，其他列不读
 COLUMNS = (
-    Column("pi", "PI", True, hint="生产订单的 PI，须与单据一致", example="000001"),
-    Column("bill", "单据编号", True, hint="金蝶生产订单编号，须在生产订单中", example="VT2026090001"),
+    Column(
+        "bill",
+        "生产订单号",
+        True,
+        ("单据编号",),
+        hint="金蝶生产订单编号，须在生产订单中；PI、生产组织按它带出（列名也可写作「单据编号」）",
+        example="VT2026090001",
+    ),
     Column(
         "attach",
         "附件项次",
         True,
-        hint="须与该单据该行的附件项次相同（该行没有附件项次时不能导入，可先在 SN 生成页补填）",
+        hint="须与该物料行的附件项次相同（该行没有附件项次时不能导入，可先在 SN 生成页补填）",
         example="A01",
     ),
     Column(
@@ -133,16 +153,8 @@ COLUMNS = (
         "物料编码",
         True,
         ("物料编号",),
-        hint="须与该行的物料编码相同（列名也可写作「物料编号」）",
+        hint="须是该单据的物料；按 生产订单号 + 物料编码 + 附件项次 找物料行（列名也可写作「物料编号」）",
         example="9148363",
-    ),
-    Column(
-        "seq_in",
-        "ERP行号",
-        True,
-        ("行号", "单据行号"),
-        hint="该单据在金蝶里的明细行号，正整数（列名也可写作「行号」「单据行号」）",
-        example="1",
     ),
     Column(
         "sn",
@@ -156,44 +168,90 @@ COLUMNS = (
     Column("seq_len_in", "流水位数", True, hint=f"1～{codec.MAX_SEQ_LEN}，等于流水号的位数", example="6"),
     Column("base_in", "进制位数", True, hint="10 / 16 / 32 / 36", example="10"),
     Column(
+        "dec_in",
+        "SN1十进制流水号",
+        True,
+        ("十进制流水号", "十进制流水"),
+        DEC_MAX,
+        hint="非负整数（十进制）；须在进制位数、流水位数能表示的范围内，流水号按它换算（列名也可写作「十进制流水号」）",
+        example="1",
+    ),
+    Column(
+        "sn2",
+        "SN2",
+        False,
+        ("第二SN",),
+        SN_MAX,
+        hint="选填（整列可以不要）；PI 开启了双 SN 时每行必填，单 SN 的 PI 不填。要求同完整 SN，"
+        "且不能与完整 SN、文件里其他行的 SN、系统里已有的号相同（列名也可写作「第二SN」）",
+        example="",
+    ),
+    Column(
+        "dec2_in",
+        "SN2十进制流水号",
+        False,
+        (),
+        DEC_MAX,
+        hint=f"选填（整列可以不要）；填了须同时填 SN2，非负整数（十进制），最大 {DEC2_TOP}；"
+        "只记录，不参与编号、不推送 MES",
+        example="",
+    ),
+    Column(
+        "length",
+        "米数",
+        False,
+        hint="选填；填了原样保存，作为该行的米数（覆盖金蝶值、页面填写值），推送 MES 的 length；"
+        "没填按物料行带出（生成页这一行显示的米数），物料行也没有则为空",
+        example="0100",
+    ),
+    Column(
+        "unit",
+        "产品单位",
+        False,
+        hint="选填；填了原样保存（不推送 MES）；没填按物料行带出（生成页这一行显示的产品单位），物料行也没有则为空",
+        example="M",
+    ),
+    # ---- 旧模板的列：模板不列；文件里有这一列时照旧读、照旧检查，没有这一列或格子为空时按下面的说明处理
+    Column("pi", "PI", False, hint="不填按单据带出；填了须与单据一致", example="000001", template=False),
+    Column(
+        "seq_in",
+        "ERP行号",
+        False,
+        ("行号", "单据行号"),
+        hint="不填按物料编码、附件项次找物料行，找到多行时用它指定；填了须是该单据的金蝶明细行号，正整数，"
+        "物料编码、附件项次须与该行相同（列名也可写作「行号」「单据行号」）",
+        example="1",
+        template=False,
+    ),
+    Column(
         "serial",
         "流水号",
         False,
         (),
         codec.MAX_SEQ_LEN,
-        hint="选填；不填时按十进制流水号、进制位数、流水位数换算（补前导 0）。填了须按进制位数书写，位数等于流水位数，"
+        hint="不填按十进制流水号、进制位数、流水位数换算（补前导 0）。填了须按进制位数书写，位数等于流水位数，"
         "保留前导 0，字母大写（32 进制为 0–9、A–V），且与十进制流水号换算的相同",
         example="000001",
+        template=False,
     ),
+    Column("factory_in", "生产组织编号", False, hint="填了须与单据的生产组织编码相同", example="110", template=False),
     Column(
-        "dec_in",
-        "十进制流水号",
-        True,
-        ("十进制流水",),
-        DEC_MAX,
-        hint="非负整数（十进制）；须在进制位数、流水位数能表示的范围内，流水号按它换算",
-        example="1",
-    ),
-    Column("length", "米数", False, hint="选填；原样保存；填了的作为该行的米数（覆盖金蝶值）", example="0100"),
-    Column("unit", "产品单位", False, hint="选填", example="M"),
-    Column("factory_in", "生产组织编号", False, hint="选填；填了须与单据的生产组织编码相同", example="110"),
-    Column("org_name", "生产组织", True, (), ORG_MAX, hint="须与单据的生产组织名称相同", example="越南工厂"),
-    Column(
-        "sn2",
-        "第二SN",
+        "org_name",
+        "生产组织",
         False,
         (),
-        SN_MAX,
-        hint="选填（整列可以不要）；PI 开启了双 SN 时每行必填，单 SN 的 PI 不填。要求同完整 SN，"
-        "且不能与完整 SN、文件里其他行的 SN、系统里已有的号相同",
-        example="",
+        ORG_MAX,
+        hint="填了须与单据的生产组织名称相同",
+        example="越南工厂",
+        template=False,
     ),
 )
-HEADERS = [c.name for c in COLUMNS]
+#: 模板的列（2026-12-29 起 11 列；「已分配」下载的列另见 sn_export.FILE_HEADERS，不随模板变）
+HEADERS = [c.name for c in COLUMNS if c.template]
 REQUIRED = [c.name for c in COLUMNS if c.required]
 OPTIONAL = [c.name for c in COLUMNS if not c.required]
-#: 只检查长度、不另外对照的数字列（行号、位数、进制另查是不是数）
-_NUMERIC = {"seq_in", "seq_len_in", "base_in", "dec_in"}
+#: 数字列（模板里列宽窄一些；行号、位数、进制另查是不是数）
+_NUMERIC = {"seq_in", "seq_len_in", "base_in", "dec_in", "dec2_in"}
 
 # 行的问题（页面按代码翻译，params 为占位参数；column 为 Row 字段名，页面换成列名）
 EMPTY = "EMPTY"
@@ -232,6 +290,16 @@ SN2_SAME = "SN2_SAME"
 SN2_FILE_DUP = "SN2_FILE_DUP"
 SN2_IN_POOL = "SN2_IN_POOL"
 SN2_IMPORTED = "SN2_IMPORTED"
+#: 不填 ERP行号时按 物料编码 + 附件项次 找物料行（2026-12-29）：找到多行（须加 ERP行号 列指定）/ 单据没有这个物料 /
+#: 该物料没有这个附件项次；单据没有 PI（PI 按单据带出）
+LINE_AMBIGUOUS = "LINE_AMBIGUOUS"
+MATERIAL_NOT_FOUND = "MATERIAL_NOT_FOUND"
+ATTACH_NOT_FOUND = "ATTACH_NOT_FOUND"
+BILL_NO_PI = "BILL_NO_PI"
+#: SN2十进制流水号（2026-12-29 新增，只记录）：不是非负整数 / 超出上限 / 没填 SN2
+DEC2_INVALID = "DEC2_INVALID"
+DEC2_OVERFLOW = "DEC2_OVERFLOW"
+DEC2_NO_SN2 = "DEC2_NO_SN2"
 
 
 @dataclass
@@ -249,19 +317,25 @@ class Row:
     serial: str = ""
     dec_in: str = ""
     attach: str = ""
+    #: 米数、产品单位：没填的检查时按物料行带出后写回（见 _fill_line_values）
     length: str = ""
     unit: str = ""
     factory_in: str = ""
     org_name: str = ""
     #: 第二SN（选填；双 SN 的 PI 必填）
     sn2: str = ""
+    #: SN2十进制流水号（选填；只记录）
+    dec2_in: str = ""
     #: 单据在订单快照中的客户编码（模板没有客户编码列，导入记录与号池按它写；可为空）
     customer: str = ""
-    #: 行号、流水位数、进制位数、十进制流水（检查通过才有值；流水号没填时按十进制流水换算后写回 serial）
+    #: 行号、流水位数、进制位数、十进制流水（检查通过才有值；流水号没填时按十进制流水换算后写回 serial；
+    #: 行号没填时按物料编码、附件项次找到的物料行写回 seq）
     seq: int | None = None
     seq_len: int | None = None
     base: int | None = None
     seq_dec: int | None = None
+    #: SN2十进制流水号（检查通过才有值；没填为 None）
+    seq2_dec: int | None = None
     #: 单据在订单快照中的生产组织编码（文件里的生产组织编号选填，填了须与它相同；登记、授权范围按它）
     factory: str = ""
     issues: list[tuple[str, dict]] = field(default_factory=list)
@@ -270,17 +344,24 @@ class Row:
 # ================================================================== 模板与解析
 
 
+def _width(c: Column) -> int:
+    """模板列宽：完整 SN 宽一些、数字列窄一些，都放得下列名（中文按 2 个字符宽）。"""
+    shown = sum(2 if ord(ch) > 0x2E80 else 1 for ch in c.title) + 2
+    return max(34 if c.field == "sn" else 12 if c.field in _NUMERIC else 16, shown)
+
+
 def template() -> Iterator[bytes]:
-    """导入模板：第一张表「SN导入」只有一行表头（固定列 COLUMNS；必填列前加 * 并标红，每个列名带批注说明），
-    各列设为文本格式（长串数字的 SN、带前导 0 的流水号和米数不会被 Excel 改写）；
-    第二张表「填写说明」逐列列出是否必填、填写要求与示例（导入只读第一张表）。"""
+    """导入模板：第一张表「SN导入」只有一行表头（模板的列，见 HEADERS；必填列前加 * 并标红，每个列名带批注说明），
+    各列设为文本格式（长串数字的 SN、带前导 0 的号不会被 Excel 改写）；
+    第二张表「填写说明」逐列列出是否必填、填写要求与示例，再列出可另加的旧模板的列（导入只读第一张表）。"""
+    shown = [c for c in COLUMNS if c.template]
     wb = Workbook()
     ws = wb.active
     ws.title = "SN导入"
-    ws.append([c.title for c in COLUMNS])
-    for i, c in enumerate(COLUMNS):
+    ws.append([c.title for c in shown])
+    for i, c in enumerate(shown):
         col = get_column_letter(i + 1)
-        ws.column_dimensions[col].width = 34 if c.field == "sn" else 12 if c.field in _NUMERIC else 16
+        ws.column_dimensions[col].width = _width(c)
         ws.column_dimensions[col].number_format = "@"
         cell = ws.cell(row=1, column=i + 1)
         cell.font = Font(bold=True, color=_RED if c.required else _GREY)
@@ -289,10 +370,17 @@ def template() -> Iterator[bytes]:
     ws.freeze_panes = "A2"
     guide = wb.create_sheet("填写说明")
     guide.append(["列名", "是否必填", "填写要求", "示例"])
-    for c in COLUMNS:
+    for c in shown:
         guide.append([c.name, "必填" if c.required else "选填", c.hint, c.example])
         if c.required:
             guide.cell(row=guide.max_row, column=2).font = Font(bold=True, color=_RED)
+    guide.append([])
+    guide.append([_EXTRA_TITLE])
+    guide.cell(row=guide.max_row, column=1).font = Font(bold=True)
+    guide.merge_cells(start_row=guide.max_row, start_column=1, end_row=guide.max_row, end_column=4)
+    for c in COLUMNS:
+        if not c.template:
+            guide.append([c.name, "选填", c.hint, c.example])
     guide.append([])
     for line in _GUIDE_NOTES:
         guide.append([line])
@@ -310,20 +398,25 @@ _RED = "C00000"
 _GREY = "595959"
 _REQUIRED_FILL = "FDE9E7"
 _OPTIONAL_FILL = "F2F2F2"
+#: 「填写说明」页里可另加的列（旧模板的列）的标题
+_EXTRA_TITLE = "可另加的列（模板里没有；文件里有这一列时照旧读、照旧检查）"
 #: 「填写说明」页末尾的通用说明
 _GUIDE_NOTES = (
     "说明：",
     "1. 在「SN导入」表填写，一行一枚号；表头列名不要改（列名前的 * 表示必填，保留或去掉都可以），列的顺序可以调整，"
     "多出的其他列不读。",
     "2. 标 * 的列必须有，且每行都要填；选填的列可以整列不要。",
-    "3. 各列已设为文本格式，请不要改成数字格式：完整 SN、流水号、米数的前导 0 会原样保留；纯数字的长 SN、"
-    "较长的十进制流水号存成数字时，Excel 超过 15 位会丢精度（导入的就是错号）。从别的文件粘贴时请用"
-    "「选择性粘贴 → 值」，免得把数字格式一起带进来；用自己的表格导入时，也请先把这些列设为文本再填写。",
-    "4. 流水号可以不填，系统按十进制流水号、进制位数、流水位数换算；填了须与十进制流水号换算的一致。",
-    "5. PI、单据编号、ERP行号、物料编码、附件项次、生产组织须与该单据（及该行）一致；"
-    "该单据在系统中已有生成或已分配的 SN 时不能导入（只有导入的、还待分配的号时可以继续导入）。",
-    "6. 导入时先检查，逐行列出不能导入的原因；有一行不能导入，整个文件都不导入。",
-    "7. 第二SN：PI 开启了双 SN 的，每行都要填第二SN；单 SN 的 PI 不填（没有双 SN 的 PI 时这一列可以整列不要）。",
+    "3. 各列已设为文本格式，请不要改成数字格式：前导 0 会原样保留；纯数字的长 SN、较长的十进制流水号存成数字时，"
+    "Excel 超过 15 位会丢精度（导入的就是错号）。从别的文件粘贴时请用「选择性粘贴 → 值」；另加的列或用自己的表格"
+    "导入时，也请先把这些列设为文本再填写。",
+    "4. 物料行按 生产订单号 + 物料编码 + 附件项次 找；同一单据对应多行时不能导入，请加「ERP行号」列指定。"
+    "PI、生产组织按生产订单号带出。",
+    "5. 米数、产品单位逐行处理：填了用填的；没填按物料行带出（生成页这一行显示的值），物料行也没有则为空。",
+    "6. 该单据在系统中已有生成或已分配的 SN 时不能导入（只有导入的、还待分配的号时可以继续导入）。",
+    "7. 导入时先检查，逐行列出不能导入的原因；有一行不能导入，整个文件都不导入。",
+    "8. SN2：PI 开启了双 SN 的，每行都要填 SN2；单 SN 的 PI 不填（没有双 SN 的 PI 时这一列可以整列不要）。"
+    "SN2十进制流水号 只记录，不参与编号、不推送 MES。",
+    "9. 旧模板的文件、分配页「已分配」下载的文件照常能导入。",
 )
 
 
@@ -514,6 +607,17 @@ def _check_values(r: Row, first: dict[str, int]) -> None:
         else:
             r.seq_dec = dec
             r.serial = _encode(dec, r.base, r.seq_len)
+    # SN2十进制流水号（选填，只记录，不参与编号）：非负整数、不超过规则能编出的最大流水；填了须有 SN2
+    if r.dec2_in and len(r.dec2_in) <= DEC_MAX:
+        if not (r.dec2_in.isascii() and r.dec2_in.isdigit()):
+            r.issues.append((DEC2_INVALID, {}))
+        elif int(r.dec2_in) > DEC2_TOP:
+            # 字符串：超出 JS 整数精度，页面原样显示
+            r.issues.append((DEC2_OVERFLOW, {"max": str(DEC2_TOP)}))
+        elif not r.sn2:
+            r.issues.append((DEC2_NO_SN2, {}))
+        else:
+            r.seq2_dec = int(r.dec2_in)
 
 
 def _encode(dec: int, base: int, n: int) -> str:
@@ -564,13 +668,26 @@ def _used_bills(bills: list[str]) -> dict[str, int]:
 
 
 def _check_order(
-    cu: CurrentUser, r: Row, b: dict, line: dict | None, used: dict[str, int], duals: set[str] | None = None
+    cu: CurrentUser,
+    r: Row,
+    b: dict,
+    line: dict | None,
+    used: dict[str, int],
+    duals: set[str] | None = None,
+    ls: list[dict] | None = None,
 ) -> None:
-    """与订单快照对照：PI、生产组织（名称必填、编号选填），行号对应的物料行的物料编码、附件项次（须与该行
-    生效的附件项次相同，该行没有附件项次不能导入）、米数；授权范围；该单据在本系统已有生成或已分配的号不能导入。"""
+    """与订单快照对照：PI（没填按单据带出，填了须相同；单据没有 PI 不能导入）、生产组织（名称、编号填了须相符），
+    物料行：填了 ERP行号按它找（line），物料编码、附件项次须与该行相同（须与该行生效的附件项次相同，该行没有附件项次
+    不能导入）；没填按 物料编码 + 附件项次 在该单据的物料行（ls）里找（见 _match_line）；授权范围；
+    该单据在本系统已有生成或已分配的号不能导入。"""
     r.factory = b["org_code"] or ""
     r.customer = b["customer_code"] or ""
-    if r.pi and b["pi"] != r.pi:
+    if not b["pi"]:
+        r.issues.append((BILL_NO_PI, {"bill_no": r.bill}))
+    elif not r.pi:
+        # 模板不列 PI（2026-12-29）：文件里没有 PI 列或没填，按单据带出
+        r.pi = b["pi"]
+    elif b["pi"] != r.pi:
         r.issues.append((PI_MISMATCH, {"bill_no": r.bill, "pi": b["pi"]}))
     name = b["factory_name"] or b["org_name"] or ""
     org = {"bill_no": r.bill, "factory": f"{r.factory} {name}".strip()}
@@ -592,6 +709,9 @@ def _check_order(
         r.issues.append((SN2_REQUIRED, {"pi": b["pi"]}))
     elif r.sn2 and not dual:
         r.issues.append((SN2_NOT_DUAL, {"pi": b["pi"]}))
+    if not r.seq_in:
+        _match_line(r, ls or [])
+        return
     if r.seq is None:
         return
     if line is None:
@@ -611,6 +731,39 @@ def _check_order(
     # 米数不与物料行比：导入的米数覆盖金蝶值（PRD 文首 2026-11-30 变更第 3 条，见 generate.import_values）
 
 
+def _seqs(xs: list[dict]) -> str:
+    return "、".join(str(x["seq"]) for x in xs)
+
+
+def _match_line(r: Row, ls: list[dict]) -> None:
+    """没填 ERP行号（2026-12-29 模板不列）：在该单据的物料行（ls，按行号）里找物料编码、生效的附件项次都相同的行。
+    只有一行没失效的就用它（行号写回 r.seq，之后与填了 ERP行号的同样写入）；有几行时不能导入，列出行号，
+    须在文件里加「ERP行号」列指定；只有失效的行、单据没有这个物料、该物料的行都没有附件项次、附件项次对不上时
+    分别报出（物料编码、附件项次没填时已报为空，不再找）。"""
+    if not r.material or not r.attach:
+        return
+    mats = [x for x in ls if (x["material_code"] or "") == r.material]
+    same = [x for x in mats if (x["eff_attach"] or "") == r.attach]
+    live = [x for x in same if not x.get("void")]
+    if len(live) == 1:
+        r.seq = int(live[0]["seq"])
+    elif live:
+        r.issues.append(
+            (LINE_AMBIGUOUS, {"bill_no": r.bill, "material": r.material, "attach": r.attach, "seqs": _seqs(live)})
+        )
+    elif same:
+        r.issues.append((LINE_VOID, {"bill_no": r.bill, "seq": _seqs(same)}))
+    elif not mats:
+        r.issues.append((MATERIAL_NOT_FOUND, {"bill_no": r.bill, "material": r.material}))
+    elif not any(x["eff_attach"] for x in mats):
+        r.issues.append((LINE_NO_ATTACH, {"bill_no": r.bill, "seq": _seqs(mats)}))
+    else:
+        attaches = "、".join(dict.fromkeys(x["eff_attach"] or "—" for x in mats))
+        r.issues.append(
+            (ATTACH_NOT_FOUND, {"bill_no": r.bill, "material": r.material, "attach": r.attach, "attaches": attaches})
+        )
+
+
 def _validate(cu: CurrentUser, rows: list[Row]) -> None:
     """逐行检查，问题记到 row.issues。
 
@@ -623,6 +776,10 @@ def _validate(cu: CurrentUser, rows: list[Row]) -> None:
         _check_values(r, first)
     bills = sorted({r.bill for r in rows if r.bill and len(r.bill) <= CODE_MAX})
     heads, lines = _snapshot(bills)
+    # 单据 → 物料行（按行号）：没填 ERP行号的按物料编码、附件项次在里面找
+    per_bill: dict[str, list[dict]] = {}
+    for (bill, _seq), x in sorted(lines.items()):
+        per_bill.setdefault(bill, []).append(x)
     # 确定导入时已持有这些 PI 的操作锁（生成、分配、转移同一把锁），读到的已生成 / 已分配不会在导入中途变
     used = _used_bills(sorted(heads))
     duals = rules.dual_pis(b["pi"] for b in heads.values())
@@ -633,7 +790,9 @@ def _validate(cu: CurrentUser, rows: list[Row]) -> None:
         if b is None:
             r.issues.append((BILL_NOT_FOUND, {"bill_no": r.bill}))
             continue
-        _check_order(cu, r, b, None if r.seq is None else lines.get((r.bill, r.seq)), used, duals)
+        line = None if r.seq is None else lines.get((r.bill, r.seq))
+        _check_order(cu, r, b, line, used, duals, per_bill.get(r.bill, []))
+    _fill_line_values(rows, lines)
     # 与号池、已导入的号重复（文件里的完整 SN 与第二SN 一起查：与号池的第一 SN、第二 SN 都不能相同）
     sns = sorted(first)
     pool: dict[str, str] = {}
@@ -665,6 +824,22 @@ def _validate(cu: CurrentUser, rows: list[Row]) -> None:
             r.issues.append((SN2_IMPORTED, {"import_no": done[r.sn2]}))
         elif r.sn2 in pool:
             r.issues.append((SN2_IN_POOL, {"pi": pool[r.sn2]}))
+
+
+def _fill_line_values(rows: list[Row], lines: dict[tuple[str, int], dict]) -> None:
+    """米数、产品单位没填的行（含文件里没有这一列）按物料行带出（2026-12-29）：生成页这一行显示的值
+    （见 generate.shown_values），物料行也没有则仍为空；逐行、逐列各自处理，填了的不动。
+    确定导入时在 PI 操作锁与事务里重新检查，带出的是那时的值；带出的值与填的同样写入导入记录与号池。"""
+    keys = sorted({(r.bill, r.seq) for r in rows if r.seq is not None and not (r.length and r.unit)} & lines.keys())
+    if not keys:
+        return
+    shown = generate.shown_values([lines[k] for k in keys])
+    for r in rows:
+        v = shown.get((r.bill, r.seq)) if r.seq is not None else None
+        if v is None:
+            continue
+        r.length = r.length or v[0]
+        r.unit = r.unit or v[1]
 
 
 def _issue_rows(rows: list[Row]) -> list[dict]:
@@ -706,8 +881,8 @@ _INSERT = (
     "length_text, serial_text, seq_base, seq_len, seq_dec, unit, customer_code, factory_code, file_name, row_no, "
     "created_by, created_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
 )
-#: 号池（结构不变）：待分配，挂在单据序号 0；SN、PI、单据、物料编码、附件项次、米数（没填为 NULL，
-#: 与规则不带米数时相同）取文件里的，生产组织、客户编码取单据的；
+#: 号池（结构不变）：待分配，挂在单据序号 0；SN、PI、单据、物料编码、附件项次、米数取文件里的（米数没填按物料行
+#: 带出，见 _fill_line_values；都没有为 NULL，与规则不带米数时相同），生产组织、客户编码取单据的；
 #: 没有规则与流水（seq_pi_no 空串、seq_dec = 导入记录 id、规则版本 0），
 #: 行号、流水号等在导入记录里
 _INSERT_ITEM = (
@@ -722,6 +897,16 @@ _INSERT_SUB = (
     "INSERT INTO sn_item_sub(item_id, sn2, seq_pi_no, seq_dec, seq_prefix, rule_version_id, gen_batch, created_at) "
     "VALUES (%s,%s,%s,%s,'',0,%s,%s)"
 )
+#: SN2十进制流水号（2026-12-29，填了的才写）：按导入记录 id 记下，只记录、不参与编号、不推送 MES
+_INSERT_DEC2 = "INSERT INTO sn_import_item_sub(import_item_id, seq2_dec) VALUES (%s,%s)"
+
+
+def _bill_pis(bills: list[str]) -> set[str]:
+    """单据在订单快照中的 PI（文件里可以没有 PI 列，PI 按单据带出；导入前按它拿 PI 操作锁）。"""
+    out: set[str] = set()
+    for part in _chunks(bills):
+        out.update(db.column(f"SELECT DISTINCT pi FROM sn_prd_mo WHERE bill_no IN ({marks(len(part))})", *part))
+    return out - {""}
 
 
 def run(cu: CurrentUser, content: bytes, file_name_in: str | None) -> dict:
@@ -734,13 +919,19 @@ def run(cu: CurrentUser, content: bytes, file_name_in: str | None) -> dict:
     # 第二 SN 的前缀锁：导入的号以第二 SN 用的前缀开头时，与这些前缀的生成排队（第二 SN 与号池的号分在两张表，
     # 唯一键管不到两表之间：生成写第二 SN 时查号池，导入时查第二 SN，前缀锁保证两边看到对方已提交的号）
     seconds = rules.second_prefixes_of(r.sn for r in rows if r.sn)
-    # 与生成、删号、分配、转移共用 PI 操作锁（PI 正在生成时拿不到，提示稍后再试）
-    with locks.with_pi_lock(*sorted({r.pi for r in rows if r.pi})), db.tx():
+    # 与生成、删号、分配、转移共用 PI 操作锁（PI 正在生成时拿不到，提示稍后再试）：文件里填的 PI 与单据的 PI
+    # （文件里可以没有 PI 列，PI 按单据带出）
+    pis = {r.pi for r in rows if r.pi} | _bill_pis(sorted({r.bill for r in rows if r.bill and len(r.bill) <= CODE_MAX}))
+    with locks.with_pi_lock(*sorted(pis)), db.tx():
         locks.hold_prefixes(seconds)
         _validate(cu, rows)
         bad = sum(1 for r in rows if r.issues)
         if bad:
             raise biz(ErrorCode.IMPORT_HAS_ISSUES, count=bad)
+        # 拿锁之后单据的 PI 刚被订单同步改了：没锁住新 PI，整个文件不导入
+        moved = next((r for r in rows if r.pi not in pis), None)
+        if moved is not None:
+            raise biz(ErrorCode.IMPORT_PI_CHANGED, bill_no=moved.bill, pi=moved.pi)
         now = util.now()
         no = util.next_id("IM")
         for i in range(0, len(rows), CHUNK):
@@ -783,6 +974,9 @@ def run(cu: CurrentUser, content: bytes, file_name_in: str | None) -> dict:
                         *sns,
                     )
                 }
+                dec2 = [(ids[r.sn], r.seq2_dec) for r in part if r.seq2_dec is not None]
+                if dec2:
+                    db.exec_many(_INSERT_DEC2, dec2)
                 db.exec_many(
                     _INSERT_ITEM,
                     [
@@ -931,8 +1125,9 @@ def items(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
     total = db.count(f"SELECT COUNT(*) FROM sn_import_item s {_SHOWN_JOIN} WHERE {w}", *args)
     rows = db.all(
         f"SELECT {_COLS}, s.length_text, s.created_at, s.deleted_at, i.status, i.factory_code cur_factory, "
-        "i.pi_no cur_pi, i.bill_no cur_bill, s2.sn2 FROM sn_import_item s "
+        "i.pi_no cur_pi, i.bill_no cur_bill, s2.sn2, d2.seq2_dec FROM sn_import_item s "
         f"{_SHOWN_JOIN} LEFT JOIN sn_item_sub s2 ON s2.item_id = i.id "
+        "LEFT JOIN sn_import_item_sub d2 ON d2.import_item_id = s.id "
         f"WHERE {w} ORDER BY s.id DESC LIMIT %s OFFSET %s",
         *args,
         q.size,
@@ -950,6 +1145,8 @@ def items(cu: CurrentUser, f: Filter, q: util.Page) -> dict:
                 "cur_pi": r["cur_pi"],
                 "cur_bill": r["cur_bill"],
                 "sn2": r["sn2"],
+                # SN2十进制流水号（只记录；没填为 None）：按字符串给，超出 JS 整数精度
+                "seq2_dec": None if r["seq2_dec"] is None else str(r["seq2_dec"]),
             }
             for r in rows
         ],

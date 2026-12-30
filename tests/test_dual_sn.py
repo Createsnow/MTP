@@ -267,20 +267,16 @@ def _import_issues(w, api, org, rows) -> list[set[str]]:
     ws = wb.active
     ws.append(sn_import.HEADERS)
     for r in rows:
+        # 2026-12-29 起的模板（9 列）：PI、ERP行号、生产组织按单据带出（r["pi"] 只用来造单据，不写进文件）
         v = {
-            "PI": r["pi"],
-            "单据编号": r["bill"],
+            "生产订单号": r["bill"],
             "附件项次": "1",
             "物料编码": "M1",
-            "ERP行号": 1,
             "完整 SN": r["sn"],
             "流水位数": 4,
             "进制位数": 10,
-            "十进制流水号": "1",
-            "米数": "100",
-            "生产组织编号": org,
-            "生产组织": f"组织{org}",
-            "第二SN": r.get("sn2", ""),
+            "SN1十进制流水号": "1",
+            "SN2": r.get("sn2", ""),
         }
         ws.append([v.get(h, "") for h in sn_import.HEADERS])
     buf = io.BytesIO()

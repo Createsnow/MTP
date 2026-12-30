@@ -434,6 +434,9 @@ RELEASED_MIGRATIONS = {
     "V1__init.sql": 2010649692,
     # 原 V2__prefix_floor.sql（前缀历史水位、历史用量，为「只带规则、不带号」设计）从未在测试库执行，2026-12-21 删除：
     # 上线改为连号池一起带到正式库（运维手册 4.4），不再需要水位。版本号 2 留给二期第一个增量脚本。
+    # 2026-12-29 上线后第一个增量脚本（文件名用户定为 V2__extra.sql）：SN 导入新增「SN2十进制流水号」列，
+    # 只加一张表 sn_import_item_sub（只记录）
+    "V2__extra.sql": 993858413,
 }
 
 
@@ -502,9 +505,10 @@ def test_migration_flyway_checksum():
     ):
         assert f"CREATE TABLE {table}" in text, table
     # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：
-    # V1 的 58 张（46 张 sn_ 表 + 登记管理 12 张 rpt_ 表）
+    # V1 的 58 张（46 张 sn_ 表 + 登记管理 12 张 rpt_ 表）+ V2 的 1 张（sn_import_item_sub）
     tables = schema_tables()
-    assert len(tables) == len(set(tables)) == 58, tables
+    assert len(tables) == len(set(tables)) == 59, tables
+    assert tables[-1] == "sn_import_item_sub", tables
     for table in tables:
         assert create_statement(table).startswith(f"CREATE TABLE {table} "), table
     assert "ADDED_TABLES" not in ours["V1__init.sql"].text() and "补建" not in ours["V1__init.sql"].text()

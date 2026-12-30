@@ -182,6 +182,7 @@ E = {
 "IMPORT_HAS_ISSUES": ("{count} rows cannot be imported, so nothing in the file was imported; fix them and import again", "Có {count} dòng không thể nhập nên toàn bộ tệp chưa được nhập; vui lòng sửa rồi nhập lại"),
 "IMPORT_NOT_FOUND": ("Import {import_no} does not exist or was deleted", "Phiếu nhập {import_no} không tồn tại hoặc đã bị xóa"),
 "IMPORT_CONFLICT": ("SN {sn} was just generated or imported, so nothing in the file was imported; check again and import", "SN {sn} vừa được tạo hoặc nhập nên toàn bộ tệp chưa được nhập; vui lòng kiểm tra lại rồi nhập"),
+"IMPORT_PI_CHANGED": ("PI of bill {bill_no} just changed to {pi}; file not imported | Suggestion: check again, then import", "PI của chứng từ {bill_no} vừa đổi thành {pi}; tệp chưa được nhập | Gợi ý: kiểm tra lại rồi nhập"),
 # ---------- 转单 / 转组织 ----------
 "TR_SCOPE_INVALID": ("Transfer scope must be a whole bill or by material code (one or several material codes)", "Phạm vi chuyển chỉ có thể là cả chứng từ hoặc theo mã vật tư (một hoặc nhiều mã vật tư)"),
 "TR_MATERIAL_REQUIRED": ("Select at least one material code when transferring by material code", "Hãy chọn ít nhất một mã vật tư khi chuyển theo mã vật tư"),
