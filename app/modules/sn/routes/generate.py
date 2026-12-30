@@ -8,7 +8,7 @@ from app.api.deps import OperatorDep, download, page_of
 from app.modules.order.services import line_void, orders
 from app.modules.sn.services import deletion, dual, generate, workbench
 from app.schemas.common import OptInt
-from app.schemas.gen import DeleteIn, DualIn, PreviewIn, RevokeConfigIn, RunIn, VoidRuleIn
+from app.schemas.gen import DeleteIn, DualIn, PreviewIn, RevokeConfigIn, RunIn, Sn2OffIn, VoidRuleIn
 
 router = APIRouter(prefix="/generate", tags=["generate"])
 
@@ -44,6 +44,16 @@ def gen_context(cu: OperatorDep, pi: str | None = None, bill_no: str | None = No
 )
 def gen_dual(body: DualIn, cu: OperatorDep) -> dict:
     return dual.set_dual(cu, body.pi_no, bool(body.dual))
+
+
+@router.post(
+    "/sn2-off",
+    summary="物料行 SN2 生成 / 不生成（双 SN 的 PI）：off = true 不生成 SN2（只生成 SN1），false 生成（默认）；"
+    "物料行有号时不能改",
+)
+def gen_sn2_off(body: Sn2OffIn, cu: OperatorDep) -> dict:
+    lines = [x.model_dump() for x in body.lines or []]
+    return dual.set_sn2_off(cu, body.pi_no, lines, bool(body.off))
 
 
 @router.post(

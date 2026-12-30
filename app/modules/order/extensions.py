@@ -2,7 +2,7 @@
 （Module.subscribe），工单代码只调这里、不引用 SN（依赖方向 sn → order）。登记按名字覆盖，重复装配（测试里多次
 create_app）不会重复。都在调用方的线程与事务内同步执行，与直接调用相同。
 
-- 可选扩展点（订单页 SN 规则列、改 PI 检查）：没人登记时为空 / 放行。
+- 可选扩展点（订单页 SN 规则列、改 PI 检查、转移目标候选的补充字段）：没人登记时为空 / 放行。
 - 必需扩展点（号的暂停标记、解除暂停后启动推送、确认物料对应）：没登记就报错（RuntimeError），不会悄悄跳过。
 """
 
@@ -14,9 +14,12 @@ from collections.abc import Callable
 LineRules = Callable[[str, list[tuple[str, int]]], dict]
 #: 确认「改 PI」提醒前的检查：(原 PI, 新 PI)，不允许时抛业务错误（在确认的事务内调用）
 PiChangeCheck = Callable[[str | None, str | None], None]
+#: 转移目标候选（orders.targets）每行的补充字段：[(PI, 单据编号, 序号)] → {(单据编号, 序号): {字段: 值}}
+TargetExtras = Callable[[list[tuple[str, str, int]]], dict]
 
 _line_rules: dict[str, LineRules] = {}
 _pi_change_checks: dict[str, PiChangeCheck] = {}
+_target_extras: dict[str, TargetExtras] = {}
 
 
 def set_line_rules(name: str, fn: LineRules) -> None:
@@ -37,6 +40,18 @@ def register_pi_change_check(name: str, fn: PiChangeCheck) -> None:
 def check_pi_change(old: str | None, new: str | None) -> None:
     for fn in _pi_change_checks.values():
         fn(old, new)
+
+
+def set_target_extras(name: str, fn: TargetExtras) -> None:
+    _target_extras[name] = fn
+
+
+def target_extras(lines: list[tuple[str, str, int]]) -> dict:
+    out: dict = {}
+    for fn in _target_extras.values():
+        for k, v in fn(lines).items():
+            out.setdefault(k, {}).update(v)
+    return out
 
 
 # ---------------------------------------------------------------- 必需扩展点（SN 模块登记）

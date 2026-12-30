@@ -161,12 +161,15 @@ class ErrorCode(Enum):
     # ---------- 双 SN（PI 级开关；第二 SN 规则另登记，见 rules 的第二 SN 上下文） ----------
     DUAL_LOCKED = (409, "PI {pi} 下有 {count} 枚号，双 SN 开关不能修改；须全部删号后才能修改")
     DUAL_PI_NOT_FOUND = (404, "PI {pi} 不在订单快照中")
-    DUAL_NOT_ENABLED = (409, "PI {pi} 没有开启双 SN，不能选第二 SN 规则")
+    DUAL_NOT_ENABLED = (409, "PI {pi} 没有开启双 SN，不能选 SN2 规则")
+    # 物料行 SN2 生成 / 不生成（2026-12-30）：只对双 SN 的 PI；物料行有号时不能改
+    SN2_LINE_NOT_DUAL = (409, "PI {pi} 未开启双 SN ｜ 建议：先开启双 SN")
+    SN2_LINE_LOCKED = (409, "单据 {bill_no} ERP行号 {seq} 已有号 ｜ SN2 设置不能改 ｜ 建议：先删号")
     # 前缀用途只看号（2026-12-28）：前缀下有另一用途的号时不能用；pis 为有号的 PI（最多 3 张）
-    RULE_PREFIX_ROLE_SECOND = (409, "前缀 {prefix} 已有第二 SN 号 ｜ PI：{pis} ｜ 建议：换规则")
-    RULE_PREFIX_ROLE_FIRST = (409, "前缀 {prefix} 已有第一 SN 号 ｜ PI：{pis} ｜ 建议：换规则")
+    RULE_PREFIX_ROLE_SECOND = (409, "前缀 {prefix} 已有 SN2 号 ｜ PI：{pis} ｜ 建议：换规则")
+    RULE_PREFIX_ROLE_FIRST = (409, "前缀 {prefix} 已有 SN1 号 ｜ PI：{pis} ｜ 建议：换规则")
     # 本 PI 第一、第二前缀相同或互为开头（2026-12-29 起按号：与另一个 SN 现在有号的前缀比，本次一起生成的两个前缀也比）
-    RULE2_SAME_PREFIX = (409, "第二前缀 {prefix} 与第一前缀 {first} 冲突（相同或互为开头）｜ 建议：换前缀")
+    RULE2_SAME_PREFIX = (409, "SN2 前缀 {prefix} 与 SN1 前缀 {first} 冲突（相同或互为开头）｜ 建议：换前缀")
     # ---------- 识别码（前缀 + 自增值为一张 PI 独占的号段，见 rules.Inc） ----------
     RULE_INC_RANGE_INVALID = (400, "识别码只能填数字：起始值、结束值为 0–999，起始值不能大于结束值")
     RULE_INC_EXHAUSTED = (409, "前缀 {prefix} 的识别码（{start}~{end}）已用完，请更改前缀")
@@ -194,11 +197,12 @@ class ErrorCode(Enum):
     GEN_NOT_GENERATABLE = (400, "所选范围不能生成：{detail}")
     GEN_MULTI_PREFIX = (400, "所选单据的前缀不同，请按前缀分开生成：{detail}")
     GEN_SEQ_START_MULTI = (400, "所选单据的起始号不同，请分开生成：{detail}")
+    GEN_SN2_MIX = (400, "PI {pi} ｜ SN2：生成 {on} 行、不生成 {off} 行 ｜ 请分开生成")
     GEN_PI_QUOTA_EMPTY = (400, "所选范围没有可生成额度")
     GEN_RULE_EXHAUSTED = (400, "规则位数已用尽：最大流水 {max}，本次需要排到 {end}")
     GEN_RULE2_FOLLOW_EXHAUSTED = (
         400,
-        "第二 SN 流水不够 ｜ 上限 {max}，需 {end} ｜ 建议：加位数 / 开自动突破 / 独立编号",
+        "SN2 流水不够 ｜ 上限 {max}，需 {end} ｜ 建议：加位数 / 开自动突破 / 独立编号",
     )
     GEN_PREVIEW_REQUIRED = (400, "没有完成本次预演，不能生成")
     GEN_PREVIEW_EXPIRED = (400, "预演已过期，请重新预演")
@@ -295,6 +299,15 @@ class ErrorCode(Enum):
     )
     TR_FROZEN = (409, "有 {count} 枚号不能转移：{detail}")
     TR_DUAL_MISMATCH = (400, "PI {pi} 与目标 PI {to_pi} 的双 SN 设置不同：单 SN 与双 SN 的 PI 之间不能转单")
+    # 双 SN 按物料行设 SN2（2026-12-30）：带 SN2 的号只能转到生成 SN2 的行，不带的只能转到不生成的行
+    TR_SN2_LINE_OFF = (
+        400,
+        "目标单据 {bill_no} ERP行号 {seq} 不生成 SN2 ｜ 带 SN2 的号 {count} 枚 ｜ 建议：改选目标行或先改 SN2 设置",
+    )
+    TR_SN2_LINE_ON = (
+        400,
+        "目标单据 {bill_no} ERP行号 {seq} 生成 SN2 ｜ 不带 SN2 的号 {count} 枚 ｜ 建议：改选目标行或先改 SN2 设置",
+    )
     TR_LOCATE_NOT_FOUND = (404, "没有找到 {q}：请输入完整 SN、单据编号或 PI（只查授权组织内分配成功的号）")
     # ---------- 查询 / 审计 ----------
     QUERY_PI_REQUIRED = (400, "查看同一 PI 各生产组织的号时必须指定 PI")

@@ -6,7 +6,7 @@ from app.core import utils as util
 from app.core.errors import ErrorCode, biz
 from app.db.session import db
 from app.modules.order import extensions
-from app.modules.sn.services import bill_stats, delivery, rules, transfers
+from app.modules.sn.services import bill_stats, delivery, dual, rules, transfers
 
 #: 未交付、未入批的号：暂停只作用于它们（阶段 4c 由工单 changes 原样搬来）
 UNDELIVERED = "(status IN ('PENDING_ALLOC','ALLOCATED') OR (status = 'TO_PUSH' AND delivery_batch_no IS NULL))"
@@ -43,6 +43,7 @@ def dual_pi_check(old: str | None, new: str | None) -> None:
 def register() -> None:
     extensions.set_line_rules("sn", rules.line_rules_brief)
     extensions.register_pi_change_check("sn.dual", dual_pi_check)
+    extensions.set_target_extras("sn.sn2_off", dual.target_extras)
     extensions.register("apply_item_suspend", apply_item_suspend)
     extensions.register("kick_bill", delivery.kick_bill)
     extensions.register("map_material", transfers.map_material)

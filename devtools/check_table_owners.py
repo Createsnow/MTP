@@ -75,6 +75,7 @@ TABLE_OWNER: dict[str, str] = {
             "sn_prefix_claim",
             "sn_import_item",
             "sn_import_item_sub",
+            "sn_line_sn2_off",
             "sn_bill_stat",
             "sn_bill_stat_dirty",
             "sn_rate_counter",

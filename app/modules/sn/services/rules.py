@@ -195,7 +195,7 @@ def reg_any(s: int | None = None) -> str:
 
 def slot_text(s: int | None = None) -> str:
     """留痕里区分第二 SN 的前缀（第一 SN 不加，与原来相同）。"""
-    return "第二SN " if (s or slot()) == SLOT2 else ""
+    return "SN2 " if (s or slot()) == SLOT2 else ""
 
 
 def second_prefixes() -> set[str]:
@@ -2967,8 +2967,8 @@ def update(cu: CurrentUser, rule_id: int, name: str | None, s: SpecIn, category=
 _REG_TABLES = (
     ("sn_pi_rule", "PI 默认规则"),
     ("sn_bill_rule", "单据规则"),
-    ("sn_pi_rule2", "第二 SN PI 默认规则"),
-    ("sn_bill_rule2", "第二 SN 单据规则"),
+    ("sn_pi_rule2", "SN2 PI 默认规则"),
+    ("sn_bill_rule2", "SN2 单据规则"),
 )
 
 

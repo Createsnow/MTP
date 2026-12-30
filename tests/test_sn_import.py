@@ -214,8 +214,8 @@ def test_template_marks_required_columns(w, api, sql):
         "产品单位",
         "生产组织编号",
         "生产组织",
-        "第二SN",
-    ], "分配页「已分配」下载的列不随模板变（仍为精简前的 15 列，2026-12-29）"
+        "SN2",
+    ], "分配页「已分配」下载的列不随模板变（仍为精简前的 15 列，2026-12-29；最后一列 2026-12-30 改名 SN2）"
 
 
 def test_check_lists_every_bad_row_and_import_is_all_or_nothing(w, api, sql):

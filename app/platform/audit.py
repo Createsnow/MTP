@@ -57,6 +57,7 @@ RULE_LINE_SELECT = "RULE_LINE_SELECT"
 LINE_CONFIG_REVOKE = "LINE_CONFIG_REVOKE"
 LINE_VOID_RULE = "LINE_VOID_RULE"
 PI_DUAL_SET = "PI_DUAL_SET"
+LINE_SN2_SET = "LINE_SN2_SET"
 RULE_PREFIX_VERSION = "RULE_PREFIX_VERSION"
 RULE_DELETE = "RULE_DELETE"
 SN_GENERATE = "SN_GENERATE"
@@ -287,6 +288,7 @@ _PATH_ACTIONS = (
     (r"/api/generate/revoke-config", LINE_CONFIG_REVOKE),
     (r"/api/generate/void-rule", LINE_VOID_RULE),
     (r"/api/generate/dual", PI_DUAL_SET),
+    (r"/api/generate/sn2-off", LINE_SN2_SET),
     (r"/api/generate/.*", SN_GENERATE),
     (r"/api/allocation/.*", SN_ALLOCATE),
     (r"/api/sn-import/imports/[^/]+/delete", SN_IMPORT_DELETE),

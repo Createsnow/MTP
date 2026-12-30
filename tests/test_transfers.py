@@ -517,6 +517,8 @@ def test_sources_lists_bills_and_materials(w, api):
                     "attach_nos": r["bills"][0]["rows"][0]["attach_nos"],
                     "lengths": ["100"],
                     "seqs": [1],
+                    # 号带不带 SN2（2026-12-30 双 SN 按物料行设 SN2，转移弹窗提前置灰用）：单 SN 的 PI 为空
+                    "sn2s": [],
                 }
             ],
         }

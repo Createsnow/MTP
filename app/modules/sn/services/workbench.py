@@ -488,6 +488,8 @@ def context(cu: CurrentUser, pi_in: str | None, bill_no: str | None = None) -> d
             if is_dual
             else None
         )
+        # 双 SN：这一行设为不生成 SN2（2026-12-30；生成页「SN2」列，单 SN 的 PI 为 False）
+        v["sn2_off"] = x.sn2_off
         # 物料行失效（line_void）：整行置灰、不能勾选，不计订单数、可生成
         v["void"] = x.void
         # 金蝶业务状态、领料状态（状态码，空 = 未取到）：生成页「业务状态」列显示

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from conftest import m, ok, uid
+from conftest import BILLS, m, ok, uid
 
 
 def P() -> str:
@@ -270,8 +270,8 @@ def _import_issues(w, api, org, rows) -> list[set[str]]:
         # 2026-12-29 起的模板（9 列）：PI、ERP行号、生产组织按单据带出（r["pi"] 只用来造单据，不写进文件）
         v = {
             "生产订单号": r["bill"],
-            "附件项次": "1",
-            "物料编码": "M1",
+            "附件项次": r.get("attach", "1"),
+            "物料编码": r.get("material", "M1"),
             "完整 SN": r["sn"],
             "流水位数": 4,
             "进制位数": 10,
@@ -356,7 +356,7 @@ def test_org_transfer_out_batch_and_out_list_carry_sn2(w, api, sql):
     assert MES.store[c][f"{x}0001"]["sn2"] == f"{y}0001"
     r = api.client.get(f"/api/transfers/org/{t['id']}/out-list", headers={"Authorization": f"Bearer {w.admin}"})
     rows = xlsx_rows(r.content)
-    assert rows[0][1:3] == ["完整SN", "第二SN"] and {(z[1], z[2]) for z in rows[1:]} == set(pairs(sql, pi))
+    assert rows[0][1:3] == ["完整SN", "SN2"] and {(z[1], z[2]) for z in rows[1:]} == set(pairs(sql, pi))
 
 
 # ---------------------------------------------------------------- 第二 SN 跟随第一 SN 流水（2026-12-28）
@@ -404,7 +404,7 @@ def test_follow_skips_both_when_second_prefix_taken(w, api, sql):
     # 明细导出：逐号列出
     r = api.client.get(f"/api/generate/dups-export?token={p['token']}", headers={"Authorization": f"Bearer {w.admin}"})
     rows = xlsx_rows(r.content)
-    assert [x[0] for x in rows[1:]] == [f"{b}{i:04d}" for i in (1, 2, 3)] and "第二前缀" in rows[1][6]
+    assert [x[0] for x in rows[1:]] == [f"{b}{i:04d}" for i in (1, 2, 3)] and "SN2 前缀" in rows[1][6]
     assert run(w, p).code == "GEN_DUP_CONFIRM_REQUIRED"
     ok(run(w, p, True))
     assert pairs(sql, p2) == [(f"{c}0004", f"{b}0004"), (f"{c}0005", f"{b}0005")]
@@ -547,3 +547,177 @@ def test_delete_and_transfer_by_second_sn(w, api, sql):
     assert [(r["sn"], r["factory_code"]) for r in moved] == [(f"{a}0001", org), (f"{a}0004", c), (f"{a}0005", c)]
     bad = m(**{**body, "start_sn": f"{a}0001", "end_sn": f"{b}0001"})
     assert api.post("/api/transfers/org/direct", bad, w.admin).code == "TR_RANGE_INVALID"
+
+
+# ---------------------------------------------------------------- 物料行 SN2 生成 / 不生成（2026-12-30）
+
+
+def set_sn2(w, pi: str, lines, off: bool = True):
+    return w.api.post(
+        "/api/generate/sn2-off", m(pi_no=pi, lines=[m(bill_no=b, seq=s) for b, s in lines], off=off), w.admin
+    )
+
+
+def line_of(api, w, pi: str, bill: str, seq: int) -> dict:
+    bills = ok(api.get(f"/api/generate/context?pi={pi}", w.admin))["bills"]
+    return next(x for x in next(b for b in bills if b["bill_no"] == bill)["lines"] if x["seq"] == seq)
+
+
+def test_line_sn2_setting_needs_dual_locks_with_numbers_and_switch_clears(w, api, sql):
+    """物料行 SN2 设置：只对开启双 SN 的 PI；只记不生成的行（默认生成）；物料行有号时不能改；
+    PI 开、关双 SN 都清掉设置；留痕 LINE_SN2_SET。"""
+    org, pi, bill = mk(w, ("M1", 2, "100", "1"), ("M2", 2, "100", "2"))
+    assert set_sn2(w, pi, [(bill, 2)]).code == "SN2_LINE_NOT_DUAL"
+    assert line_of(api, w, pi, bill, 2)["sn2_off"] is False
+    ok(set_dual(w, pi))
+    assert set_sn2(w, pi, [(bill, 9)]).code == "ORDER_LINE_NOT_FOUND"
+    assert ok(set_sn2(w, pi, [(bill, 2)]))["changed"] == 1
+    assert ok(set_sn2(w, pi, [(bill, 2)]))["changed"] == 0, "已是不生成：不算改动"
+    assert [line_of(api, w, pi, bill, s)["sn2_off"] for s in (1, 2)] == [False, True]
+    assert sql.count("SELECT COUNT(*) FROM sn_line_sn2_off WHERE bill_no = %s", bill) == 1
+    a = sql.one("SELECT * FROM sn_audit WHERE action = 'LINE_SN2_SET' AND result = 'OK' AND pi_no = %s", pi)
+    assert a["bill_no"] == bill and a["qty"] == 1 and "不生成 SN2" in a["detail"]
+    # 关双 SN 清设置；再开时每行默认生成
+    ok(set_dual(w, pi, False))
+    assert sql.count("SELECT COUNT(*) FROM sn_line_sn2_off WHERE bill_no = %s", bill) == 0
+    ok(set_dual(w, pi))
+    assert line_of(api, w, pi, bill, 2)["sn2_off"] is False
+    # 物料行有号：不能改（号删光后可改）
+    ok(w.select(pi, [(bill, 1)], custom=custom(P())))
+    ok(set_sn2(w, pi, [(bill, 2)]))
+    w.generate(pi, lines=[(bill, 2)])
+    r = set_sn2(w, pi, [(bill, 2)], off=False)
+    assert (r.code, r.body["params"]) == ("SN2_LINE_LOCKED", {"bill_no": bill, "seq": 2}), r.body
+    ok(w.delete(pi, lines=[(bill, 2)], reason="x"))
+    ok(set_sn2(w, pi, [(bill, 2)], off=False))
+
+
+def test_generate_sn2_off_lines_only_sn1_and_cannot_mix(w, api, sql):
+    """不生成 SN2 的行只出 SN1（不看 SN2 的规则，计划里没有 dual / sub，按单 SN 确认）；与生成 SN2 的行混在一起
+    不能生成（GEN_SN2_MIX），分开生成；号的先后跟生成先后走，排号逻辑不变。"""
+    org = w.org(uid("O")[:10])
+    _, pi, bill = mk(w, ("M1", 2, "100", "1"), ("M2", 3, "100", "2"), org=org)
+    ok(set_dual(w, pi))
+    a, b = P(), P()
+    ok(w.select(pi, [(bill, 1)], custom=custom(a)))
+    # 还没选 SN2 规则：生成的行要先选，不生成的行不用
+    ok(set_sn2(w, pi, [(bill, 2)]))
+    r = w.preview(pi)
+    assert (r.code, r.body["params"]) == ("GEN_SN2_MIX", {"pi": pi, "on": 1, "off": 1}), r.body
+    p = ok(w.preview(pi, lines=[(bill, 2)]))
+    assert p["generatable"] and "dual" not in p.body and p["items"][0]["sub"] is None, p.body
+    w.generate(pi, lines=[(bill, 2)])
+    p = ok(w.preview(pi, lines=[(bill, 1)]))
+    assert not p["generatable"] and "NO_RULE2" in p["issues"][0]["issues"]
+    ok(select2(w, pi, [(bill, 1)], custom=custom(b)))
+    w.generate(pi, lines=[(bill, 1)])
+    # SN2 跟随 SN1 的流水（同现在）
+    assert pairs(sql, pi) == [
+        (f"{a}0004", f"{b}0004"),
+        (f"{a}0005", f"{b}0005"),
+        (f"{a}0001", None),
+        (f"{a}0002", None),
+        (f"{a}0003", None),
+    ]
+    assert [line_of(api, w, pi, bill, s)["start_sn2"] for s in (1, 2)] == [f"{b}0004", None]
+
+
+def test_generate_sn2_setting_changed_after_preview(w, api, sql):
+    """预演后改了物料行的 SN2 设置：确认生成报预演已失效（不按旧计划写 SN2）。"""
+    _, pi, bill, a, b = dual_pi(w, ("M1", 2, "100", "1"), ("M2", 2, "100", "2"))
+    p = ok(w.preview(pi, lines=[(bill, 1)]))
+    ok(set_sn2(w, pi, [(bill, 1)]))
+    assert api.post("/api/generate/run", m(token=p["token"]), w.admin).code == "GEN_PREVIEW_CHANGED"
+    ok(set_sn2(w, pi, [(bill, 1)], off=False))
+    p = ok(w.preview(pi))
+    ok(set_sn2(w, pi, [(bill, 2)]))
+    assert api.post("/api/generate/run", m(token=p["token"]), w.admin).code == "GEN_PREVIEW_CHANGED", "预演后成了混选"
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE pi_no = %s", pi) == 0
+
+
+def test_import_sn2_judged_by_line(w, api, sql):
+    """导入：双 SN 的 PI 按物料行判断 SN2——生成的行须填、不生成的行不能填（SN2_LINE_OFF）；物料行没定下来时，
+    单据没有不生成的行按 PI 判断（须填），有则只报物料行的问题；单 SN 的 PI 不变。"""
+    org = w.org(uid("O")[:10])
+    _, pd, bd = mk(w, ("M1", 9, "100", "1"), ("M2", 9, "100", "2"), org=org)
+    ok(set_dual(w, pd))
+    ok(set_sn2(w, pd, [(bd, 2)]))
+    _, pe, be = mk(w, ("M1", 9, "100", "1"), org=org)
+    ok(set_dual(w, pe))
+    x = ["X" + uid("") for _ in range(7)]
+    rows = [
+        {"bill": bd, "sn": x[0]},  # 生成 SN2 的行没填
+        {"bill": bd, "sn": x[1], "sn2": "Y" + uid("")},  # 生成 SN2 的行填了
+        {"bill": bd, "sn": x[2], "material": "M2", "attach": "2", "sn2": "Y" + uid("")},  # 不生成的行填了
+        {"bill": bd, "sn": x[3], "material": "M2", "attach": "2"},  # 不生成的行没填
+        {"bill": bd, "sn": x[4], "material": "M9"},  # 物料行没找到，单据有不生成的行：只报物料行
+        {"bill": be, "sn": x[5], "material": "M9"},  # 物料行没找到，单据没有不生成的行：按 PI 须填
+    ]
+    assert _import_issues(w, api, org, rows) == [
+        {"SN2_REQUIRED"},
+        set(),
+        {"SN2_LINE_OFF"},
+        set(),
+        {"MATERIAL_NOT_FOUND"},
+        {"SN2_REQUIRED", "MATERIAL_NOT_FOUND"},
+    ]
+
+
+def test_transfer_sn2_line_check_and_dialog_fields(w, api, sql):
+    """转移：带 SN2 的号只能转到生成 SN2 的行，不带的只能转到不生成的行（TR_SN2_LINE_OFF / TR_SN2_LINE_ON）；
+    单 SN 与双 SN 的 PI 之间仍报 TR_DUAL_MISMATCH。弹窗提前置灰用的字段：来源各行 sn2s，目标物料行 sn2_off
+    （单 SN 的 PI 为 null）。"""
+    org = w.org(uid("O")[:10])
+    _, pi, bill, a, b = dual_pi(w, ("M1", 2, "100", "1"), org=org)
+    w.generate(pi)
+    w.allocate(pi)
+    _, p2, b2 = mk(w, ("M1", 9, "100", "1"), ("M1", 9, "100", "1"), org=org)
+    ok(set_dual(w, p2))
+    ok(set_sn2(w, p2, [(b2, 1)]))
+    _, p3, b3 = mk(w, ("M1", 9, "100", "1"), org=org)
+    src = ok(api.get(f"/api/transfers/sources?kind=AUTO&pi={pi}", w.admin))["bills"][0]["rows"][0]
+    assert src["sn2s"] == ["Y"]
+    tg = {x["seq"]: x["sn2_off"] for x in ok(api.get(f"/api/orders/targets?pi={p2}&limit=50", w.admin)).body}
+    assert tg == {1: True, 2: False}
+    assert [x["sn2_off"] for x in ok(api.get(f"/api/orders/targets?pi={p3}&limit=50", w.admin)).body] == [None]
+    body = m(pi_no=pi, bill_no=bill, scope="BILL", to_pi=p2, to_bill=b2, to_factory=org, reason="x")
+    r = api.post("/api/transfers/bill", body | m(to_seq=1), w.admin)
+    assert (r.code, r.body["params"]) == ("TR_SN2_LINE_OFF", {"bill_no": b2, "seq": 1, "count": 2}), r.body
+    assert api.post("/api/transfers/bill", body | m(to_pi=p3, to_bill=b3), w.admin).code == "TR_DUAL_MISMATCH"
+    ok(api.post("/api/transfers/bill", body | m(to_seq=2), w.admin))
+    assert pairs(sql, p2) == [(f"{a}0001", f"{b}0001"), (f"{a}0002", f"{b}0002")]
+    # 不带 SN2 的号：只能转到不生成的行
+    _, p4, b4 = mk(w, ("M1", 2, "100", "1"), org=org)
+    ok(set_dual(w, p4))
+    ok(set_sn2(w, p4, [(b4, 1)]))
+    ok(w.select(p4, [(b4, 1)], custom=custom(P())))
+    w.generate(p4)
+    w.allocate(p4)
+    src = ok(api.get(f"/api/transfers/sources?kind=AUTO&pi={p4}", w.admin))["bills"][0]["rows"][0]
+    assert src["sn2s"] == ["N"]
+    body = m(pi_no=p4, bill_no=b4, scope="BILL", to_pi=p2, to_bill=b2, to_factory=org, reason="x")
+    r = api.post("/api/transfers/bill", body | m(to_seq=2), w.admin)
+    assert (r.code, r.body["params"]) == ("TR_SN2_LINE_ON", {"bill_no": b2, "seq": 2, "count": 2}), r.body
+    ok(api.post("/api/transfers/bill", body | m(to_seq=1), w.admin))
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE bill_no = %s AND bill_seq = 1", b2) == 2
+
+
+def test_material_map_checks_sn2_setting(w, api, sql):
+    """确认物料对应（号改挂到同单另一行）同样按物料行核对 SN2：带 SN2 的号不能并入不生成 SN2 的行。"""
+    _, pi, bill, a, b = dual_pi(w, ("M1", 2, "100", "1"))
+    w.generate(pi)
+    BILLS[bill]["TreeEntity"][0]["MaterialId"] = {"Number": "M9", "Name": "x"}
+    BILLS[bill]["TreeEntity"].append(
+        {"Seq": 2, "MaterialId": {"Number": "M1", "Name": "x"}, "Qty": 2.0, "Flength": "100", "FTERM": "1"}
+    )
+    w.touch(bill)
+    w.compare()
+    al = [
+        x for x in ok(api.get(f"/api/orders/alerts?bill_no={bill}", w.admin))["items"] if x["alert_type"] == "MATERIAL"
+    ]
+    ok(set_sn2(w, pi, [(bill, 2)]))
+    r = api.post(f"/api/orders/alerts/{al[0]['id']}/handle", m(action="MAP", target_seq=2), w.admin)
+    assert (r.code, r.body["params"]) == ("TR_SN2_LINE_OFF", {"bill_no": bill, "seq": 2, "count": 2}), r.body
+    ok(set_sn2(w, pi, [(bill, 2)], off=False))
+    ok(api.post(f"/api/orders/alerts/{al[0]['id']}/handle", m(action="MAP", target_seq=2), w.admin))
+    assert sql.count("SELECT COUNT(*) FROM sn_item WHERE bill_no = %s AND bill_seq = 2", bill) == 2

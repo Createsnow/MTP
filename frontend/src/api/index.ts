@@ -129,6 +129,8 @@ export const api = {
   genPreview: (data: Q, silent = false) => post("/generate/preview", data, silent),
   /** PI 双 SN 开关：本 PI 下有号时不能改（须全部删号后才能修改） */
   genDual: (pi_no: string, dual: boolean) => post("/generate/dual", { pi_no, dual }),
+  /** 物料行 SN2 生成 / 不生成（双 SN 的 PI）：off = true 不生成 */
+  genSn2Off: (pi_no: string, lines: { bill_no: string; seq: number }[], off: boolean) => post("/generate/sn2-off", { pi_no, lines, off }),
   /** skipDups：预演有重号时确认跳过这些号继续生成（2026-12-15；没有重号时不传） */
   genRun: (token: string, skipDups = false) => post("/generate/run", skipDups ? { token, skip_dups: true } : { token }),
   genJobs: (pi: string, limit?: number) => get("/generate/jobs", { pi, limit }),

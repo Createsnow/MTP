@@ -143,9 +143,10 @@
             <template #default="{ row }">
               <el-select v-if="isActive(row) && cands(row).length" v-model="cfgs[row.key].to_seq" size="small" class="full" clearable
                 :placeholder="sameBill ? t('transfer.keepLine') : t('transfer.pickLine')">
-                <el-option v-for="l in cands(row)" :key="l.seq" :value="l.seq" :label="t('transfer.lineNo', { n: l.seq })" :disabled="lineLengthBad(l, row)">
+                <el-option v-for="l in cands(row)" :key="l.seq" :value="l.seq" :label="t('transfer.lineNo', { n: l.seq })" :disabled="lineLengthBad(l, row) || lineSn2Bad(l, row)">
                   <span>{{ t("transfer.lineOption", { seq: l.seq, material: matLabel(l.material_code), attach: l.attach_no || "—", length: l.length || "—" }) }}</span>
                   <span v-if="lineLengthBad(l, row)" class="muted"> · {{ t("transfer.lengthDiff") }}</span>
+                  <span v-else-if="lineSn2Bad(l, row)" class="muted"> · {{ t("transfer.sn2Diff") }}</span>
                 </el-option>
               </el-select>
               <span v-else class="muted">—</span>
@@ -204,7 +205,7 @@ import { scopeLabel } from "@/constants";
 import HelpTip from "@/components/HelpTip.vue";
 import { useAuthStore } from "@/stores/auth";
 import {
-  LINE_MODES, activeGroups, autoSeq, candidates, defaultCfg, groupKey, groupsOf, lengthBad, lineIssue, linesBody,
+  LINE_MODES, activeGroups, autoSeq, candidates, defaultCfg, groupKey, groupsOf, lengthBad, lineIssue, linesBody, sn2Bad,
 } from "@/transferLines.js";
 import { type Kind, type Located, type Preview, type SourceBill, type SourceGroup, type Target } from "./types";
 type Scope = "BILL" | "MATERIAL";
@@ -291,6 +292,10 @@ function cands(g: SourceGroup): Target[] {
 function lineLengthBad(l: Target, g: SourceGroup) {
   return lengthBad(l, g, modeOf(g));
 }
+/** 双 SN：目标行的 SN2 设置与组内的号对不上（置灰，标「SN2 设置不同」） */
+function lineSn2Bad(l: Target, g: SourceGroup) {
+  return sn2Bad(l, g, modeOf(g));
+}
 /** 该行当前对应的目标物料行：已选行号的那一行；同一单据内未选时即原行（同物料编码、同附件项次）。 */
 function toLineOf(g: SourceGroup): Target | null {
   const c = cfgs[g.key];
@@ -298,17 +303,18 @@ function toLineOf(g: SourceGroup): Target | null {
   if (c?.to_seq !== undefined) return cs.find((l) => l.seq === c.to_seq) ?? null;
   return sameBill.value && cs.length ? cs[0] : null;
 }
-/** 对照：OK 同物料编码同项次 / PICK_SEQ 有多行须选行号 / NO_MATCH 目标没有同物料编码同项次的行 / LENGTH 米数都不同。
+/** 对照：OK 同物料编码同项次 / PICK_SEQ 有多行须选行号 / NO_MATCH 目标没有同物料编码同项次的行 / LENGTH 米数都不同 /
+ *  SN2 都不能用（有 SN2 设置不同的行）。
  *  号段未填、数量越界不影响对照（在号段 / 数量列里填好即可）。 */
 function matchState(g: SourceGroup) {
   const i = issue(g);
-  return i === "NO_MATCH" || i === "LENGTH" || i === "PICK_SEQ" ? i : "OK";
+  return i === "NO_MATCH" || i === "LENGTH" || i === "SN2" || i === "PICK_SEQ" ? i : "OK";
 }
-/** 目标没有同物料编码同项次、或米数都不同的行整行标红。 */
+/** 目标没有同物料编码同项次、米数都不同、或 SN2 设置都不同的行整行标红。 */
 function rowClass({ row }: { row: SourceGroup }) {
   if (!isActive(row) || !tf.to_bill) return "";
   const m = matchState(row);
-  return m === "NO_MATCH" || m === "LENGTH" ? "row-bad" : "";
+  return m === "NO_MATCH" || m === "LENGTH" || m === "SN2" ? "row-bad" : "";
 }
 function issue(g: SourceGroup) {
   return lineIssue(tf.scope, g, { ...cfgs[g.key], mode: modeOf(g) }, toLines.value, sameBill.value);

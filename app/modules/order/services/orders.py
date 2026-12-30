@@ -1340,6 +1340,10 @@ def targets(q: str | None, limit: int, pi: str | None = None) -> list[dict]:
     )
     keys = [(r["bill_no"], r["seq"]) for r in rows]
     fills, lens = _fills(keys, FILL_ATTACH, FILL_LENGTH)
+    # 别的模块补的字段（SN：双 SN 的 PI 各行是否不生成 SN2，转移弹窗提前置灰；见 app/modules/order/extensions.py）
+    from app.modules.order import extensions
+
+    extras = extensions.target_extras([(r["pi"], r["bill_no"], r["seq"]) for r in rows])
     return [
         {
             "org_code": r["org_code"],
@@ -1352,6 +1356,7 @@ def targets(q: str | None, limit: int, pi: str | None = None) -> list[dict]:
             "material_name": r["material_name"],
             "attach_no": effective_attach(r, fills.get((r["bill_no"], r["seq"])))[0],
             "length": effective_length(r, lens.get((r["bill_no"], r["seq"])))[0],
+            **extras.get((r["bill_no"], r["seq"]), {}),
         }
         for r in rows
     ]

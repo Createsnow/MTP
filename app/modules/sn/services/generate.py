@@ -61,6 +61,7 @@ from app.db.session import ER_LOCK_NOWAIT, db, error_no, is_deadlock, is_duplica
 from app.modules.order.services import changes, line_void, orders
 from app.modules.org.services import factories
 from app.modules.sn.services import bill_stats, registry, rules, seg
+from app.modules.sn.services.dual import sn2_off_keys
 from app.platform import audit, files, locks
 
 log = structlog.get_logger()
@@ -1049,6 +1050,8 @@ class Line:
     #: 双 SN 的 PI：第二 SN 的规则（单据规则 sn_bill_rule2，没有时为 PI 默认规则 sn_pi_rule2）；单 SN 为 False / None
     dual: bool = False
     res2: rules.Resolved | None = None
+    #: 双 SN 的 PI 里这一行设为不生成 SN2（2026-12-30，sn_line_sn2_off）：只出第一 SN，不看第二 SN 的规则
+    sn2_off: bool = False
     #: 所在单据用的登记的前缀（单据规则，没有时为 PI 默认规则；没选规则为 None）：一次生成只能有一个前缀
     reg_prefix: str | None = None
     reg_prefix2: str | None = None
@@ -1064,6 +1067,11 @@ class Line:
     @property
     def quota(self) -> int:
         return 0 if self.void else max(0, self.qty - self.own)
+
+    @property
+    def sn2(self) -> bool:
+        """这一行生成第二 SN：PI 开启双 SN，且这一行没有设为不生成。"""
+        return self.dual and not self.sn2_off
 
 
 def _load_lines(pi: str, keys: list[tuple[str, int]]) -> list[Line]:
@@ -1094,6 +1102,7 @@ def load_lines_of(groups: dict[str, list[tuple[str, int]]]) -> dict[str, list[Li
     duals = rules.dual_pis(pi for pi, keys in groups.items() if keys)
     with rules.second():
         regs2 = rules.pi_rules(sorted(duals))
+    offs = sn2_off_keys(k for pi, keys in groups.items() if pi in duals for k in keys)
     # 前缀能否用的判断结果、各前缀的项次拦截状态（同一次判断里共用）
     taken: dict = {}
     for pi, keys in groups.items():
@@ -1167,6 +1176,7 @@ def load_lines_of(groups: dict[str, list[tuple[str, int]]]) -> dict[str, list[Li
                 void=vrule.is_void(r),
                 dual=dual,
                 res2=res2,
+                sn2_off=dual and k in offs,
                 reg_prefix=None if reg is None else reg["prefix"],
                 reg_prefix2=None if reg2 is None else reg2["prefix"],
                 locked=used.get(k[0]),
@@ -1314,7 +1324,8 @@ def _check(line: Line, reg: dict | None, taken: dict, reg2: dict | None = None) 
         line.issues.append(code)
     spec = line.res.spec() if line.res is not None and line.res.ready else None
     specs = [spec]
-    if line.dual:
+    # 不生成 SN2 的行不看第二 SN 的规则（2026-12-30）
+    if line.sn2:
         code = _rule_issue(line, line.res2, reg2, taken, line.locked2, line.locked_fmt2, rules.SLOT2)
         if code is not None:
             line.issues.append(ISSUE2[code])
@@ -1467,7 +1478,7 @@ def _lower_pending(pi: str, todo: list[Line]) -> dict:
 
     # 本次生成的前缀（一次生成只有一个，见 _one_prefix）
     scan(todo[0].res, _one_prefix(todo, False))
-    if todo[0].dual:
+    if todo[0].sn2:
         with rules.second():
             scan(todo[0].res2, _one_prefix(todo, True))
     if not found:
@@ -1532,7 +1543,7 @@ def _one_prefix(todo: list[Line], second: bool) -> str | None:
     for p, bills in sorted(by.items()):
         shown = "、".join(bills[:MULTI_PREFIX_LIST_MAX]) + ("…" if len(bills) > MULTI_PREFIX_LIST_MAX else "")
         parts.append(f"{shown} → {p}")
-    raise biz(ErrorCode.GEN_MULTI_PREFIX, detail=("第二SN " if second else "") + "；".join(parts))
+    raise biz(ErrorCode.GEN_MULTI_PREFIX, detail=("SN2 " if second else "") + "；".join(parts))
 
 
 def _check_pair(pi: str, todo: list[Line]) -> None:
@@ -1597,7 +1608,7 @@ def _one_seq_start(todo: list[Line], second: bool, last: int = 0) -> None:
     for v, bills in sorted(by.items()):
         shown = "、".join(bills[:MULTI_PREFIX_LIST_MAX]) + ("…" if len(bills) > MULTI_PREFIX_LIST_MAX else "")
         parts.append(f"{shown} → {v}")
-    raise biz(ErrorCode.GEN_SEQ_START_MULTI, detail=("第二SN " if second else "") + "；".join(parts))
+    raise biz(ErrorCode.GEN_SEQ_START_MULTI, detail=("SN2 " if second else "") + "；".join(parts))
 
 
 def _plan(
@@ -1608,6 +1619,7 @@ def _plan(
     skip: dict | None = None,
     search: bool = True,
     seq2: dict | None = None,
+    fresh: bool = False,
 ) -> dict:
     """按排号顺序（见 _gen_order）给每个还有额度的物料行切号（整行额度，不拆行），接在本 PI 规则前缀的最大号之后；
     流水来源见 seq（默认 MAX）。返回计划（不落库）；不能生成时 issues 非空。
@@ -1616,11 +1628,14 @@ def _plan(
     计划另带 skip（实际跳过的流水）、dup（重号汇总，见 _dup_summary）与 dup_detail（重号明细，导出用）。
     双 SN 第二 SN 的流水见 seq2（2026-12-28，默认 FOLLOW 跟随第一 SN）：跟随时第二 SN 的十进制流水与第一 SN 相同，
     第二前缀下该流水已有号时第一、第二 SN 一起跳过（search 时查，跳过的流水记在 skip.taken2，与重号一起列出、确认）；
-    独立编号时第二 SN 在第二前缀下按 seq2 排（MAX / RANGE，与第一 SN 的流水来源同一口径）。"""
+    独立编号时第二 SN 在第二前缀下按 seq2 排（MAX / RANGE，与第一 SN 的流水来源同一口径）。
+    双 SN 的 PI 按物料行设 SN2（2026-12-30）：只有不生成 SN2 的行时按单 SN 生成（只出第一 SN，计划里没有 dual、sub）；
+    与生成 SN2 的行混在一起时不能生成（GEN_SN2_MIX；fresh = 确认生成时按最新数据重算，报预演已失效）。排号不变。"""
     seq = seq or {"mode": SEQ_MAX}
     ls = _gen_order(_load_lines(pi, keys), scope)
     todo = [x for x in ls if x.quota > 0]
     quota = sum(x.quota for x in todo)
+    _one_sn2(pi, todo, fresh)
     # 按单据选规则：一次生成只能有一个前缀（第一 SN、第二 SN 各一个），按还有额度的物料行所在单据用的规则判断
     prefix = _one_prefix(todo, False)
     base = rules.prefix_last(prefix)
@@ -1663,7 +1678,7 @@ def _plan(
         return out
     # 双 SN：第二 SN 默认跟随第一 SN 的流水（seq2 FOLLOW）；独立编号时在第二前缀下按 seq2 排（按第二 SN 的起始号）。
     # 同一物料行内第 i 个对第 i 个
-    dual = bool(todo) and todo[0].dual
+    dual = bool(todo) and todo[0].sn2
     prefix2 = base2 = None
     seq2 = seq2 or {"mode": SEQ_FOLLOW}
     follow = dual and seq2["mode"] == SEQ_FOLLOW
@@ -1771,6 +1786,17 @@ def _plan(
             "overflow_qty": got2["overflow_qty"],
         }
     return out
+
+
+def _one_sn2(pi: str, todo: list[Line], fresh: bool = False) -> None:
+    """一次生成里生成 SN2 与不生成 SN2 的物料行（只看还有额度的）不能混，须分开生成（2026-12-30）。
+    fresh：确认生成时按最新数据重算，预演后改了设置报预演已失效。"""
+    off = sum(1 for x in todo if x.dual and x.sn2_off)
+    on = sum(1 for x in todo if x.sn2)
+    if off and on:
+        if fresh:
+            raise biz(ErrorCode.GEN_PREVIEW_CHANGED)
+        raise biz(ErrorCode.GEN_SN2_MIX, pi=pi, on=on, off=off)
 
 
 def _follow(got: dict, base2: int) -> dict:
@@ -2231,7 +2257,14 @@ def generate(cu: CurrentUser, token: str | None, skip_dups: bool = False) -> dic
             raise biz(ErrorCode.GEN_DUP_CONFIRM_REQUIRED, n=n_dup)
         # 预演时确认跳过的流水照样跳过；新出现的重号在生成事务里排队后再查（_generate_in_tx）
         fresh = _plan(
-            pi, stored["scope"], keys, stored.get("seq"), stored.get("skip"), search=False, seq2=stored_seq2(stored)
+            pi,
+            stored["scope"],
+            keys,
+            stored.get("seq"),
+            stored.get("skip"),
+            search=False,
+            seq2=stored_seq2(stored),
+            fresh=True,
         )
         # 确认生成时再查一次前缀能否用：自定义前缀在预演后被别的规则占用（尚未归属的版本，或别的 PI 按别的进制 /
         # 位数用了）时报前缀冲突 / 格式锁定（页面弹窗提示）
@@ -2438,6 +2471,7 @@ def _generate_in_tx(cu: CurrentUser, j: dict, plan: dict) -> None:
         plan.get("skip"),
         search=False,
         seq2=stored_seq2(plan),
+        fresh=True,
     )
     _raise_role_issue(pi, fresh["issues"])
     if (
@@ -2676,19 +2710,19 @@ def _dup_audit_text(dup: dict | None, bill_no: str) -> str:
 DUP_EXPORT_HEADERS = [
     "SN",
     "流水（十进制）",
-    "第一/第二 SN",
+    "SN1 / SN2",
     "单据编号",
     "行号",
     "和谁重号（PI）",
     "来源",
-    "对方是第一/第二 SN",
+    "对方是 SN1 / SN2",
     "本批内部：前面的号所在单据/行号",
 ]
 _DUP_ORIGIN_TEXT = {
     util.ORIGIN_GEN: "生成",
     util.ORIGIN_IMPORT: "导入",
     DUP_BATCH: "本批内部",
-    DUP_TAKEN2: "第二前缀下该流水已有号（第二 SN 跟随第一 SN，一起跳过）",
+    DUP_TAKEN2: "SN2 前缀下该流水已有号（SN2 跟随 SN1，一起跳过）",
 }
 
 
@@ -2698,7 +2732,7 @@ def dup_export(cu: CurrentUser, token: str | None) -> Iterator[bytes]:
     if p is None or p["created_by"] != cu.emp_no:
         raise biz(ErrorCode.GEN_PREVIEW_REQUIRED)
     plan = json.loads(p["plan_json"])
-    slot = {1: "第一 SN", 2: "第二 SN"}
+    slot = {1: "SN1", 2: "SN2"}
     rows = (
         [sn, seq, slot.get(sl, sl), bill, line, hpi, _DUP_ORIGIN_TEXT.get(ho, ho), slot.get(hs, hs), hl or ""]
         for sn, seq, sl, bill, line, hpi, ho, hs, hl in plan.get("dup_detail") or []

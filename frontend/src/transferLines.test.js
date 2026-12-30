@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activeGroups, autoSeq, candidates, defaultCfg, groupKey, groupsOf, lineIssue, linesBody, selectedQty } from "./transferLines.js";
+import { activeGroups, autoSeq, candidates, defaultCfg, groupKey, groupsOf, lineIssue, linesBody, selectedQty, sn2Bad } from "./transferLines.js";
 
 const ROWS = [
   { material_code: "M1", attach_no: "1", factory_code: "A", qty: 5, customers: ["C1"], attach_nos: ["1"], lengths: ["100"] },
@@ -68,4 +68,33 @@ test("request lines and selected quantity", () => {
   assert.equal(selectedQty("BILL", gs, cfgs), 12);
   cfgs[groupKey("M1", "2")].end_sn = "S9";
   assert.equal(selectedQty("MATERIAL", gs, cfgs), null, "a range is counted in the confirm box");
+});
+
+test("dual SN: lines whose SN2 setting differs are greyed and not auto-picked (2026-12-30)", () => {
+  // 双 SN 的 PI：带 SN2 的号（Y）只能转到生成 SN2 的行，不带的（N）只能转到不生成的行；单 SN 的目标 PI（sn2_off 为 null）不按行判断
+  const rows = [
+    { material_code: "M1", attach_no: "1", factory_code: "A", qty: 5, customers: [], lengths: ["100"], seqs: [1], sn2s: ["Y"] },
+    { material_code: "M1", attach_no: "1", factory_code: "A", qty: 2, customers: [], lengths: ["100"], seqs: [2], sn2s: ["N"] },
+    { material_code: "M2", attach_no: "1", factory_code: "A", qty: 3, customers: [], lengths: ["200"], seqs: [3], sn2s: ["N"] },
+  ];
+  const [mixed, off] = groupsOf(rows, "A");
+  assert.deepEqual(mixed.sn2s, ["Y", "N"], "kinds of the group, merged");
+  assert.deepEqual(groupsOf(ROWS, "A")[0].sn2s, [], "single-SN PI or older payloads: none");
+  const target = [
+    { seq: 7, material_code: "M1", attach_no: "1", length: "100", sn2_off: false },
+    { seq: 8, material_code: "M1", attach_no: "1", length: "100", sn2_off: true },
+    { seq: 9, material_code: "M2", attach_no: "1", length: "200", sn2_off: false },
+    { seq: 10, material_code: "M2", attach_no: "1", length: "200", sn2_off: true },
+    { seq: 11, material_code: "M2", attach_no: "1", length: "200", sn2_off: null },
+  ];
+  assert.equal(sn2Bad(target[0], mixed, "ALL"), true, "all SNs: both kinds must fit");
+  assert.equal(sn2Bad(target[0], mixed, "QTY"), false, "part of the group: one kind fits");
+  assert.equal(sn2Bad(target[2], off, "ALL"), true, "SNs without SN2 cannot go to a line that generates SN2");
+  assert.equal(sn2Bad(target[3], off, "ALL"), false);
+  assert.equal(sn2Bad(target[4], off, "ALL"), false, "single-SN target PI: not checked per line");
+  assert.equal(autoSeq(target.slice(2, 4), off, cfg()), 10, "picks the only line whose SN2 setting fits");
+  assert.equal(lineIssue("MATERIAL", off, cfg(), target.slice(2, 3), false), "SN2");
+  assert.equal(lineIssue("MATERIAL", off, cfg(), target.slice(2, 4), false), "PICK_SEQ");
+  assert.equal(lineIssue("MATERIAL", off, cfg(), target.slice(2, 3), true), "", "same bill: stays on its own line");
+  assert.equal(lineIssue("MATERIAL", { ...off, lengths: ["300"] }, cfg(), target.slice(2, 4), false), "LENGTH", "length first");
 });

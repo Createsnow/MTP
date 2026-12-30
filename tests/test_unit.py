@@ -436,7 +436,9 @@ RELEASED_MIGRATIONS = {
     # 上线改为连号池一起带到正式库（运维手册 4.4），不再需要水位。版本号 2 留给二期第一个增量脚本。
     # 2026-12-29 上线后第一个增量脚本（文件名用户定为 V2__extra.sql）：SN 导入新增「SN2十进制流水号」列，
     # 只加一张表 sn_import_item_sub（只记录）
-    "V2__extra.sql": 993858413,
+    # 2026-12-30 例外一次：用户确认重建 V2（正式库已执行过、没有数据），加 sn_line_sn2_off（物料行不生成 SN2）；
+    # 已执行过旧 V2 的库按运维手册 5.4.1「重建 V2」上线。之后仍冻结
+    "V2__extra.sql": 1430158070,
 }
 
 
@@ -505,10 +507,10 @@ def test_migration_flyway_checksum():
     ):
         assert f"CREATE TABLE {table}" in text, table
     # 每张表只有一条完整的 CREATE TABLE（启动时不补建表、补字段，见 migrate.check_tables）：
-    # V1 的 58 张（46 张 sn_ 表 + 登记管理 12 张 rpt_ 表）+ V2 的 1 张（sn_import_item_sub）
+    # V1 的 58 张（46 张 sn_ 表 + 登记管理 12 张 rpt_ 表）+ V2 的 2 张（sn_import_item_sub、sn_line_sn2_off）
     tables = schema_tables()
-    assert len(tables) == len(set(tables)) == 59, tables
-    assert tables[-1] == "sn_import_item_sub", tables
+    assert len(tables) == len(set(tables)) == 60, tables
+    assert tables[-2:] == ["sn_import_item_sub", "sn_line_sn2_off"], tables
     for table in tables:
         assert create_statement(table).startswith(f"CREATE TABLE {table} "), table
     assert "ADDED_TABLES" not in ours["V1__init.sql"].text() and "补建" not in ours["V1__init.sql"].text()
@@ -759,6 +761,7 @@ def test_db_target_env_overrides_dotenv(monkeypatch):
         ("PUT", "/api/orders/length", "ORDER_LENGTH_FILL"),
         ("PUT", "/api/orders/unit", "ORDER_UNIT_FILL"),
         ("POST", "/api/generate/revoke-config", "LINE_CONFIG_REVOKE"),
+        ("POST", "/api/generate/sn2-off", "LINE_SN2_SET"),
         ("POST", "/api/generate/delete/preview", "SN_GENERATE"),
         ("POST", "/api/orders/alerts/3/handle", "ORDER_ALERT_HANDLE"),
         ("POST", "/api/report/box0832/import", "REPORT_BOX_IMPORT"),

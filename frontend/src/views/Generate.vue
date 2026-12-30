@@ -168,6 +168,8 @@
             <el-tag v-if="dualOn && b.rule2_view?.prefix" size="small" effect="plain" type="warning">
               {{ t("generate.billRule", { prefix: b.rule2_view.prefix }) }} · {{ b.rule2_view.layer === "BILL" ? t("generate.billRuleOwn") : t("generate.billRuleDefault") }}
             </el-tag>
+            <!-- 双 SN：单据里有「不生成 SN2」的行时显示行数（单据收起时也看得到） -->
+            <el-tag v-if="dualOn && sn2OffCount(b)" size="small" type="info">{{ t("generate.sn2Off.billTag", { n: sn2OffCount(b) }) }}</el-tag>
             <!-- 单据号段：已用号段（本单据现有的号）、空闲号段（本单据删号腾出），没有时不显示，点开看明细 -->
             <span v-if="b.segments?.use_count" class="chip use" @click.stop="segDlg?.open({ bill: b.bill_no, tab: 'use' })">
               {{ t("generate.segUse", { n: num(b.segments.use_count), qty: num(b.segments.use_qty) }) }}
@@ -234,6 +236,23 @@
                   <el-input :model-value="draftOf(row, 'unit')" size="small" maxlength="64" :disabled="!!row.edit_lock || !!row.void"
                     :class="{ missing: !row.edit_lock && !row.void && unitMissing(row) }" :placeholder="unitPlaceholder(row)"
                     @update:model-value="(v: string) => setDraft(row, 'unit', v)" @change="saveUnit(row)" />
+                </span>
+              </template>
+            </el-table-column>
+            <!-- SN2：物料行生成 / 不生成 SN2，点一下即保存（双 SN 为总开关：关着时整列「不生成」、置灰；行上有号、失效时锁定，与附件项次同一口径） -->
+            <el-table-column :label="t('generate.sn2Off.column')" :min-width="lineW.sn2Set">
+              <template #default="{ row }">
+                <span class="sn2-sw" @click.stop>
+                  <el-tooltip :disabled="dualOn" :content="t('generate.sn2Off.dualOffTip')" placement="top">
+                    <span>
+                      <el-switch :model-value="dualOn && !row.sn2_off" size="small"
+                        :disabled="!dualOn || !!row.edit_lock || !!row.void" :loading="busy === 'sn2:' + lineKey(row)"
+                        @change="(v: any) => setSn2(row, !v)" />
+                      <span class="sn2-txt" :class="{ off: !dualOn || row.sn2_off, dis: !dualOn || !!row.edit_lock || !!row.void }">
+                        {{ dualOn && !row.sn2_off ? t("generate.sn2Off.on") : t("generate.sn2Off.off") }}
+                      </span>
+                    </span>
+                  </el-tooltip>
                 </span>
               </template>
             </el-table-column>
@@ -311,16 +330,24 @@
           <span class="push" />
           <span class="scope">
             {{ t("generate.scopeLabel") }}<b>{{ pickedRows.length ? t("generate.scopeLines", { n: pickedRows.length }) : t("generate.scopeNone") }}</b><br>
-            <span v-if="multiPrefix" class="warn">{{ multiPrefix }}</span>
+            <!-- 双 SN：SN2 生成与不生成的行混选时不能一起生成（不预演、按钮置灰），一键只留一种 -->
+            <template v-if="sn2Mix">
+              <span class="warn">{{ t("generate.sn2Off.mix", sn2Mix) }}</span>
+              <span class="mix-links">
+                <el-button link type="primary" size="small" class="mix-link" @click="pickOnly(false)">{{ t("generate.sn2Off.onlyOn") }}</el-button>
+                <el-button link type="primary" size="small" class="mix-link" @click="pickOnly(true)">{{ t("generate.sn2Off.onlyOff") }}</el-button>
+              </span>
+            </template>
+            <span v-else-if="multiPrefix" class="warn">{{ multiPrefix }}</span>
             <template v-else>{{ pickedRows.length ? t("generate.scopeSelHint") : t("generate.scopeNoneHint") }}</template>
           </span>
           <span class="vsep" />
           <SeqSource v-model="seq" :gaps="selGaps" :first="gen.preview?.generatable ? gen.preview.start_seq : null" />
           <!-- 双 SN：第二 SN 的流水（默认跟随第一 SN；独立编号时与第一 SN 的流水来源同样可选，空号段为第二前缀的） -->
-          <SeqSource v-if="dualOn" v-model="seq2" second :gaps="selGaps2"
+          <SeqSource v-if="dualOn" v-model="seq2" second :disabled="sn1Only" :gaps="selGaps2"
             :first="gen.preview?.generatable && gen.preview.sub?.mode === 'MAX' ? gen.preview.sub.start_seq : null" />
           <el-button type="primary" :loading="gen.loading" :disabled="!canGen" @click="genDlg = true">
-            {{ dualOn ? t("generate.dual.genBtn", { n: num(gen.preview?.generatable ? gen.preview.qty : 0), m: num(gen.preview?.generatable ? gen.preview.qty * 2 : 0) })
+            {{ dualOn && !sn1Only ? t("generate.dual.genBtn", { n: num(gen.preview?.generatable ? gen.preview.qty : 0), m: num(gen.preview?.generatable ? gen.preview.qty * 2 : 0) })
               : t("generate.genBtn", { n: num(gen.preview?.generatable ? gen.preview.qty : 0) }) }}
           </el-button>
         </div>
@@ -593,6 +620,8 @@ const multiPrefix = computed(() => {
     const by = new Map<string, string[]>();
     for (const l of pickedRows.value) {
       if (!(Number(l.quota) > 0)) continue;
+      // 不生成 SN2 的行不看 SN2 的前缀
+      if (key === "rule2_view" && (l as any).sn2_off) continue;
       const p = billByNo.value.get(l.bill_no)?.[key]?.prefix;
       if (!p) continue;
       const xs = by.get(p) ?? [];
@@ -606,6 +635,35 @@ const multiPrefix = computed(() => {
   }
   return "";
 });
+/** 双 SN：所选、还有额度的物料行里 SN2 生成 / 不生成各几行；两种都有时不能一起生成（底部提示、不预演），否则为 null */
+const quotaPicked = computed(() => pickedRows.value.filter((l) => Number(l.quota) > 0));
+const sn2Mix = computed(() => {
+  if (!dualOn.value) return null;
+  const off = quotaPicked.value.filter((l: any) => l.sn2_off).length;
+  const on = quotaPicked.value.length - off;
+  return off && on ? { on, off } : null;
+});
+/** 只勾了「不生成 SN2」的行：这次只生成 SN1（SN2 流水置灰，按钮「生成 N 枚」） */
+const sn1Only = computed(() => dualOn.value && quotaPicked.value.length > 0 && quotaPicked.value.every((l: any) => l.sn2_off));
+/** 混选时一键只留一种行（off：只留不生成 SN2 的；没有额度的行照留），按原来的顺序改为点选物料行 */
+function pickOnly(off: boolean) {
+  const keep = pickedRows.value.filter((l: any) => !(Number(l.quota) > 0) || !!l.sn2_off === off);
+  sel.value = { bills: [], lines: keep.map((l) => ({ bill_no: l.bill_no, seq: l.seq })) };
+}
+/** 单据里设为「不生成 SN2」的行数（失效的不算） */
+const sn2OffCount = (b: any) => b.lines.filter((l: any) => l.sn2_off && !l.void).length;
+/** 改物料行的 SN2 设置：点一下即保存（不弹确认） */
+async function setSn2(row: OrderLine, off: boolean) {
+  if (!ctx.value) return;
+  busy.value = "sn2:" + lineKey(row);
+  try {
+    await api.genSn2Off(ctx.value.pi_no, [{ bill_no: row.bill_no, seq: row.seq }], off);
+    ElMessage.success(t("common.saved"));
+    await reloadCtx();
+  } finally {
+    busy.value = "";
+  }
+}
 /** 「流水」弹层的空号段：按所选单据用的前缀（与 PI 默认规则不同时取 ctx.prefix_gaps），没有勾选时为 PI 默认规则的。 */
 const selGaps = computed(() => {
   const c = ctx.value;
@@ -1054,6 +1112,8 @@ const lineW = computed(() => {
       const i = stateIssue(l);
       return tagWidth(i ? issueText(i) : t(`generate.lineState.${lineState(l)}`));
     })),
+    // 开关 + 「生成 / 不生成」
+    sn2Set: colWidth(t("generate.sn2Off.column"), [28 + 6 + Math.max(textWidth(t("generate.sn2Off.on")), textWidth(t("generate.sn2Off.off")))]),
     k3Status: colWidth(t("generate.void.column"), ls.map((l) => textWidth(k3StatusText(l)))),
     sn: Math.max(
       colWidth(t("generate.startSn"), ls.map((l) => textWidth(l.start_sn || "—", { mono: true }))),
@@ -1095,9 +1155,9 @@ async function runPreview() {
   const scope = genScope.value;
   const src = seqSource(seq.value.mode, seq.value.start, seq.value.end, seq.value.gaps);
   // 双 SN：第二 SN 的流水（单 SN 时不带，请求体与原来相同）
-  const src2 = dualOn.value ? seq2Source(seq2.value.mode, seq2.value.start, seq2.value.end, seq2.value.gaps) : { body: {}, error: null };
-  // 手动起止号还没填好、所选单据的前缀不同（底部栏提示）：不预演
-  if (!scope || !src.body || !src2.body || multiPrefix.value) return resetGen();
+  const src2 = dualOn.value && !sn1Only.value ? seq2Source(seq2.value.mode, seq2.value.start, seq2.value.end, seq2.value.gaps) : { body: {}, error: null };
+  // 手动起止号还没填好、所选单据的前缀不同、SN2 生成与不生成的行混选（底部栏提示）：不预演
+  if (!scope || !src.body || !src2.body || multiPrefix.value || sn2Mix.value) return resetGen();
   gen.loading = true;
   try {
     gen.preview = await api.genPreview({ pi_no: ctx.value.pi_no, ...scope, ...src.body, ...src2.body }, true);
@@ -1325,6 +1385,12 @@ onUnmounted(() => {
 .scope { font-size: 12px; line-height: 1.35; text-align: right; white-space: nowrap; color: var(--app-muted); }
 .scope b { color: var(--app-text); }
 .vsep { width: 1px; height: 22px; background: var(--el-border-color); }
+.sn2-sw > span { display: inline-flex; align-items: center; gap: 6px; }
+.sn2-txt { font-size: 12px; color: var(--app-text); }
+.sn2-txt.off { color: var(--el-text-color-secondary); }
+.sn2-txt.dis { color: var(--el-text-color-placeholder); }
+.mix-links { display: inline-flex; gap: 10px; margin-left: 10px; }
+.mix-link { font-size: 12px; height: auto; padding: 0; }
 </style>
 
 <style>

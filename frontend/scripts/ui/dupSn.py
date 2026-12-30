@@ -21,8 +21,8 @@ M = {
 "dupSn.title": ("重号 {n} 枚（{percent}%）", "{n} duplicates ({percent}%)", "Trùng {n} số ({percent}%)"),
 "dupSn.hint": ("建议：跳过继续（后面的号补足），或取消改规则 / 前缀", "Suggestion: skip and continue (later SNs make up the quantity), or cancel and change the rule / prefix", "Gợi ý: bỏ qua và tiếp tục (các số sau bù đủ), hoặc hủy để đổi quy tắc / tiền tố"),
 "dupSn.warn": ("重号 {percent}%（超 {limit}%）｜ 建议：换前缀", "Duplicates {percent}% (over {limit}%) | Suggestion: change the prefix", "Trùng {percent}% (vượt {limit}%) | Gợi ý: đổi tiền tố"),
-"dupSn.slot1": ("第一 SN", "first SN", "SN thứ nhất"),
-"dupSn.slot2": ("第二 SN", "second SN", "SN thứ hai"),
+"dupSn.slot1": ("SN1", "SN1", "SN1"),
+"dupSn.slot2": ("SN2", "SN2", "SN2"),
 "dupSn.seg": ("{slot} ｜ {range} ×{qty} ｜ 单据 {bill} 行 {line} ｜ 撞 {who}", "{slot} | {range} ×{qty} | bill {bill} line {line} | hits {who}", "{slot} | {range} ×{qty} | chứng từ {bill} dòng {line} | trùng {who}"),
 "dupSn.whoGen": ("PI {pi}（{slot}）", "PI {pi} ({slot})", "PI {pi} ({slot})"),
 "dupSn.whoImport": ("PI {pi} 导入（{slot}）", "PI {pi} imported ({slot})", "PI {pi} đã nhập ({slot})"),
@@ -32,9 +32,9 @@ M = {
 "dupSn.skipBtn": ("跳过这些号继续生成（{n} 枚）", "Skip these SNs and continue ({n})", "Bỏ qua các số này và tiếp tục tạo ({n})"),
 "dupSn.skipped": ("已跳过 {n} 枚重号", "{n} duplicate SNs skipped", "Đã bỏ qua {n} số trùng"),
 # 第二 SN 跟随第一 SN 时第二前缀下已有号的流水（一起跳过，2026-12-28）
-"dupSn.titleTaken2": ("第二前缀已有号 {n} 枚（{percent}%）", "{n} already used under the second prefix ({percent}%)", "Tiền tố thứ hai đã có {n} số ({percent}%)"),
+"dupSn.titleTaken2": ("SN2 前缀已有号 {n} 枚（{percent}%）", "{n} already used under the SN2 prefix ({percent}%)", "Tiền tố SN2 đã có {n} số ({percent}%)"),
 "dupSn.segTaken2": ("{slot} ｜ {range} ×{qty} ｜ 单据 {bill} 行 {line} ｜ PI {pi} 已有号 ｜ 两个 SN 一起跳过", "{slot} | {range} ×{qty} | bill {bill} line {line} | PI {pi} already has them | both SNs skipped", "{slot} | {range} ×{qty} | chứng từ {bill} dòng {line} | PI {pi} đã có số | cả hai SN cùng bỏ qua"),
-"dupSn.taken2Hint": ("其中第二前缀已有号 {n} 枚 ｜ 建议：跳过继续，或改规则 / 前缀、第二 SN 改独立编号", "{n} of them already used under the second prefix | Suggestion: skip and continue, or change the rule / prefix, or number the second SN independently", "Trong đó tiền tố thứ hai đã có {n} số | Gợi ý: bỏ qua và tiếp tục, hoặc đổi quy tắc / tiền tố, hoặc đánh số SN thứ hai độc lập"),
+"dupSn.taken2Hint": ("其中 SN2 前缀已有号 {n} 枚 ｜ 建议：跳过继续，或改规则 / 前缀、SN2 改独立编号", "{n} of them already used under the SN2 prefix | Suggestion: skip and continue, or change the rule / prefix, or number SN2 independently", "Trong đó tiền tố SN2 đã có {n} số | Gợi ý: bỏ qua và tiếp tục, hoặc đổi quy tắc / tiền tố, hoặc đánh số SN2 độc lập"),
 # 全是第二前缀已有号时的建议（2026-12-29 简洁提示）
-"dupSn.taken2Advice": ("建议：跳过继续（两个 SN 一起跳过），或第二 SN 改独立编号", "Suggestion: skip and continue (both SNs skipped), or number the second SN independently", "Gợi ý: bỏ qua và tiếp tục (cả hai SN cùng bỏ qua), hoặc đánh số SN thứ hai độc lập"),
+"dupSn.taken2Advice": ("建议：跳过继续（两个 SN 一起跳过），或 SN2 改独立编号", "Suggestion: skip and continue (both SNs skipped), or number SN2 independently", "Gợi ý: bỏ qua và tiếp tục (cả hai SN cùng bỏ qua), hoặc đánh số SN2 độc lập"),
 }

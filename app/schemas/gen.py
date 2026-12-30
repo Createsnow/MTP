@@ -70,3 +70,11 @@ class DualIn(In):
 
     pi_no: str | None = None
     dual: bool | None = None
+
+
+class Sn2OffIn(In):
+    """物料行 SN2 生成 / 不生成（双 SN 的 PI；2026-12-30）：off = true 不生成 SN2，false 生成（默认）。"""
+
+    pi_no: str | None = None
+    lines: list[LineRef] | None = None
+    off: bool | None = None

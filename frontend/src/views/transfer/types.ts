@@ -14,6 +14,8 @@ export interface Target {
   material_name: string;
   attach_no: string;
   length: string;
+  /** 双 SN 的 PI：这一行是否不生成 SN2（2026-12-30）；单 SN 的 PI 为 null（不按物料行核对） */
+  sn2_off?: boolean | null;
 }
 
 /** 来源候选：PI 下一张单据及各物料编码 + 附件项次（同级）的号数；rows 再按生产组织细分，带号上的客户、米数。 */
@@ -25,6 +27,8 @@ export interface SourceBill {
     material_code: string; attach_no: string; factory_code: string; qty: number; customers: string[]; attach_nos: string[]; lengths: string[];
     /** 号所在的 ERP行号（导入的号为导入记录的当前行号） */
     seqs: number[];
+    /** 双 SN 的 PI：号带不带 SN2（Y 带 / N 不带）；单 SN 的 PI 为空 */
+    sn2s?: string[];
   }[];
 }
 
@@ -38,6 +42,8 @@ export interface SourceGroup {
   lengths: string[];
   /** 组内号所在的 ERP行号（从小到大） */
   seqs: number[];
+  /** 双 SN 的 PI：组内号带不带 SN2（Y 带 / N 不带）；单 SN 的 PI 为空 */
+  sn2s: string[];
 }
 
 /** 快速定位的结果：SN 带出 PI、单据、物料编码、附件项次、生产组织与 SN；单据编号带出 PI、单据；PI 只带 PI。 */

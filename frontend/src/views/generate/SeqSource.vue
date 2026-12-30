@@ -2,10 +2,11 @@
   <!-- 流水来源：底部一个按钮（显示当前来源，有空闲号段时带角标），点开弹层：从前缀最大号之后（默认）/ 指定起止号；
        指定起止号时可选范围不够时剩下的号接在最大号之后（默认）还是用勾选的空号段；
        下面列出空闲号段（来源单据、起止流水、枚数），「用这段」填入起止号，指定起止号且选了「用勾选的空号段」时可勾选。
-       second（双 SN 的第二 SN，2026-12-28）：多一项「跟随第一 SN」（默认），另两项为独立编号，空闲号段为第二前缀的 -->
-  <el-popover v-model:visible="open" placement="top-end" :width="460" trigger="click" popper-class="seq-pop">
+       second（双 SN 的第二 SN，2026-12-28）：多一项「跟随第一 SN」（默认），另两项为独立编号，空闲号段为第二前缀的。
+       disabled：这次不用这个流水（双 SN 只勾了不生成 SN2 的行时，SN2 的流水置灰） -->
+  <el-popover v-model:visible="open" placement="top-end" :width="460" trigger="click" popper-class="seq-pop" :disabled="disabled">
     <template #reference>
-      <el-button>
+      <el-button :disabled="disabled">
         {{ label }}
         <span v-if="modelValue.mode === 'MAX' && gaps?.count" class="badge num">{{ num(gaps.count) }}</span>
         <el-icon class="el-icon--right"><ArrowDown /></el-icon>
@@ -74,7 +75,7 @@ import { num } from "./format";
 
 export type SeqValue = { mode: "FOLLOW" | "MAX" | "RANGE"; start: number | null; end: number | null; gaps?: [number, number][] };
 
-const props = defineProps<{ modelValue: SeqValue; gaps: any; first?: number | null; second?: boolean }>();
+const props = defineProps<{ modelValue: SeqValue; gaps: any; first?: number | null; second?: boolean; disabled?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [v: SeqValue] }>();
 const { t } = useI18n();
 const open = ref(false);

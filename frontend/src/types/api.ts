@@ -209,6 +209,8 @@ export interface OrderLine {
   /** 双 SN：第二 SN 的开始 / 结束号（2026-12-28；单 SN 为 null） */
   start_sn2?: string | null;
   end_sn2?: string | null;
+  /** 生成页才有：双 SN 的 PI 里这一行设为不生成 SN2（2026-12-30；单 SN 为 false） */
+  sn2_off?: boolean;
 }
 
 export interface OrderBill extends BillState {

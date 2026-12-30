@@ -76,7 +76,7 @@ from app.core.errors import ErrorCode, biz
 from app.core.security import CurrentUser
 from app.db.session import db, is_duplicate, marks
 from app.modules.order.services import changes, line_void, orders
-from app.modules.sn.services import bill_stats, deletion, generate, registry, rules
+from app.modules.sn.services import bill_stats, deletion, dual, generate, registry, rules
 from app.platform import audit, locks
 
 #: 单个文件上限
@@ -182,8 +182,8 @@ COLUMNS = (
         False,
         ("第二SN",),
         SN_MAX,
-        hint="选填（整列可以不要）；PI 开启了双 SN 时每行必填，单 SN 的 PI 不填。要求同完整 SN，"
-        "且不能与完整 SN、文件里其他行的 SN、系统里已有的号相同（列名也可写作「第二SN」）",
+        hint="选填（整列可以不要）；PI 开启了双 SN 时必填（物料行设为不生成 SN2 的不填），单 SN 的 PI 不填。"
+        "要求同完整 SN，且不能与完整 SN、文件里其他行的 SN、系统里已有的号相同（列名也可写作「第二SN」）",
         example="",
     ),
     Column(
@@ -282,9 +282,11 @@ LINE_NO_ATTACH = "LINE_NO_ATTACH"
 LINE_VOID = "LINE_VOID"
 BILL_HAS_SN = "BILL_HAS_SN"
 #: 第二SN（2026-11-30 放开双 SN 的 PI 导入）：双 SN 的 PI 必填 / 单 SN 的 PI 不能填 / 含空白 / 与本行完整 SN 相同 /
-#: 与文件里别的行重复 / 号池已有 / 已导入过
+#: 与文件里别的行重复 / 号池已有 / 已导入过；2026-12-30 起双 SN 的 PI 按物料行：
+#: 设为不生成 SN2 的行不能填（SN2_LINE_OFF）
 SN2_REQUIRED = "SN2_REQUIRED"
 SN2_NOT_DUAL = "SN2_NOT_DUAL"
+SN2_LINE_OFF = "SN2_LINE_OFF"
 SN2_SPACE = "SN2_SPACE"
 SN2_SAME = "SN2_SAME"
 SN2_FILE_DUP = "SN2_FILE_DUP"
@@ -675,11 +677,12 @@ def _check_order(
     used: dict[str, int],
     duals: set[str] | None = None,
     ls: list[dict] | None = None,
+    offs: dict[str, set[int]] | None = None,
 ) -> None:
     """与订单快照对照：PI（没填按单据带出，填了须相同；单据没有 PI 不能导入）、生产组织（名称、编号填了须相符），
     物料行：填了 ERP行号按它找（line），物料编码、附件项次须与该行相同（须与该行生效的附件项次相同，该行没有附件项次
     不能导入）；没填按 物料编码 + 附件项次 在该单据的物料行（ls）里找（见 _match_line）；授权范围；
-    该单据在本系统已有生成或已分配的号不能导入。"""
+    该单据在本系统已有生成或已分配的号不能导入。SN2 见 _sn2_issue（offs：单据 → 不生成 SN2 的行号）。"""
     r.factory = b["org_code"] or ""
     r.customer = b["customer_code"] or ""
     if not b["pi"]:
@@ -704,13 +707,39 @@ def _check_order(
     n = used.get(r.bill, 0)
     if n:
         r.issues.append((BILL_HAS_SN, {"bill_no": r.bill, "count": n}))
-    dual = bool(duals) and b["pi"] in duals
-    if dual and not r.sn2:
-        r.issues.append((SN2_REQUIRED, {"pi": b["pi"]}))
-    elif r.sn2 and not dual:
+    is_dual = bool(duals) and b["pi"] in duals
+    if r.sn2 and not is_dual:
         r.issues.append((SN2_NOT_DUAL, {"pi": b["pi"]}))
+    # 双 SN：SN2 按物料行判断，物料行找完再看；问题排在原来的位置（物料行的问题之前）
+    pos = len(r.issues)
+    _check_line(r, line, ls or [])
+    if is_dual:
+        issue = _sn2_issue(r, b, ls or [], (offs or {}).get(r.bill, set()))
+        if issue is not None:
+            r.issues.insert(pos, issue)
+
+
+def _sn2_issue(r: Row, b: dict, ls: list[dict], offs: set[int]) -> tuple[str, dict] | None:
+    """双 SN 的 PI 按物料行判断 SN2（2026-12-30）：设为生成 SN2 的行（默认）须填，设为不生成的行不能填（offs：本单据
+    不生成 SN2 的行号）。物料行没定下来（行号不对、对应多行等）时：单据没有不生成的行按 PI 判断（须填），
+    有则只报物料行的问题。"""
+    if r.seq is not None and any(int(x["seq"]) == r.seq for x in ls):
+        off = r.seq in offs
+    elif offs:
+        return None
+    else:
+        off = False
+    if off and r.sn2:
+        return (SN2_LINE_OFF, {"bill_no": r.bill, "seq": r.seq})
+    if not off and not r.sn2:
+        return (SN2_REQUIRED, {"pi": b["pi"]})
+    return None
+
+
+def _check_line(r: Row, line: dict | None, ls: list[dict]) -> None:
+    """物料行：填了 ERP行号按它找（line），没填按 物料编码 + 附件项次 找（见 _match_line）。"""
     if not r.seq_in:
-        _match_line(r, ls or [])
+        _match_line(r, ls)
         return
     if r.seq is None:
         return
@@ -783,6 +812,8 @@ def _validate(cu: CurrentUser, rows: list[Row]) -> None:
     # 确定导入时已持有这些 PI 的操作锁（生成、分配、转移同一把锁），读到的已生成 / 已分配不会在导入中途变
     used = _used_bills(sorted(heads))
     duals = rules.dual_pis(b["pi"] for b in heads.values())
+    # 双 SN 的 PI 各单据不生成 SN2 的行号（物料行 SN2 设置，2026-12-30）
+    offs = dual.sn2_off_of(no for no, b in heads.items() if b["pi"] in duals)
     for r in rows:
         if not r.bill or len(r.bill) > CODE_MAX:
             continue
@@ -791,7 +822,7 @@ def _validate(cu: CurrentUser, rows: list[Row]) -> None:
             r.issues.append((BILL_NOT_FOUND, {"bill_no": r.bill}))
             continue
         line = None if r.seq is None else lines.get((r.bill, r.seq))
-        _check_order(cu, r, b, line, used, duals, per_bill.get(r.bill, []))
+        _check_order(cu, r, b, line, used, duals, per_bill.get(r.bill, []), offs)
     _fill_line_values(rows, lines)
     # 与号池、已导入的号重复（文件里的完整 SN 与第二SN 一起查：与号池的第一 SN、第二 SN 都不能相同）
     sns = sorted(first)

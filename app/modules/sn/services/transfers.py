@@ -46,7 +46,7 @@ from app.core.security import CurrentUser
 from app.db.session import db, marks
 from app.modules.order.services import changes, line_void, orders
 from app.modules.org.services import factories
-from app.modules.sn.services import bill_stats, delivery, rules
+from app.modules.sn.services import bill_stats, delivery, dual, rules
 from app.platform import audit, files, locks
 
 KIND_BILL = "BILL"
@@ -905,6 +905,7 @@ def _plan(cu: CurrentUser, kind: str, r: TransferRequest, lock: bool = False) ->
         bad = next((p for p in others if (p in duals) != (d.pi in duals)), None)
         if bad is not None:
             raise biz(ErrorCode.TR_DUAL_MISMATCH, pi=bad, to_pi=d.pi)
+    _check_sn2_lines(items, targets, d)
     if kind == KIND_BILL:
         # 转单：号现在所在的组织须在授权范围内；目标单据的组织不限（来源组织在 _from_factory 校验）
         cu.check_write(*{x["factory_code"] for x in items})
@@ -916,6 +917,37 @@ def _plan(cu: CurrentUser, kind: str, r: TransferRequest, lock: bool = False) ->
     ):
         raise biz(ErrorCode.TR_SAME_TARGET)
     return Plan(factory, src, d, items, targets, mapping)
+
+
+def _sn2_counts(items: list[dict], seq_of) -> dict[int, list[int]]:
+    """目标行号 → [带 SN2 的枚数, 不带的枚数]（seq_of：号 → 目标行号）。"""
+    has2 = dual.with_sn2(x["id"] for x in items)
+    out: dict[int, list[int]] = {}
+    for x in items:
+        c = out.setdefault(seq_of(x), [0, 0])
+        c[0 if x["id"] in has2 else 1] += 1
+    return out
+
+
+def _raise_sn2_line(bill: str, counts: dict[int, list[int]]) -> None:
+    """目标物料行的 SN2 设置与号对不上时拒绝：不生成 SN2 的行不能转入带 SN2 的号，生成的行不能转入不带的。"""
+    offs = dual.sn2_off_keys((bill, seq) for seq in counts)
+    for seq in sorted(counts):
+        n2, n1 = counts[seq]
+        if (bill, seq) in offs and n2:
+            raise biz(ErrorCode.TR_SN2_LINE_OFF, bill_no=bill, seq=seq, count=n2)
+        if (bill, seq) not in offs and n1:
+            raise biz(ErrorCode.TR_SN2_LINE_ON, bill_no=bill, seq=seq, count=n1)
+
+
+def _check_sn2_lines(items: list[dict], targets: dict[int, Target], d: Dest) -> None:
+    """双 SN 按物料行设 SN2（2026-12-30）：带 SN2 的号只能转到生成 SN2 的行，不带的只能转到不生成的行；
+    号留在原行的不查。目标 PI 单 SN 时不按物料行查（单 SN 与双 SN 的 PI 之间不能转单，见 TR_DUAL_MISMATCH）。"""
+    if not rules.is_dual(d.pi):
+        return
+    moving = [x for x in items if x["id"] in targets and (x["bill_no"], _line_of(x)) != (d.bill, targets[x["id"]].seq)]
+    if moving:
+        _raise_sn2_line(d.bill, _sn2_counts(moving, lambda x: targets[x["id"]].seq))
 
 
 def decide_kind(r: TransferRequest) -> str:
@@ -946,13 +978,21 @@ def sources(cu: CurrentUser, kind: str, factory: str | None, pi: str | None) -> 
     bills: dict[str, dict] = {}
     mats: dict[tuple[str, str, str], dict] = {}
     rows: dict[tuple[str, str, str, str], dict] = {}
+    # 双 SN 的 PI（2026-12-30 按物料行设 SN2）：各行另带号带不带 SN2（sn2s：Y 带 / N 不带），转移弹窗据此
+    # 提前置灰 SN2 设置不同的目标行；单 SN 的 PI 为空（不按物料行核对）
+    is_dual = rules.is_dual(p)
+    sub_col, sub_join = (
+        (", SUM(s.item_id IS NOT NULL) n2", " LEFT JOIN sn_item_sub s ON s.item_id = i.id") if is_dual else ("", "")
+    )
     for x in db.all(
         "SELECT i.bill_no, i.material_code, i.factory_code, i.customer_code, i.attach_no, i.length_text, "
-        "COALESCE(m.cur_bill_seq, i.bill_seq) line_seq, COUNT(*) n "
-        "FROM (SELECT bill_no, material_code, factory_code, customer_code, attach_no, length_text, bill_seq, origin, "
-        f"seq_dec FROM sn_item WHERE {cond}) i "
-        f"LEFT JOIN sn_import_item m ON i.origin = '{util.ORIGIN_IMPORT}' AND m.id = i.seq_dec "
-        "GROUP BY i.bill_no, i.material_code, i.factory_code, i.customer_code, i.attach_no, i.length_text, line_seq "
+        "COALESCE(m.cur_bill_seq, i.bill_seq) line_seq, COUNT(*) n"
+        + sub_col
+        + " FROM (SELECT id, bill_no, material_code, factory_code, customer_code, attach_no, length_text, bill_seq, "
+        f"origin, seq_dec FROM sn_item WHERE {cond}) i "
+        f"LEFT JOIN sn_import_item m ON i.origin = '{util.ORIGIN_IMPORT}' AND m.id = i.seq_dec"
+        + sub_join
+        + " GROUP BY i.bill_no, i.material_code, i.factory_code, i.customer_code, i.attach_no, i.length_text, line_seq "
         "ORDER BY i.bill_no, i.material_code, i.attach_no, i.factory_code",
         *args,
     ):
@@ -978,12 +1018,18 @@ def sources(cu: CurrentUser, kind: str, factory: str | None, pi: str | None) -> 
                 "attach_nos": [],
                 "lengths": [],
                 "seqs": [],
+                "sn2s": [],
             }
             b["rows"].append(row)
         row["qty"] += n
         for k, v in (("customers", x["customer_code"]), ("attach_nos", x["attach_no"]), ("lengths", x["length_text"])):
             if v is not None and v not in row[k]:
                 row[k].append(v)
+        if is_dual:
+            n2 = int(x["n2"] or 0)
+            for v, hit in (("Y", n2 > 0), ("N", n2 < n)):
+                if hit and v not in row["sn2s"]:
+                    row["sn2s"].append(v)
         if int(x["line_seq"]) not in row["seqs"]:
             row["seqs"].append(int(x["line_seq"]))
     for b in bills.values():
@@ -1267,6 +1313,9 @@ def map_material(cu: CurrentUser, alert: dict, target_seq: int | None, note: str
             old,
         )
         items += imported
+        # 双 SN 按物料行设 SN2（2026-12-30）：号的 SN2 须与新行的设置对得上（同转移，见 _check_sn2_lines）
+        if items and rules.is_dual(line["pi"]):
+            _raise_sn2_line(bill, _sn2_counts(items, lambda x: target_seq))
         frozen = sum(1 for x in items if x["status"] == util.TO_PUSH and x["delivery_batch_no"] is not None)
         frozen += len(delivery.frozen_by_transfer_out([x["id"] for x in items]))
         if frozen:
@@ -1636,7 +1685,7 @@ OUT_LIST_HEADERS = [
     "序号",
     "完整SN",
     # 双 SN：第二 SN（单 SN 为空），现场两张标签一起作废
-    "第二SN",
+    "SN2",
     "进制流水",
     "十进制流水",
     "流水归属PI",
